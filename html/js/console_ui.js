@@ -91,13 +91,20 @@
     const doc = getDocument();
     if (!doc || !doc.body) return;
     themeInitialized = true;
+    const root = doc.documentElement;
+    const meta = doc.querySelector ? doc.querySelector('meta[name="theme-color"]') : null;
+    const media = typeof global.matchMedia === 'function' ? global.matchMedia('(prefers-color-scheme: dark)') : null;
+    const colors = { light: '#2563eb', dark: '#101827' };
     let preference = null;
     try { preference = global.localStorage.getItem(THEME_STORAGE_KEY); } catch (_) { }
-    const systemDark = typeof global.matchMedia === 'function' && global.matchMedia('(prefers-color-scheme: dark)').matches;
-    let dark = preference === 'dark' || (preference !== 'light' && systemDark);
+    let dark = preference === 'dark' || (preference !== 'light' && !!media && media.matches);
     const button = byId('themeToggle');
+    // The inline <head> script sets html[data-theme] before first paint; this
+    // mirrors it on <body> and keeps the browser chrome (theme-color) in sync.
     const applyTheme = () => {
       setClass(doc.body, 'theme-dark', dark);
+      if (root && root.dataset) root.dataset.theme = dark ? 'dark' : 'light';
+      if (meta && meta.setAttribute) meta.setAttribute('content', dark ? colors.dark : colors.light);
       if (!button) return;
       const label = dark ? '切换到浅色主题' : '切换到深色主题';
       button.title = label;
@@ -110,11 +117,124 @@
       else if (!button.children || !button.children.length) button.textContent = dark ? '浅色主题' : '深色主题';
     };
     applyTheme();
+    if (media) {
+      const followSystem = () => {
+        if (preference === 'dark' || preference === 'light') return;
+        dark = media.matches;
+        applyTheme();
+      };
+      if (typeof media.addEventListener === 'function') media.addEventListener('change', followSystem);
+      else if (typeof media.addListener === 'function') media.addListener(followSystem);
+    }
     if (button && button.addEventListener) button.addEventListener('click', () => {
       dark = !dark;
+      preference = dark ? 'dark' : 'light';
       applyTheme();
-      try { global.localStorage.setItem(THEME_STORAGE_KEY, dark ? 'dark' : 'light'); } catch (_) { }
+      try { global.localStorage.setItem(THEME_STORAGE_KEY, preference); } catch (_) { }
     });
+  }
+
+  // Resource-workspace scripts are loaded on first visit instead of up front.
+  // They use the same ?v= as the eager scripts, and the service worker caches
+  // them at runtime, so offline still works after one online visit.
+  const LAZY_WORKSPACES = { todoWorkspace: true, calendarWorkspace: true, externalResources: true };
+  let lazyManifest = null;
+  let lazyBundlePromise = null;
+  let lazyBundleReady = false;
+
+  function readLazyManifest() {
+    if (lazyManifest) return lazyManifest;
+    const doc = getDocument();
+    const node = doc && doc.getElementById ? doc.getElementById('lazyScriptManifest') : null;
+    if (!node || !node.textContent) { lazyManifest = { scripts: [] }; return lazyManifest; }
+    try { lazyManifest = JSON.parse(node.textContent) || { scripts: [] }; }
+    catch (_) { lazyManifest = { scripts: [] }; }
+    if (!Array.isArray(lazyManifest.scripts)) lazyManifest = { scripts: [] };
+    return lazyManifest;
+  }
+
+  function currentAssetVersion() {
+    const doc = getDocument();
+    const script = doc && doc.querySelector ? doc.querySelector('script[src*="js/main.js"]') : null;
+    const match = script && script.src ? /[?&]v=([^&]+)/.exec(script.src) : null;
+    return match ? match[1] : '';
+  }
+
+  function loadScriptAsync(path) {
+    const doc = getDocument();
+    return new Promise((resolve, reject) => {
+      const script = doc.createElement('script');
+      const version = currentAssetVersion();
+      script.src = version ? path + '?v=' + version : path;
+      script.async = false; // keep the manifest order for classic scripts
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('无法加载 ' + path));
+      (doc.head || doc.body).appendChild(script);
+    });
+  }
+
+  function ensureLazyWorkspaceBundle() {
+    if (lazyBundlePromise) return lazyBundlePromise;
+    const scripts = readLazyManifest().scripts;
+    if (!scripts.length) { lazyBundleReady = true; return Promise.resolve(); }
+    lazyBundlePromise = scripts.reduce((chain, path) => chain.then(() => loadScriptAsync(path)), Promise.resolve())
+      .then(() => {
+        lazyBundleReady = true;
+        // The installer binds on connect; re-bind now that its script exists.
+        if (typeof global.rebindResourceInstaller === 'function') global.rebindResourceInstaller();
+      })
+      .catch(error => { lazyBundlePromise = null; throw error; });
+    return lazyBundlePromise;
+  }
+
+  function workspacePanelFor(id) {
+    const section = byId(id);
+    return section && section.closest ? section.closest('[data-workspace-panel]') : null;
+  }
+
+  function setWorkspaceBusy(panel, busy) {
+    if (!panel) return;
+    let hint = panel.querySelector ? panel.querySelector('.workspace-loading-hint') : null;
+    if (busy) {
+      if (!hint) {
+        const doc = getDocument();
+        hint = doc.createElement('p');
+        hint.className = 'workspace-loading-hint';
+        hint.setAttribute('role', 'status');
+        hint.textContent = '正在加载工作区工具…';
+        hint.style.cssText = 'margin:0 0 14px;padding:10px 12px;border:1px dashed var(--border-color);border-radius:8px;background:var(--surface-soft);color:var(--muted-color);font-size:13px;';
+        panel.insertBefore(hint, panel.firstChild);
+      }
+      hint.hidden = false;
+      if ('inert' in panel) panel.inert = true;
+    } else {
+      if (hint) hint.hidden = true;
+      if ('inert' in panel) panel.inert = false;
+    }
+  }
+
+  function refreshWorkspace(id) {
+    if (id === 'todoWorkspace' && global.TodoCalendar) {
+      global.TodoCalendar.previewGeometry();
+      if (typeof global.TodoCalendar.render === 'function') global.TodoCalendar.render();
+    }
+    if (id === 'externalResources' && global.ExternalResourceEditor) global.ExternalResourceEditor.ensureReady();
+    if (id === 'imageWorkspace' && global.CanvasView) global.CanvasView.refresh();
+  }
+
+  function ensureWorkspaceTools(id) {
+    if (!LAZY_WORKSPACES[id]) { refreshWorkspace(id); return; }
+    if (lazyBundleReady) { refreshWorkspace(id); return; }
+    setWorkspaceBusy(workspacePanelFor(id), true);
+    ensureLazyWorkspaceBundle()
+      .then(() => {
+        for (const workspaceId of Object.keys(LAZY_WORKSPACES)) setWorkspaceBusy(workspacePanelFor(workspaceId), false);
+        refreshWorkspace(id);
+      })
+      .catch(error => {
+        setWorkspaceBusy(workspacePanelFor(id), false);
+        notify('工作区工具加载失败，请检查网络后重试：' + error.message, true);
+      });
   }
 
   function initNavigation() {
@@ -131,12 +251,23 @@
     if (!items.length) return;
     navigationInitialized = true;
     const viewport = byId('workspaceViewport');
+    const documentFlow = () => {
+      if (!viewport || typeof global.getComputedStyle !== 'function') return false;
+      return global.getComputedStyle(viewport).overflowY === 'visible';
+    };
+    const scrollToTop = () => {
+      if (documentFlow()) {
+        try { global.scrollTo({ top: 0, behavior: 'auto' }); } catch (_) { if (typeof global.scrollTo === 'function') global.scrollTo(0, 0); }
+        return;
+      }
+      if (viewport) viewport.scrollTop = 0;
+    };
     const scrollPositions = new Map();
     let activeId = null;
     const activate = (id, focus = false) => {
       const current = items.find(item => item.id === id) || items[0];
       const changed = activeId !== current.id;
-      if (changed && viewport && activeId) scrollPositions.set(activeId, viewport.scrollTop);
+      if (changed && viewport && activeId && !documentFlow()) scrollPositions.set(activeId, viewport.scrollTop);
       // Keep every panel mounted: Bluetooth, transfers and editor state stay alive.
       for (const item of items) {
         const selected = item === current;
@@ -146,23 +277,25 @@
         else if (item.link.removeAttribute) item.link.removeAttribute('aria-current');
       }
       activeId = current.id;
-      if (viewport && changed) viewport.scrollTop = scrollPositions.get(activeId) || 0;
-      if (current.id === 'todoWorkspace' && global.TodoCalendar) {
-        global.TodoCalendar.previewGeometry();
+      if (viewport && changed) {
+        if (documentFlow()) scrollToTop();
+        else viewport.scrollTop = scrollPositions.get(activeId) || 0;
       }
-      if (current.id === 'externalResources') global.ExternalResourceEditor?.ensureReady();
+      ensureWorkspaceTools(current.id);
       if (focus && typeof current.section.focus === 'function') {
         current.section.focus({ preventScroll: true });
-        if (viewport) viewport.scrollTop = 0;
+        if (viewport) scrollToTop();
       }
     };
     const activateHash = () => {
       let hash = '';
       try { hash = decodeURIComponent((global.location && global.location.hash || '').slice(1)); } catch (_) { }
-      const target = byId(hash);
+      const [workspaceId, step] = hash.split('/');
+      const target = byId(workspaceId);
       const panel = target && target.closest('[data-workspace-panel]');
       const current = items.find(item => item.panel === panel);
       activate(current ? current.id : items[0].id);
+      if (current && current.id === 'externalResources' && step && resourceStepSelect) resourceStepSelect(step);
     };
     const navigate = (event, item, focus = false) => {
       if (event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -174,18 +307,257 @@
       }
       activate(item.id, focus);
     };
-    items.forEach(item => {
+    items.forEach((item, index) => {
       item.link.setAttribute('aria-controls', item.panel.id);
       item.link.addEventListener('click', event => navigate(event, item));
+      item.link.addEventListener('keydown', event => {
+        let next = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = items[(index + 1) % items.length].link;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = items[(index - 1 + items.length) % items.length].link;
+        else if (event.key === 'Home') next = items[0].link;
+        else if (event.key === 'End') next = items[items.length - 1].link;
+        if (!next) return;
+        event.preventDefault();
+        next.focus();
+      });
     });
     const doc = getDocument();
     const skipLink = doc.querySelector('.skip-link');
     if (skipLink) skipLink.addEventListener('click', event => navigate(event, items[0], true));
+    // Shortcuts such as the quick-start cards reuse the same workspace switcher.
+    for (const trigger of doc.querySelectorAll('[data-workspace-link]')) {
+      const target = items.find(item => item.id === trigger.getAttribute('data-workspace-link'));
+      if (target) trigger.addEventListener('click', event => navigate(event, target));
+    }
     activateHash();
     if (global.addEventListener) {
       global.addEventListener('hashchange', activateHash);
       global.addEventListener('popstate', activateHash);
     }
+  }
+
+  function initResourceSteps() {
+    const doc = getDocument();
+    const list = doc.querySelector ? doc.querySelector('[data-resource-tablist]') : null;
+    if (!list || !list.querySelectorAll) return;
+    const tabs = Array.from(list.querySelectorAll('[data-resource-tab]'));
+    if (!tabs.length) return;
+    const panels = tabs.map(tab => byId(tab.getAttribute('aria-controls'))).filter(Boolean);
+    const viewport = byId('workspaceViewport');
+    const stepsBar = list.closest ? list.closest('.resource-steps') : null;
+    const documentFlow = () => {
+      if (!viewport || typeof global.getComputedStyle !== 'function') return false;
+      return global.getComputedStyle(viewport).overflowY === 'visible';
+    };
+    // Desktop scrolls the inner viewport; phones scroll the document, so the
+    // new step panel has to be brought out from under the sticky step bar.
+    const scrollToStep = panel => {
+      if (!panel || !panel.getBoundingClientRect) return;
+      if (!documentFlow()) {
+        if (viewport) viewport.scrollTop = 0;
+        return;
+      }
+      if (typeof global.scrollTo !== 'function') return;
+      const rect = panel.getBoundingClientRect();
+      if (!rect.height) return;
+      const barHeight = stepsBar && stepsBar.getBoundingClientRect ? stepsBar.getBoundingClientRect().height : 0;
+      const top = rect.top + (global.scrollY || 0) - barHeight - 12;
+      try { global.scrollTo({ top: Math.max(0, top), behavior: 'auto' }); }
+      catch (_) { global.scrollTo(0, Math.max(0, top)); }
+    };
+    const activate = (tab, focus = false, scroll = true) => {
+      for (const item of tabs) {
+        const selected = item === tab;
+        if (item.setAttribute) item.setAttribute('aria-selected', String(selected));
+        item.tabIndex = selected ? 0 : -1;
+      }
+      const panel = byId(tab.getAttribute('aria-controls'));
+      for (const item of panels) item.hidden = item !== panel;
+      if (scroll) scrollToStep(panel);
+      if (focus && typeof tab.focus === 'function') {
+        // preventScroll keeps the panel top in place after the focus change.
+        try { tab.focus({ preventScroll: true }); } catch (_) { tab.focus(); }
+      }
+    };
+    const selectStep = (step, focus = false, updateHash = false) => {
+      const tab = tabs.find(item => item.getAttribute('data-resource-tab') === step);
+      if (!tab) return;
+      activate(tab, focus);
+      if (updateHash && global.history && typeof global.history.replaceState === 'function') {
+        const hash = '#externalResources/' + step;
+        if (global.location.hash !== hash) global.history.replaceState(global.history.state, '', hash);
+      }
+    };
+    resourceStepSelect = step => selectStep(step);
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => selectStep(tab.getAttribute('data-resource-tab'), false, true));
+      tab.addEventListener('keydown', event => {
+        let next = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = tabs[(index + 1) % tabs.length];
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = tabs[(index - 1 + tabs.length) % tabs.length];
+        else if (event.key === 'Home') next = tabs[0];
+        else if (event.key === 'End') next = tabs[tabs.length - 1];
+        if (!next) return;
+        event.preventDefault();
+        // Keep the deep link in sync and hand focus to the newly selected tab.
+        selectStep(next.getAttribute('data-resource-tab'), true, true);
+      });
+    });
+    for (const trigger of doc.querySelectorAll('[data-resource-goto]')) {
+      trigger.addEventListener('click', () => selectStep(trigger.getAttribute('data-resource-goto'), true, true));
+    }
+    const initial = tabs.find(tab => tab.getAttribute('aria-selected') === 'true') || tabs[0];
+    activate(initial, false, false);
+  }
+
+  let canvasViewInitialized = false;
+  let resourceStepSelect = null;
+
+  function initCanvasView() {
+    if (canvasViewInitialized) return;
+    const doc = getDocument();
+    const canvas = byId('canvas');
+    const stage = canvas && canvas.closest ? canvas.closest('.canvas-stage') : null;
+    if (!doc || !canvas || !stage) return;
+    canvasViewInitialized = true;
+    const container = canvas.closest('.canvas-container') || canvas.parentNode;
+    const zoomValue = byId('canvasZoomValue');
+    const dimensions = byId('canvasDimensions');
+    const emptyHint = byId('canvasEmptyHint');
+    const zoomIn = byId('canvasZoomIn');
+    const zoomOut = byId('canvasZoomOut');
+    const zoomFit = byId('canvasZoomFit');
+    const MIN_PERCENT = 10;
+    const MAX_PERCENT = 200;
+    const STEP = 10;
+    const state = { mode: 'auto', percent: 100 };
+    let cropMode = false;
+    let lastApplied = '';
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    const availableWidth = () => Math.max(120, stage.clientWidth || 0);
+    const apply = () => {
+      if (!canvas.width || !stage.clientWidth) return;
+      const fitPercent = availableWidth() / canvas.width * 100;
+      let percent;
+      if (state.mode === 'auto') {
+        percent = clamp(fitPercent, 5, 100);
+      } else if (state.mode === 'fit') {
+        percent = clamp(fitPercent, 5, MAX_PERCENT);
+      } else {
+        percent = clamp(state.percent, MIN_PERCENT, MAX_PERCENT);
+      }
+      state.percent = percent;
+      const displayWidth = Math.max(1, Math.round(canvas.width * percent / 100));
+      const key = `${displayWidth}:${Math.round(percent)}`;
+      if (key !== lastApplied) {
+        lastApplied = key;
+        canvas.style.width = displayWidth + 'px';
+        canvas.style.height = 'auto';
+        canvas.style.maxWidth = 'none';
+        canvas.style.imageRendering = percent > 100 ? 'pixelated' : '';
+      }
+      if (typeof global.refreshCanvasSelectionOverlay === 'function') global.refreshCanvasSelectionOverlay();
+      if (emptyHint) {
+        emptyHint.style.left = `${canvas.offsetLeft}px`;
+        emptyHint.style.top = `${canvas.offsetTop}px`;
+        emptyHint.style.width = `${displayWidth}px`;
+        emptyHint.style.height = `${canvas.offsetHeight}px`;
+        emptyHint.style.right = 'auto';
+        emptyHint.style.bottom = 'auto';
+        emptyHint.dataset.compact = displayWidth < 260 ? 'true' : 'false';
+      }
+      if (zoomValue) zoomValue.textContent = `${Math.round(percent)}%`;
+      if (dimensions) dimensions.textContent = `${canvas.width} × ${canvas.height} px`;
+      if (zoomIn) zoomIn.disabled = cropMode || percent >= MAX_PERCENT - 0.5;
+      if (zoomOut) zoomOut.disabled = cropMode || percent <= MIN_PERCENT + 0.5;
+      if (zoomFit) zoomFit.disabled = cropMode || state.mode === 'fit';
+    };
+    const setZoom = percent => {
+      state.mode = 'manual';
+      state.percent = clamp(percent, MIN_PERCENT, MAX_PERCENT);
+      apply();
+    };
+    const fit = () => {
+      state.mode = 'fit';
+      apply();
+    };
+    const refreshEmpty = () => {
+      if (!emptyHint) return;
+      const hasContent = cropMode || (typeof global.canvasHasContent === 'function' && global.canvasHasContent());
+      emptyHint.hidden = !!hasContent;
+      if (emptyHint.setAttribute) emptyHint.setAttribute('aria-hidden', hasContent ? 'true' : 'false');
+    };
+    const refresh = () => {
+      apply();
+      refreshEmpty();
+    };
+    const syncCropMode = () => {
+      const next = !!(container && container.classList && container.classList.contains('crop-mode'));
+      if (next === cropMode) return;
+      cropMode = next;
+      apply();
+      refreshEmpty();
+    };
+    if (zoomIn) zoomIn.addEventListener('click', () => setZoom(state.percent + STEP));
+    if (zoomOut) zoomOut.addEventListener('click', () => setZoom(state.percent - STEP));
+    if (zoomFit) zoomFit.addEventListener('click', fit);
+    if (canvas.addEventListener) {
+      canvas.addEventListener('pointerup', () => global.setTimeout(refreshEmpty, 80));
+      canvas.addEventListener('touchend', () => global.setTimeout(refreshEmpty, 120), { passive: true });
+    }
+    const section = canvas.closest ? canvas.closest('.image-section') : null;
+    if (section && section.addEventListener) {
+      section.addEventListener('click', () => global.setTimeout(refreshEmpty, 150));
+    }
+    const input = byId('imageFile');
+    if (input && input.addEventListener) input.addEventListener('change', () => global.setTimeout(refreshEmpty, 400));
+    if (typeof global.ResizeObserver === 'function') {
+      new global.ResizeObserver(() => { if (state.mode !== 'manual') apply(); }).observe(stage);
+    }
+    if (typeof global.MutationObserver === 'function') {
+      // Only a real canvas resize should reset the zoom mode. Undo/redo and
+      // overlays may re-assign width/height with identical values, so compare.
+      let lastSize = `${canvas.width}x${canvas.height}`;
+      new global.MutationObserver(() => {
+        const size = `${canvas.width}x${canvas.height}`;
+        if (size === lastSize) return;
+        lastSize = size;
+        state.mode = 'auto';
+        apply();
+      }).observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+      new global.MutationObserver(syncCropMode)
+        .observe(container, { attributes: true, attributeFilter: ['class'] });
+    }
+    global.CanvasView = {
+      apply, fit, refresh,
+      zoomIn: () => setZoom(state.percent + STEP),
+      zoomOut: () => setZoom(state.percent - STEP),
+    };
+    global.setTimeout(refresh, 400);
+  }
+
+  function initBackToTop() {
+    const button = byId('backToTop');
+    const viewport = byId('workspaceViewport');
+    if (!button || !button.addEventListener) return;
+    const documentFlow = () => !viewport || typeof global.getComputedStyle !== 'function' ||
+      global.getComputedStyle(viewport).overflowY === 'visible';
+    const currentTop = () => documentFlow()
+      ? (typeof global.scrollY === 'number' ? global.scrollY : 0)
+      : (viewport ? viewport.scrollTop : 0);
+    const update = () => { button.hidden = currentTop() < 320; };
+    global.addEventListener('scroll', update, { passive: true });
+    if (viewport) viewport.addEventListener('scroll', update, { passive: true });
+    button.addEventListener('click', () => {
+      const reduceMotion = typeof global.matchMedia === 'function' && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const behavior = reduceMotion ? 'auto' : 'smooth';
+      if (documentFlow()) {
+        try { global.scrollTo({ top: 0, behavior }); } catch (_) { global.scrollTo(0, 0); }
+      } else if (viewport) {
+        try { viewport.scrollTo({ top: 0, behavior }); } catch (_) { viewport.scrollTop = 0; }
+      }
+    });
+    update();
   }
 
   function validateImageFile(file) {
@@ -211,6 +583,47 @@
     if (!input) return;
     if (input.addEventListener) input.addEventListener('change', refreshImageFileName);
     refreshImageFileName();
+    const acceptFile = (file, source) => {
+      const validationError = validateImageFile(file);
+      if (validationError) { notify(validationError, true); return false; }
+      try {
+        const transfer = new global.DataTransfer();
+        transfer.items.add(file);
+        input.files = transfer.files;
+        if (!input.files || !input.files[0]) throw new Error('FileList assignment failed');
+      } catch (_) {
+        notify('当前浏览器无法接收该图片，请点击“选择图片”载入文件。', true);
+        return false;
+      }
+      refreshImageFileName();
+      if (typeof global.updateImage === 'function') global.updateImage();
+      global.setTimeout(() => { if (global.CanvasView) global.CanvasView.refresh(); }, 400);
+      if (source === 'paste') notify('已从剪贴板粘贴图片。');
+      return true;
+    };
+    // Ctrl+V on the image workspace loads a screenshot/bitmap from the clipboard.
+    const doc = getDocument();
+    if (doc && doc.addEventListener) {
+      doc.addEventListener('paste', event => {
+        const workspace = byId('imageWorkspace');
+        if (!workspace || workspace.hidden) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+        const data = event.clipboardData;
+        if (!data || !data.items) return;
+        let file = null;
+        for (let i = 0; i < data.items.length; i++) {
+          const item = data.items[i];
+          if (item.kind === 'file' && item.type && item.type.indexOf('image/') === 0) {
+            file = item.getAsFile();
+            if (file) break;
+          }
+        }
+        if (!file) return;
+        event.preventDefault();
+        acceptFile(file, 'paste');
+      });
+    }
     if (!zone || !zone.addEventListener) return;
     let dragDepth = 0;
     zone.addEventListener('dragenter', event => {
@@ -236,24 +649,7 @@
         notify('每次请选择一张图片进行编辑。', true);
         return;
       }
-      const validationError = validateImageFile(files[0]);
-      if (validationError) { notify(validationError, true); return; }
-      try {
-        input.files = files;
-        if (!input.files || input.files[0] !== files[0]) throw new Error('FileList assignment failed');
-      } catch (_) {
-        try {
-          const transfer = new global.DataTransfer();
-          transfer.items.add(files[0]);
-          input.files = transfer.files;
-          if (!input.files || input.files[0] !== files[0]) throw new Error('FileList assignment failed');
-        } catch (_) {
-          notify('当前浏览器无法接收拖放图片，请点击“选择图片”载入文件。', true);
-          return;
-        }
-      }
-      refreshImageFileName();
-      if (typeof global.updateImage === 'function') global.updateImage();
+      acceptFile(files[0], 'drop');
     });
   }
 
@@ -287,10 +683,15 @@
     } catch (_) { notify('日志导出失败，请重试。', true); }
   }
 
+  function inCropMode(canvas) {
+    const container = canvas && canvas.closest ? canvas.closest('.canvas-container') : null;
+    return !!(container && container.classList && container.classList.contains('crop-mode'));
+  }
+
   function downloadPreview() {
     const canvas = byId('canvas');
     if (!canvas || !canvas.width || !canvas.height) { notify('画布未准备好，请稍后重试。', true); return; }
-    if (canvas.parentNode && canvas.parentNode.classList && canvas.parentNode.classList.contains('crop-mode')) {
+    if (inCropMode(canvas)) {
       notify('请先完成图片裁剪，再下载预览。');
       return;
     }
@@ -318,7 +719,7 @@
     setText('ditherStrengthValue', '1.0');
     setText('ditherContrastValue', '1.2');
     const canvas = byId('canvas');
-    if (canvas && canvas.parentNode && canvas.parentNode.classList && canvas.parentNode.classList.contains('crop-mode')) {
+    if (canvas && inCropMode(canvas)) {
       notify('调整参数已恢复默认值，完成裁剪后应用。');
       return;
     }
@@ -326,12 +727,83 @@
     notify('图片调整已恢复默认值。');
   }
 
+  let serviceWorkerInitialized = false;
+
+  // Register the offline shell ourselves (the page no longer carries an inline
+  // registration script) and surface a reload prompt when a new version waits.
+  function initServiceWorker() {
+    if (serviceWorkerInitialized) return;
+    const nav = global.navigator;
+    if (!nav || !nav.serviceWorker || typeof global.addEventListener !== 'function') return;
+    if (global.location && global.location.protocol === 'file:') return;
+    serviceWorkerInitialized = true;
+    const doc = getDocument();
+    const banner = byId('swUpdateBanner');
+    const reloadButton = byId('swUpdateReload');
+    const dismissButton = byId('swUpdateDismiss');
+    let waitingWorker = null;
+    let reloading = false;
+    const showBanner = () => { if (banner) banner.hidden = false; };
+    const hideBanner = () => { if (banner) banner.hidden = true; };
+    const offerUpdate = registration => {
+      // A waiting worker only means "update" when this page is already
+      // controlled; otherwise it is the first installation.
+      if (!registration || !registration.waiting || !nav.serviceWorker.controller) return;
+      waitingWorker = registration.waiting;
+      showBanner();
+    };
+    const activateUpdate = () => {
+      if (waitingWorker && typeof waitingWorker.postMessage === 'function') {
+        reloading = true;
+        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+        return;
+      }
+      try { global.location.reload(); } catch (_) { }
+    };
+    if (reloadButton && reloadButton.addEventListener) reloadButton.addEventListener('click', activateUpdate);
+    if (dismissButton && dismissButton.addEventListener) dismissButton.addEventListener('click', hideBanner);
+    nav.serviceWorker.addEventListener('controllerchange', () => {
+      if (!reloading) return;
+      try { global.location.reload(); } catch (_) { }
+    });
+    const register = () => {
+      const options = {};
+      try { options.updateViaCache = 'none'; } catch (_) { }
+      nav.serviceWorker.register('sw.js', options).then(registration => {
+        offerUpdate(registration);
+        registration.addEventListener('updatefound', () => {
+          const fresh = registration.installing;
+          if (!fresh) return;
+          fresh.addEventListener('statechange', () => {
+            if (fresh.state === 'installed') offerUpdate(registration);
+          });
+        });
+        const checkForUpdate = () => {
+          if (doc && doc.visibilityState && doc.visibilityState !== 'visible') return;
+          let task = null;
+          try { task = registration.update(); } catch (_) { }
+          if (task && typeof task.catch === 'function') task.catch(() => { });
+        };
+        if (doc && doc.addEventListener) doc.addEventListener('visibilitychange', checkForUpdate);
+        global.addEventListener('online', checkForUpdate);
+        global.setInterval(checkForUpdate, 60 * 60 * 1000);
+      }).catch(error => {
+        if (global.console && console.warn) console.warn('[sw] registration failed', error);
+      });
+    };
+    global.addEventListener('load', register, { once: true });
+  }
+
   function init() {
     if (initialized) return;
     initialized = true;
     initTheme();
+    initResourceSteps();
     initNavigation();
     initImageDrop();
+    initCanvasView();
+    initBackToTop();
+    initServiceWorker();
     const actions = {
       exportLogButton: exportLog,
       downloadPreviewButton: downloadPreview,
@@ -344,7 +816,7 @@
     updateConnection(connectionState);
   }
 
-  global.ConsoleUI = { init, initTheme, updateConnection, validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments };
+  global.ConsoleUI = { init, initTheme, updateConnection, validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments, ensureLazyWorkspaceBundle };
   const doc = getDocument();
   if (doc) {
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init, { once: true });

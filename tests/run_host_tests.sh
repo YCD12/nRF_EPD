@@ -138,6 +138,7 @@ if command -v node >/dev/null 2>&1; then
     node --test tests/test_resource_web.cjs
     node --test tests/test_resource_timing.cjs
     node --test tests/test_site_statistics.cjs
+    node --test tests/test_site_statistics_pages.cjs
     node --test tests/test_resource_builder.cjs
     node --test tests/test_resource_editor.cjs
     node --test tests/test_resource_draft.cjs
@@ -158,6 +159,9 @@ if command -v node >/dev/null 2>&1; then
     node --test tests/test_rle_transfer.cjs
     node --test tests/test_calendar_annotations_web.cjs
     node --test tests/test_review_font_sync_busy.cjs
+    node --test tests/test_review_web_fixes.cjs
+    node --test tests/test_review_dialog_modal.cjs
+    node --test tests/test_service_worker_assets.cjs
 else
     echo "Node.js unavailable; run node --test tests/test_ble_lifecycle.cjs separately."
 fi

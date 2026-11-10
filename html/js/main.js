@@ -15,6 +15,101 @@ let epdService, epdCharacteristic;
 let startTime, appVersion;
 let canvas, ctx, textDecoder;
 let paintManager, cropManager;
+
+function canvasHasContent() {
+  const imageFile = document.getElementById('imageFile');
+  if (imageFile && imageFile.files && imageFile.files.length) return true;
+  if (cropManager && typeof cropManager.isCropMode === 'function' && cropManager.isCropMode()) return true;
+  if (!paintManager) return false;
+  // A restored bitmap (localStorage canvasState / legacy composed cache) is
+  // content even though the file input is empty and there are no vectors.
+  return (paintManager.lineSegments && paintManager.lineSegments.length > 0)
+    || (paintManager.textElements && paintManager.textElements.length > 0)
+    || (paintManager.todoItems && paintManager.todoItems.length > 0)
+    || (paintManager.legacyTodoItems && paintManager.legacyTodoItems.length > 0)
+    || !!paintManager.baseImageData
+    || !!paintManager.baseImageUrl
+    || !!paintManager.processedBaseImageData
+    || !!paintManager.scheduleData;
+}
+
+function refreshCanvasSelectionOverlay() {
+  if (paintManager && typeof paintManager.updateSelectionOverlay === 'function') {
+    paintManager.updateSelectionOverlay();
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.canvasHasContent = canvasHasContent;
+  window.refreshCanvasSelectionOverlay = refreshCanvasSelectionOverlay;
+}
+
+// Resource workspace scripts are loaded lazily; reconnect the currently open
+// device once ExternalResourceInstaller becomes available (or after a reload of
+// that module). The device connection path reuses this same function.
+function rebindResourceInstaller() {
+  if (!window.ExternalResourceInstaller || typeof window.ExternalResourceInstaller.bind !== 'function') return false;
+  if (!gattServer || !gattServer.connected || !epdCharacteristic) return false;
+  if (!EpdFirmwarePolicy.isNewFirmware(appVersion)) return false;
+  try {
+    window.ExternalResourceInstaller.bind(epdCharacteristic);
+    return true;
+  } catch (error) {
+    console.error('资源安装器绑定失败', error);
+    return false;
+  }
+}
+if (typeof window !== 'undefined') window.rebindResourceInstaller = rebindResourceInstaller;
+
+const BLE_UNSUPPORTED_MESSAGE = '当前浏览器无法使用 Web Bluetooth 蓝牙。iOS / iPadOS 上的所有浏览器均不支持 Web Bluetooth；请改用 Android Chrome 或桌面 Chrome / Edge，并通过 HTTPS 或 localhost 打开本页面。图片编辑与待办编辑仍可正常使用。';
+const BLE_UNSUPPORTED_SHORT = '当前浏览器不支持 Web Bluetooth，请改用 Android Chrome 或桌面 Chrome / Edge（HTTPS 或 localhost）。';
+
+function webBluetoothSupported() {
+  if (typeof navigator === 'undefined') return false;
+  if (!navigator.bluetooth) return false;
+  if (typeof isSecureContext !== 'undefined' && !isSecureContext) return false;
+  return true;
+}
+
+// Insert a dismissible notice in front of the device-connection panel and lock
+// the connect controls when Web Bluetooth cannot work (iOS/iPadOS, insecure
+// context). When supported, nothing is touched.
+function applyWebBluetoothSupport() {
+  if (webBluetoothSupported()) return true;
+  const section = document.getElementById('deviceConnection');
+  const existing = document.getElementById('bleUnsupportedNotice');
+  if (!existing && section && typeof document.createElement === 'function') {
+    const notice = document.createElement('div');
+    notice.id = 'bleUnsupportedNotice';
+    notice.className = 'ble-unsupported-notice';
+    notice.setAttribute('role', 'status');
+    const copy = document.createElement('p');
+    copy.className = 'ble-unsupported-copy';
+    copy.textContent = BLE_UNSUPPORTED_MESSAGE;
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'ble-unsupported-dismiss';
+    dismiss.setAttribute('aria-label', '关闭浏览器不支持提示');
+    dismiss.textContent = '×';
+    dismiss.addEventListener('click', () => {
+      if (typeof notice.remove === 'function') notice.remove();
+      else if (notice.parentNode) notice.parentNode.removeChild(notice);
+    });
+    notice.appendChild(copy);
+    notice.appendChild(dismiss);
+    if (typeof section.insertBefore === 'function') section.insertBefore(notice, section.firstChild || null);
+    else if (typeof section.appendChild === 'function') section.appendChild(notice);
+  }
+  for (const id of ['connectbutton', 'reconnectbutton']) {
+    const button = document.getElementById(id);
+    if (!button) continue;
+    button.disabled = true;
+    if (typeof button.setAttribute === 'function') button.setAttribute('title', BLE_UNSUPPORTED_SHORT);
+    else button.title = BLE_UNSUPPORTED_SHORT;
+  }
+  return false;
+}
+if (typeof window !== 'undefined') window.webBluetoothSupported = webBluetoothSupported;
 let gattWriteTail = Promise.resolve();
 let connectionGeneration = 0;
 let initWaiter = null;
@@ -272,10 +367,10 @@ function formatVoltageDisplay(voltageMv) {
 function updateFirmwareVersionDisplay(version = null) {
   const firmwareVersion = document.getElementById('firmwareVersion');
   if (!firmwareVersion) return;
-  firmwareVersion.innerText = typeof version === 'number' ? `0x${version.toString(16)}` : '未连接';
+  firmwareVersion.innerText = typeof version === 'number' ? `0x${version.toString(16)}` : '—';
 }
 
-function updateBatteryVoltageDisplay(voltageMv = null, fallbackText = '未连接') {
+function updateBatteryVoltageDisplay(voltageMv = null, fallbackText = '—') {
   const batteryVoltage = document.getElementById('batteryVoltage');
   const batteryWarning = document.getElementById('batteryWarning');
   if (!batteryVoltage) return;
@@ -539,7 +634,7 @@ async function syncTimeOnConnect(owner = null) {
 function displayModeName(mode) {
   if (mode === 1) return '日历模式';
   if (mode === 3) return '全屏时钟';
-  if (mode === 4) return '待办事项+日历';
+  if (mode === 4) return '待办+日历';
   if (mode === 5) return '全屏待办';
   return '时钟+日历';
 }
@@ -926,7 +1021,7 @@ function disconnect() {
   const isInternalRetryDisconnect = internalDisconnectInProgress || Date.now() < internalDisconnectSuppressUntil;
   resetVariables();
   updateButtonStatus();
-  updateBatteryVoltageDisplay(null, '未连接');
+  updateBatteryVoltageDisplay(null);
   updateFirmwareVersionDisplay(null);
   if (!isInternalRetryDisconnect) {
     clearLogOnNextSuccessfulConnect = true;
@@ -1046,27 +1141,77 @@ function showDeviceSelectModal(candidates, refreshCandidatesFn = null) {
   }
 
   let currentCandidates = candidates.slice();
-  modal.style.display = 'flex';
+  // Native <dialog> when available; older DOM stubs / browsers fall back to the
+  // previous display:flex overlay path.
+  const dialogSupported = typeof modal.showModal === 'function' && typeof modal.close === 'function';
+  // Focus and page-scroll state are captured before the modal opens and
+  // restored on every close path (candidate, cancel, Esc, backdrop).
+  const previousFocus = typeof document.activeElement !== 'undefined' ? document.activeElement : null;
+  const htmlStyle = document.documentElement && document.documentElement.style;
+  const bodyStyle = document.body && document.body.style;
+  const previousOverflow = { html: htmlStyle ? htmlStyle.overflow : '', body: bodyStyle ? bodyStyle.overflow : '' };
+  const lockPageScroll = () => {
+    if (htmlStyle) htmlStyle.overflow = 'hidden';
+    if (bodyStyle) bodyStyle.overflow = 'hidden';
+  };
+  const unlockPageScroll = () => {
+    if (htmlStyle) htmlStyle.overflow = previousOverflow.html;
+    if (bodyStyle) bodyStyle.overflow = previousOverflow.body;
+  };
 
   return new Promise((resolve) => {
     let settled = false;
+    let nativeOpened = false;
+    let pendingResult = null;
     let refreshAttempted = false;
     let lastScanStatus = 'ok';
+    let firstItem = null;
 
     const updateHint = () => {
       hint.innerText = `检测到 ${currentCandidates.length} 个 ${EPD_DEVICE_NAME_PREFIX} 设备（已按信号强度排序，越靠前越强）`;
     };
 
-    const close = (selected) => {
+    const focusElement = (element) => {
+      if (element && typeof element.focus === 'function') {
+        try { element.focus({ preventScroll: true }); } catch (_) {
+          // Older focus() implementations reject the options object.
+          try { element.focus(); } catch (_) { /* Not focusable. */ }
+        }
+      }
+    };
+
+    const restoreFocus = () => {
+      if (!previousFocus || typeof previousFocus.focus !== 'function' || previousFocus.disabled) return;
+      if (typeof document.contains === 'function' && !document.contains(previousFocus)) return;
+      focusElement(previousFocus);
+    };
+
+    const cleanup = () => {
+      if (typeof modal.removeEventListener === 'function') {
+        modal.removeEventListener('click', onOverlayClick);
+        modal.removeEventListener('close', onNativeClose);
+        modal.removeEventListener('cancel', onNativeCancel);
+      }
+      if (typeof cancelBtn.removeEventListener === 'function') cancelBtn.removeEventListener('click', onCancel);
+      if (typeof refreshBtn.removeEventListener === 'function') refreshBtn.removeEventListener('click', onRefresh);
+      if (typeof document.removeEventListener === 'function') document.removeEventListener('keydown', onDocumentKeydown);
+    };
+
+    const finish = (selected) => {
       if (settled) return;
       settled = true;
-      modal.style.display = 'none';
-      modal.removeEventListener('click', onOverlayClick);
-      cancelBtn.removeEventListener('click', onCancel);
-      refreshBtn.removeEventListener('click', onRefresh);
-      document.removeEventListener('keydown', onKeydown);
+      cleanup();
+      unlockPageScroll();
       refreshBtn.disabled = false;
       refreshBtn.innerText = '刷新扫描';
+      if (!dialogSupported) {
+        // Keep the old fallback usable in stubs/browsers without <dialog>.
+        if (modal.style) modal.style.display = 'none';
+        if (typeof modal.removeAttribute === 'function') modal.removeAttribute('open');
+      } else if (typeof modal.close === 'function' && modal.open) {
+        try { modal.close(); } catch (_) { /* Already closed. */ }
+      }
+      restoreFocus();
       resolve({
         selected,
         refreshAttempted,
@@ -1074,8 +1219,23 @@ function showDeviceSelectModal(candidates, refreshCandidatesFn = null) {
         lastScanStatus
       });
     };
+
+    // Close through modal.close() so the native close event is the single
+    // resolve path; fallback stubs resolve directly.
+    const requestClose = (selected) => {
+      pendingResult = selected;
+      if (dialogSupported && nativeOpened) {
+        try { modal.close(); } catch (_) { finish(selected); }
+        return;
+      }
+      finish(selected);
+    };
+
     const renderCandidateList = () => {
-      list.innerHTML = '';
+      firstItem = null;
+      if (typeof document.createElement !== 'function') return;
+      if (typeof list.innerHTML === 'string' || 'innerHTML' in list) list.innerHTML = '';
+      if (typeof list.appendChild !== 'function') return;
       if (currentCandidates.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'device-modal-empty';
@@ -1105,17 +1265,58 @@ function showDeviceSelectModal(candidates, refreshCandidatesFn = null) {
         rssiSpan.textContent = rssiText;
         item.appendChild(rssiSpan);
 
-        item.addEventListener('click', () => close(candidate));
+        item.addEventListener('click', () => requestClose(candidate));
+        if (index === 0) firstItem = item;
         list.appendChild(item);
       });
     };
 
-    const onCancel = () => close(null);
+    const firstCandidateButton = () => firstItem ||
+      (typeof list.querySelector === 'function' ? list.querySelector('.device-modal-item') : null);
+
+    const onCancel = () => requestClose(null);
     const onOverlayClick = (event) => {
-      if (event.target === modal) close(null);
+      // For <dialog>, a click on the ::backdrop targets the dialog element itself.
+      if (event.target === modal) requestClose(null);
     };
-    const onKeydown = (event) => {
-      if (event.key === 'Escape') close(null);
+    const onNativeClose = () => finish(pendingResult);
+    const onNativeCancel = (event) => {
+      // Esc / cancel: report "no selection" and close through requestClose so
+      // there is exactly one resolve.
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      requestClose(null);
+    };
+    const onDocumentKeydown = (event) => {
+      if (event.key === 'Escape' && !dialogSupported) {
+        // Native dialogs fire cancel -> our single close path; only the
+        // fallback overlay needs a manual Escape handler.
+        event.preventDefault();
+        requestClose(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      // Keep sequential focus inside the modal. Native modal dialogs already
+      // make the page inert, but Chromium can still move focus to <body> for
+      // one step after the last control; wrap explicitly so it never leaves.
+      if (typeof modal.querySelectorAll !== 'function') return;
+      const focusables = Array.from(modal.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      )).filter(element => !element.disabled &&
+        (typeof element.offsetParent === 'undefined' || element.offsetParent !== null));
+      if (!focusables.length) return;
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      const inside = typeof modal.contains === 'function' && active && modal.contains(active);
+      if (!inside) {
+        event.preventDefault();
+        focusElement(first);
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        focusElement(last);
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        focusElement(first);
+      }
     };
     const onRefresh = async () => {
       if (!refreshCandidatesFn) return;
@@ -1140,13 +1341,40 @@ function showDeviceSelectModal(candidates, refreshCandidatesFn = null) {
       }
     };
 
-    cancelBtn.addEventListener('click', onCancel);
-    refreshBtn.addEventListener('click', onRefresh);
-    modal.addEventListener('click', onOverlayClick);
-    document.addEventListener('keydown', onKeydown);
+    if (typeof cancelBtn.addEventListener === 'function') cancelBtn.addEventListener('click', onCancel);
+    if (typeof refreshBtn.addEventListener === 'function') refreshBtn.addEventListener('click', onRefresh);
+    if (typeof modal.addEventListener === 'function') {
+      modal.addEventListener('click', onOverlayClick);
+      if (dialogSupported) {
+        modal.addEventListener('close', onNativeClose);
+        modal.addEventListener('cancel', onNativeCancel);
+      }
+    }
+    if (typeof document.addEventListener === 'function') document.addEventListener('keydown', onDocumentKeydown);
 
     updateHint();
     renderCandidateList();
+
+    // Open: native modal dialog keeps the rest of the page inert; the fallback
+    // keeps the previous display:flex overlay behaviour.
+    if (dialogSupported) {
+      if (modal.style) modal.style.display = '';
+      try {
+        modal.showModal();
+        nativeOpened = true;
+      } catch (_) {
+        // showModal can throw (e.g. already open); fall back but keep the
+        // native close path when the dialog is in fact open.
+        nativeOpened = dialogSupported && modal.open === true;
+      }
+    }
+    if (!nativeOpened) {
+      if (modal.style) modal.style.display = 'flex';
+      if (typeof modal.setAttribute === 'function') modal.setAttribute('open', '');
+    }
+    lockPageScroll();
+    // Focus the first candidate (or 取消 when the list is empty) inside the dialog.
+    focusElement(firstCandidateButton() || cancelBtn);
   });
 }
 
@@ -1235,6 +1463,11 @@ async function requestBleDevice() {
 }
 
 async function preConnect() {
+  if (!webBluetoothSupported()) {
+    addLog(BLE_UNSUPPORTED_MESSAGE);
+    if (typeof showToast === 'function') showToast(BLE_UNSUPPORTED_SHORT, 4600);
+    return false;
+  }
   if (gattServer != null && gattServer.connected) {
     if (bleDevice != null && bleDevice.gatt.connected) {
       bleDevice.gatt.disconnect();
@@ -1265,6 +1498,11 @@ async function preConnect() {
 }
 
 async function reConnect() {
+  if (!webBluetoothSupported()) {
+    addLog(BLE_UNSUPPORTED_MESSAGE);
+    if (typeof showToast === 'function') showToast(BLE_UNSUPPORTED_SHORT, 4600);
+    return false;
+  }
   if (bleDevice != null && bleDevice.gatt.connected)
     bleDevice.gatt.disconnect();
   resetVariables();
@@ -1605,8 +1843,9 @@ async function connect() {
       });
       await epdCharacteristic.startNotifications();
       ensureConnected();
-      if (window.ExternalResourceInstaller && EpdFirmwarePolicy.isNewFirmware(appVersion))
-        window.ExternalResourceInstaller.bind(epdCharacteristic);
+      // Lazy-loaded resource scripts may not be registered yet; the shared hook
+      // binds now when available and can be called again after late loading.
+      rebindResourceInstaller();
 
       // INIT 后固件会上报电压，并遵循协议连接初始化顺序。
       if (!await write(EpdCmd.INIT, null, true, true, true, setupOperation)) {
@@ -1860,6 +2099,7 @@ function updateImage() {
     const message = '图片读取失败，请选择有效的 PNG、JPG、BMP 或 WebP 图片。';
     showToast(message, 4000);
     addLog(message);
+    if (typeof window !== 'undefined' && window.CanvasView) window.CanvasView.refresh();
   };
   image.onload = function () {
     releaseImageUrl();
@@ -1871,6 +2111,7 @@ function updateImage() {
       ctx.drawImage(image, 0, 0, image.width, image.height, 0, 0, canvas.width, canvas.height);
       if (paintManager) paintManager.captureBaseImage();
       convertDithering();
+      if (typeof window !== 'undefined' && window.CanvasView) window.CanvasView.refresh();
     } else {
       showToast('已进入裁剪模式：缩放、拖动图片使其填满画布，再点击“完成”。', 4800);
       if (paintManager) paintManager.setActiveTool(null, '');
@@ -2073,6 +2314,7 @@ function clearCanvas() {
     paintManager.clearScheduleCache(); // Clear schedule cache
     if (cropManager.isCropMode()) cropManager.exitCropMode();
     paintManager.saveToHistory(); // Save cleared canvas to history
+    if (typeof window !== 'undefined' && window.CanvasView) window.CanvasView.refresh();
     return true;
   }
   return false;
@@ -2238,6 +2480,7 @@ function initConsole() {
   initEventHandlers();
   initConsoleLogPreference();
   window.setConsoleLogEnabled = setConsoleLogEnabled;
+  applyWebBluetoothSupport();
   updateDeviceFilterButton();
   updateButtonStatus();
   updateFooterInfo();

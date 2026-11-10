@@ -3,11 +3,30 @@
 
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<title>墨水屏控制台</title>
+	<meta name="description" content="连接、配置墨水屏设备，编辑图片、待办、日历标注并生成外置 Flash 资源。">
 	<link rel="shortcut icon" type="image/png" href="favicon.png">
 	<meta name="theme-color" content="#2563eb">
-	<link rel="stylesheet" href="css/main.css?v=20261025a">
+	<script>
+		// Apply the saved/system theme before first paint so dark-mode users never
+		// see a light flash while the deferred scripts are still downloading.
+		(function () {
+			try {
+				var stored = localStorage.getItem('epd_console_theme');
+				var dark = stored === 'dark' ||
+					(stored !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+				document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+			} catch (e) { }
+		})();
+	</script>
+	<link rel="manifest" href="manifest.webmanifest">
+	<link rel="apple-touch-icon" href="icons/icon-192.png">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-status-bar-style" content="default">
+	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
+	<link rel="stylesheet" href="css/main.css?v=20261109k">
 </head>
 
 <body class="workspace-shell">
@@ -19,21 +38,21 @@
 				<div><p class="page-kicker">EPD / WORKSPACE</p><h1>墨水屏控制台</h1><p class="page-subtitle">连接设备，让每一屏都恰到好处。</p></div>
 			</div>
 			<div class="device-info header-device-info" aria-label="设备信息" aria-live="polite">
-				<div class="device-metric"><span class="metric-label">设备电压</span><span id="batteryVoltage" class="metric-value">未连接</span><span id="batteryWarning" class="device-warning" style="display:none;"></span></div>
-				<div class="device-metric"><span class="metric-label">固件版本</span><span id="firmwareVersion" class="metric-value">未连接</span></div>
+				<div class="device-metric"><span class="metric-label">设备电压</span><span id="batteryVoltage" class="metric-value">—</span><span id="batteryWarning" class="device-warning" style="display:none;"></span></div>
+				<div class="device-metric"><span class="metric-label">固件版本</span><span id="firmwareVersion" class="metric-value">—</span></div>
 			</div>
 			<div class="page-actions">
 				<span id="connectionBadge" class="connection-badge" data-state="disconnected" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connectionLabel">未连接</span></span>
-				<button id="themeToggle" type="button" class="secondary" aria-pressed="false">深色外观</button>
+				<button id="themeToggle" type="button" class="secondary" aria-pressed="false" title="切换到深色主题"><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.2A8.5 8.5 0 1 1 10.8 3.4a7 7 0 0 0 9.8 9.8Z"/></svg><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg><span data-theme-label>深色主题</span></button>
 				<button id="openDfuPageButton" type="button" class="secondary" onclick="openDfuPage()" disabled title="固件升级开发中，暂未开放">固件升级（开发中）</button>
 			</div>
 		</header>
 		<nav id="workspaceNav" class="workspace-nav" aria-label="控制台导航">
-			<a class="active" href="#deviceConnection" aria-current="page">设备连接</a>
-			<a href="#imageWorkspace">图片工作台</a>
-			<a href="#todoWorkspace">待办事项</a>
-			<a href="#calendarWorkspace">日期标注</a>
-			<a href="#externalResources">设备资源</a>
+			<a class="active" href="#deviceConnection" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10M7 17L17 7M12 3v18"/></svg></span><span class="nav-label">设备连接</span></a>
+			<a href="#imageWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 15l-5-5L5 19"/></svg></span><span class="nav-label">图片工作台</span></a>
+			<a href="#todoWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></span><span class="nav-label">待办事项</span></a>
+			<a href="#calendarWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span><span class="nav-label">日期标注</span></a>
+			<a href="#externalResources"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><span class="nav-label">设备资源</span></a>
 		</nav>
 		<div id="workspaceViewport" class="workspace-viewport" tabindex="-1" aria-label="功能内容">
 		<div id="deviceConnectionPanel" class="overview-grid" data-workspace-panel="deviceConnection">
@@ -74,6 +93,7 @@
 					<button id="setDriverbutton" type="button" class="primary" onclick="setDriver()">确定</button>
 				</div>
 			</div>
+			<p class="field-hint connection-hint">首次连接时浏览器会弹出设备选择框；若列表为空，可点「不过滤设备」或刷新页面后重试。</p>
 			<details class="help-details connection-log"><summary>连接日志与诊断</summary><div class="log-toolbar"><span class="dfu-hint">保留最近 200 条记录</span><div class="flex-group"><button id="exportLogButton" type="button" class="secondary">导出日志</button><button type="button" class="secondary" onclick="clearLog()">清空</button></div></div><div class="log-container" id="log" aria-label="蓝牙连接日志"></div></details>
 		</section>
 		<section id="deviceControls" class="section" aria-labelledby="controlsHeading">
@@ -95,7 +115,7 @@
 				<div class="flex-group mode-actions">
 					<button id="calendarmodebutton" type="button" class="primary" onclick="syncTime(1)">日历模式</button>
 					<button id="clockmodebutton" type="button" class="primary" onclick="syncTime(2)">时钟+日历</button>
-					<button id="todocalendarmodebutton" type="button" class="primary" onclick="syncTime(4)" disabled>待办事项+日历</button>
+					<button id="todocalendarmodebutton" type="button" class="primary" onclick="syncTime(4)" disabled>待办+日历</button>
 					<button id="todofullmodebutton" type="button" class="primary" onclick="syncTime(5)" disabled>全屏待办</button>
 					<button id="legacyclockbutton" type="button" class="primary" onclick="syncTimeLegacy()"
 						style="display:none;">全屏时钟</button>
@@ -110,10 +130,29 @@
 				</div>
 			</div>
 		</section>
+		<section class="section quick-start" aria-labelledby="quickStartHeading">
+			<div class="section-heading"><div><p class="section-kicker">GETTING STARTED</p><h2 id="quickStartHeading">快速开始</h2></div><span class="device-badge">3 步上手</span></div>
+			<ol class="quick-start-steps">
+				<li><span class="quick-start-index" aria-hidden="true">01</span><div><h3>连接设备</h3><p>点击上方的「连接设备」，在浏览器弹窗中选择墨水屏。连接后会自动同步时间并读取电压、固件版本。</p></div></li>
+				<li><span class="quick-start-index" aria-hidden="true">02</span><div><h3>选择显示模式</h3><p>在「设备控制」选择日历、时钟或待办布局，设备会按所选模式刷新屏幕。</p><button type="button" class="secondary" data-workspace-link="todoWorkspace">配置待办</button></div></li>
+				<li><span class="quick-start-index" aria-hidden="true">03</span><div><h3>创作并发送</h3><p>在「图片工作台」导入图片，或直接用画笔、文字和课程表创作，预览确认后发送到屏幕。</p><button type="button" class="secondary" data-workspace-link="imageWorkspace">打开图片工作台</button></div></li>
+			</ol>
+			<p class="field-hint quick-start-note">设备离线时仍会按已同步的内容刷新；外置 Flash 中的日历、布局和字模可在「设备资源」工作区更新。</p>
+		</section>
 		</div>
 		<section id="imageWorkspace" class="section image-section" data-workspace-panel="imageWorkspace" aria-labelledby="imageHeading" tabindex="-1" hidden>
 			<div class="section-heading"><div><p class="section-kicker">02 / IMAGE STUDIO</p><h2 id="imageHeading">图片工作台</h2></div><span class="device-badge">编辑 · 预览 · 发送</span></div>
 			<p class="section-note">导入图片、调整效果，也可以用画笔、文字和课表工具直接创作。</p>
+			<div class="image-action-bar" role="region" aria-label="图片发送操作">
+				<div class="image-action-copy">
+					<div class="image-action-title"><b>发送到设备</b><span class="image-orientation">画面方向 <span id="orientationBadge">自动识别中...</span></span></div>
+					<div class="status-bar" role="status" aria-live="polite"><b>传输状态：</b><span id="status"></span></div>
+				</div>
+				<div class="image-action-buttons">
+					<button id="downloadPreviewButton" type="button" class="secondary">下载预览</button>
+					<button id="sendimgbutton" type="button" class="primary" onclick="sendimg()">发送图片</button>
+				</div>
+			</div>
 			<div id="imageDropZone" class="image-drop-zone">
 				<div class="upload-icon" aria-hidden="true">↥</div><div class="upload-copy"><label for="imageFile">选择图片，或拖放到这里</label><p>PNG / JPG / BMP / WebP · 比例不匹配时自动进入裁剪</p><p id="imageFileName" role="status">尚未选择图片</p></div>
 				<input type="file" id="imageFile" accept=".png,.jpg,.bmp,.webp,.jpeg" onchange="updateImage()" aria-label="选择要编辑的图片">
@@ -187,8 +226,6 @@
 					<input type="number" id="interleavedcount" value="20" min="1" max="100" title="每 N 块等待一次 GATT 确认（1-100，非法值回退 20）">
 				</div>
 			</div>
-			<div class="status-bar" role="status" aria-live="polite"><b>传输状态：</b><span id="status"></span></div>
-			<div class="orientation-hint"><b>画面方向：</b><span id="orientationBadge">自动识别中...</span></div>
 			<div class="flex-container">
 				<div class="flex-group">
 					<button type="button" class="secondary" onclick="rotateCanvas()">旋转</button>
@@ -196,8 +233,15 @@
 					<button type="button" class="secondary" onclick="flipCanvas()">翻转(上下)</button>
 					<button type="button" class="secondary" onclick="clearCanvas()">清除画布</button>
 					<button type="button" class="secondary debug" onclick="downloadDataArray()">下载数组</button>
-					<button id="downloadPreviewButton" type="button" class="secondary">下载预览</button>
-					<button id="sendimgbutton" type="button" class="primary" onclick="sendimg()">发送图片</button>
+				</div>
+			</div>
+			<div class="canvas-view-bar">
+				<span id="canvasDimensions" class="canvas-dimensions">400 × 300 px</span>
+				<div class="canvas-zoom-controls" role="group" aria-label="画布缩放">
+					<button id="canvasZoomOut" type="button" class="secondary" title="缩小画布" aria-label="缩小画布">−</button>
+					<span id="canvasZoomValue" class="canvas-zoom-value" aria-live="polite">100%</span>
+					<button id="canvasZoomIn" type="button" class="secondary" title="放大画布" aria-label="放大画布">+</button>
+					<button id="canvasZoomFit" type="button" class="secondary" title="适应画布区域宽度">适应宽度</button>
 				</div>
 			</div>
 			<div class="canvas-container">
@@ -215,7 +259,14 @@
 				</div>
 				<p id="paint-tool-hint" class="paint-tool-hint">选择工具开始创作，画布上的内容会在切换工具时保留。</p>
 				<div class="canvas-title"></div>
-				<canvas id="canvas" width="400" height="300" aria-label="墨水屏图片编辑画布"></canvas>
+				<div class="canvas-stage">
+					<canvas id="canvas" width="400" height="300" aria-label="墨水屏图片编辑画布"></canvas>
+					<div id="canvasEmptyHint" class="canvas-empty-hint" aria-hidden="true">
+						<span class="canvas-empty-icon" aria-hidden="true">✎</span>
+						<strong>空白画布</strong>
+						<span class="canvas-empty-subtitle">选择图片，或使用画笔、文字、课程表开始创作</span>
+					</div>
+				</div>
 				<p id="paint-tool-status" class="paint-tool-status" role="status" aria-live="polite"></p>
 				<div class="tool-panel brush-tools">
 					<div class="tool-panel-heading"><div><h3>画笔与橡皮擦</h3><p>在画布上拖动绘制，点击可画圆点。橡皮擦将经过的位置涂为白色。</p></div><span id="brush-preview" class="brush-preview" aria-hidden="true"></span></div>
@@ -236,7 +287,7 @@
 							<div class="tool-field"><label for="text-color">文字颜色</label><select id="text-color"><option value="#000000">黑色</option><option value="#FF0000">红色</option><option value="#FFFF00">黄色</option><option value="#00FF00">绿色</option><option value="#0000FF">蓝色</option><option value="#FFFFFF">白色</option></select></div>
 							<div class="tool-field"><label for="text-align">对齐方式</label><select id="text-align"><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select></div>
 							<div class="tool-field"><label for="text-line-height">行距</label><input type="number" id="text-line-height" value="1.35" min="1" max="3" step="0.05"></div>
-							<div class="tool-field"><span class="field-label">字形</span><div class="format-buttons"><button id="text-bold" type="button" title="粗体" aria-pressed="false"><b>B</b></button><button id="text-italic" type="button" title="斜体" aria-pressed="false"><i>I</i></button></div></div>
+							<div class="tool-field"><span class="field-label">字形</span><div class="format-buttons"><button id="text-bold" type="button" title="粗体" aria-label="粗体" aria-pressed="false"><b>B</b></button><button id="text-italic" type="button" title="斜体" aria-label="斜体" aria-pressed="false"><i>I</i></button></div></div>
 						</div>
 					</div>
 					<div class="tool-actions"><button id="add-text-btn" type="button" class="primary">添加文字</button><button id="cancel-text-btn" type="button" class="secondary">取消选择</button><button id="delete-text-btn" type="button" class="danger" disabled>删除文字</button></div>
@@ -268,8 +319,13 @@
 			</div>
 		</section>
 		<section id="todoWorkspace" class="section" data-workspace-panel="todoWorkspace" aria-labelledby="todoCalendarHeading" tabindex="-1" hidden>
-			<div class="section-heading"><div><p class="section-kicker">TODO / WORKSPACE</p><h2 id="todoCalendarHeading">待办事项</h2></div><span id="todoCalendarCount" class="device-badge">0 / 32</span></div>
+			<div class="section-heading"><div><p class="section-kicker">03 / TODO</p><h2 id="todoCalendarHeading">待办事项</h2></div><span id="todoCalendarCount" class="device-badge">0 / 32</span></div>
 			<p class="section-note">选择待办+日历或全屏待办。设置触发和截止时间，保存后设备离线也会自动更新；两种布局共用这份清单。</p>
+			<div class="todo-device-bar">
+				<div class="todo-calendar-device-actions"><button id="todoCalendarRead" type="button" class="secondary" data-device-operation disabled>读取设备待办</button><button id="todoCalendarSave" type="button" class="primary" data-device-operation disabled>保存到设备</button><button id="todoCalendarActivate" type="button" class="secondary" data-device-operation disabled>启用待办+日历</button></div>
+				<p class="field-hint todo-device-hint">先保存清单，再启用所选布局。布局选择只改变预览，启用后才切换设备。</p>
+				<p id="todoCalendarStatus" class="field-hint" role="status" aria-live="polite">草稿自动保存在此浏览器。读取设备或导入备份将替换当前草稿，保存到设备后生效。</p>
+			</div>
 			<div class="todo-calendar-workbench">
 				<div class="todo-calendar-editor">
 					<form id="todoCalendarForm" class="todo-calendar-form">
@@ -303,13 +359,24 @@
 					<p class="field-hint">留空使用当前时间。时间按网页所在时区设置；切换模式会同步设备时间。预览使用当前 UIR2 布局和设备字模，连接新版设备并发送布局资源后生效。缺失字模随待办保存到设备；温度未知时使用 25℃、电压使用 3.1V 示例。</p>
 				</aside>
 			</div>
+			<div class="todo-list-heading">
+				<div><h3>待办清单</h3><p id="todoCalendarListSummary" class="field-hint">设备端按常驻优先、触发时间排序。</p></div>
+				<div class="todo-list-tools"><button id="todoCalendarBatchToggle" type="button" class="secondary" aria-pressed="false" aria-controls="todoCalendarBatchBar">批量操作</button></div>
+			</div>
+			<div id="todoCalendarBatchBar" class="todo-batch-bar" role="group" aria-label="批量操作" hidden>
+				<label class="todo-batch-select"><input id="todoCalendarSelectAll" type="checkbox"> 全选</label>
+				<span id="todoCalendarSelectedCount" class="todo-batch-count" aria-live="polite">已选 0 项</span>
+				<div class="todo-batch-actions">
+					<button id="todoCalendarBatchComplete" type="button" class="secondary" disabled>完成</button>
+					<button id="todoCalendarBatchRestore" type="button" class="secondary" disabled>恢复</button>
+					<button id="todoCalendarBatchDelete" type="button" class="danger" disabled>删除</button>
+
+				</div>
+			</div>
 			<div id="todoCalendarList" class="todo-calendar-list" aria-label="编辑定时待办事项"></div>
-			<div class="todo-calendar-device-actions"><button id="todoCalendarRead" type="button" class="secondary" data-device-operation disabled>读取设备待办</button><button id="todoCalendarSave" type="button" class="primary" data-device-operation disabled>保存到设备</button><button id="todoCalendarActivate" type="button" class="secondary" data-device-operation disabled>启用待办+日历</button></div>
-			<p class="field-hint">先保存清单，再启用所选布局。布局选择只改变预览，启用后才切换设备。</p>
-			<p id="todoCalendarStatus" class="field-hint" role="status" aria-live="polite">草稿自动保存在此浏览器。读取设备或导入备份将替换当前草稿，保存到设备后生效。</p>
 		</section>
 		<section id="calendarWorkspace" class="section" data-workspace-panel="calendarWorkspace" aria-labelledby="calendarHeading" tabindex="-1" hidden>
-			<div class="section-heading"><div><p class="section-kicker">03 / CALENDAR</p><h2 id="calendarHeading">日期标注</h2></div><span id="calendarAnnotationCount" class="device-badge">0 / 64</span></div>
+			<div class="section-heading"><div><p class="section-kicker">04 / CALENDAR</p><h2 id="calendarHeading">日期标注</h2></div><span id="calendarAnnotationCount" class="device-badge">0 / 64</span></div>
 			<p class="section-note">用红点提醒重要日期，或加上简短的文字。先在这里编辑，再保存到设备日历。</p>
 			<div class="annotation-workbench">
 				<div class="annotation-editor">
@@ -347,132 +414,160 @@
 			<details class="help-details annotation-rules"><summary>标注显示规则</summary><ul><li>短标签最多 9 个字节，通常可输入 3 个汉字或 9 个英文字母；缺失字模会在保存时由网页生成并写入设备。</li><li>标签显示在日期下方时，会替换该日的节日或农历文字，并显示红点；带有「休／班」标记的日期，红点改到左上角。</li><li>标签显示在右上角时，保留节日和农历；标签留空时仅显示红点。</li><li>当日日期下方为红色背景，请使用白色或黑色标签；红字会与背景重合。</li><li>英文字母使用小号字库；白色标签在白色背景上可能不明显。</li></ul><p class="dfu-hint">连接新版设备后自动读取标注，收到外置 Flash 写入确认后提示保存成功。</p></details>
 		</section>
 		<section id="externalResources" class="section" data-workspace-panel="externalResources" aria-labelledby="resourcesHeading" tabindex="-1" hidden>
-			<div class="section-heading"><div><p class="section-kicker">04 / RESOURCES</p><h2 id="resourcesHeading">设备资源</h2></div><span class="device-badge">日历 · 布局 · 字体</span></div>
-			<p class="section-note">进入此页优先恢复本地草稿；没有草稿时，浏览器生成默认资源并自动载入。可修改日历、布局或字模后重新生成，再通过蓝牙发送到设备。</p>
-			<div class="resource-generation-panel">
-				<div><h3>在浏览器中生成资源</h3><p class="resource-panel-note">包含分区表、日历、布局、字体、设备配置、日期标注和待办事项，共 7 个 ERS 文件。生成后自动载入下方待发送区。</p></div>
-				<div class="external-resource-actions">
-					<button id="resourceGenerateDefault" data-resource-editor-action type="button" class="secondary" onclick="ExternalResourceEditor.loadDefault()">生成默认资源</button>
-					<button id="resourceGenerate" data-resource-editor-action type="button" class="primary" onclick="ExternalResourceEditor.generate()">重新生成并载入</button>
-					<button id="resourceDownloadAll" data-resource-editor-action type="button" class="secondary" onclick="ExternalResourceEditor.downloadAll()">下载全部资源 ZIP</button>
-				</div>
-				<div id="resourceEditorStatus" class="external-resource-message" role="status" aria-live="polite">进入此页后自动准备资源，也可选择已有资源目录。</div>
-				<p id="resourceDirtyStatus" class="dfu-hint" role="status">资源准备中。</p>
-				<div class="resource-generation-progress"><progress id="resourceGenerationProgress" max="1" value="0" aria-label="资源生成进度"></progress><button id="resourceGenerationCancel" type="button" onclick="ExternalResourceEditor.cancel()" disabled>取消生成</button></div>
-			</div>
-			<div class="external-resource-actions">
-				<label for="externalResourceFolder" class="external-resource-picker">选择资源目录<input id="externalResourceFolder" class="picker-input" type="file" accept=".ers" multiple webkitdirectory directory aria-label="选择 ERS 资源目录"></label>
-				<button id="externalResourceInstall" type="button" class="primary" onclick="ExternalResourceInstaller.install()" disabled>发送资源到设备</button>
-				<button id="externalResourceRefresh" type="button" class="secondary" onclick="ExternalResourceInstaller.refresh()" disabled>读取分区</button>
-				<button id="externalResourceReadback" type="button" class="secondary" onclick="ExternalResourceInstaller.readback()" disabled>回读资源</button>
-				<button id="externalResourceSave" type="button" class="secondary" onclick="ExternalResourceInstaller.saveReadback()" disabled>保存到本地</button>
-				<button id="externalResourceOffline" type="button" class="secondary" onclick="ExternalResourceInstaller.runOffline()" disabled>应用并断开连接</button>
-			</div>
-			<p class="dfu-hint">空白设备安装完整资源；已有分区表的设备更新日历、布局和字体，保留已安装的设备配置、日期标注与待办事项；已删除或缺失的分区从待发送包恢复。</p>
-			<div class="checkbox-options"><label><input id="externalResourceAutoOffline" type="checkbox" checked> 更新完成后自动断开连接</label>
-			<label><input id="externalResourceForce" type="checkbox"> 强制重写未变化资源</label>
-			</div>
-			<p class="dfu-hint">保持蓝牙连接也可切换模式并刷新屏幕；资源写入期间暂停刷新。断开后时钟继续运行，蓝牙按原策略间歇广播。单张图片仍直接传入屏幕 RAM。</p>
-			<div id="externalResourceBundle" class="resource-panel resource-bundle-panel">
-				<div class="resource-panel-heading"><h3>待烧录资源包</h3><span class="resource-state">尚未选择</span></div>
-				<p class="resource-panel-note">选择资源目录，或在编辑器中生成资源包，即可查看包内版本与容量。</p>
-			</div>
-			<div class="resource-dashboard">
-				<div id="externalResourceUsage" class="resource-panel flash-panel">
-					<div class="resource-panel-heading"><h3>外置 Flash</h3><span class="resource-state">待获取</span></div>
-					<div class="flash-metrics">
-						<div class="flash-metric"><span class="metric-label">总容量</span><strong class="flash-metric-value">—</strong></div>
-						<div class="flash-metric"><span class="metric-label">资源占用</span><strong class="flash-metric-value">—</strong></div>
-						<div class="flash-metric"><span class="metric-label">资源分区余量</span><strong class="flash-metric-value">—</strong></div>
+			<div class="section-heading"><div><p class="section-kicker">05 / RESOURCES</p><h2 id="resourcesHeading">设备资源</h2></div><span class="device-badge">日历 · 布局 · 字体</span></div>
+			<p class="section-note">按「生成 → 发送 → 设备状态 → 高级编辑」顺序操作；进入此页会自动恢复本地草稿并生成默认资源，修改后可重新生成再通过蓝牙发送。</p>
+			<nav class="resource-steps" role="tablist" data-resource-tablist aria-label="设备资源步骤">
+				<button type="button" class="resource-step-tab" id="resourceStepTab-generate" role="tab" aria-selected="true" aria-controls="resourceStep-generate" tabindex="0" data-resource-tab="generate"><span class="resource-step-index" aria-hidden="true">01</span><span>生成资源</span></button>
+				<button type="button" class="resource-step-tab" id="resourceStepTab-send" role="tab" aria-selected="false" aria-controls="resourceStep-send" tabindex="-1" data-resource-tab="send"><span class="resource-step-index" aria-hidden="true">02</span><span>发送到设备</span></button>
+				<button type="button" class="resource-step-tab" id="resourceStepTab-status" role="tab" aria-selected="false" aria-controls="resourceStep-status" tabindex="-1" data-resource-tab="status"><span class="resource-step-index" aria-hidden="true">03</span><span>设备状态</span></button>
+				<button type="button" class="resource-step-tab" id="resourceStepTab-edit" role="tab" aria-selected="false" aria-controls="resourceStep-edit" tabindex="-1" data-resource-tab="edit"><span class="resource-step-index" aria-hidden="true">04</span><span>高级编辑</span></button>
+			</nav>
+			<div id="resourceStep-generate" class="resource-step" role="tabpanel" aria-labelledby="resourceStepTab-generate" data-resource-step="generate">
+				<div class="resource-generation-panel">
+					<div><h3>在浏览器中生成资源</h3><p class="resource-panel-note">包含分区表、日历、布局、字体、设备配置、日期标注和待办事项，共 7 个 ERS 文件。生成后自动载入下方待发送区。</p></div>
+					<div class="external-resource-actions">
+						<button id="resourceGenerateDefault" data-resource-editor-action type="button" class="secondary" onclick="ExternalResourceEditor.loadDefault()">生成默认资源</button>
+						<button id="resourceGenerate" data-resource-editor-action type="button" class="primary" onclick="ExternalResourceEditor.generate()">重新生成并载入</button>
+						<button id="resourceDownloadAll" data-resource-editor-action type="button" class="secondary" onclick="ExternalResourceEditor.downloadAll()">下载全部资源 ZIP</button>
 					</div>
-					<p class="resource-panel-note">连接设备读取实际占用；载入资源包后可查看容量估算。</p>
+					<div id="resourceEditorStatus" class="external-resource-message" role="status" aria-live="polite">进入此页后自动准备资源，也可选择已有资源目录。</div>
+					<p id="resourceDirtyStatus" class="dfu-hint" role="status">资源准备中。</p>
+					<div class="resource-generation-progress"><progress id="resourceGenerationProgress" max="1" value="0" aria-label="资源生成进度"></progress><button id="resourceGenerationCancel" type="button" onclick="ExternalResourceEditor.cancel()" disabled>取消生成</button></div>
 				</div>
-				<div id="deviceResourceVersions" class="resource-panel resource-versions-panel">
-					<div class="resource-panel-heading"><h3>设备资源版本</h3><span class="resource-state">等待连接</span></div>
-					<p class="resource-panel-note">连接后显示各模块版本和校验状态，并与待烧录资源包比较。</p>
+				<div class="resource-step-footer">
+					<button type="button" class="secondary" data-resource-goto="send">下一步：发送到设备</button>
 				</div>
 			</div>
-			<details class="help-details">
-                <summary>删除设备资源</summary>
-                <p id="externalResourceEraseHint" class="dfu-hint">连接设备并读取分区后，可删除指定分区或清空全部外置 Flash。</p>
-                <div class="external-resource-actions">
-                    <select id="externalResourceErasePartition" aria-label="要删除的分区" onchange="ExternalResourceInstaller.controls()" disabled><option value="">选择要删除的分区</option></select>
-                    <button id="externalResourceErase" type="button" class="danger" onclick="ExternalResourceInstaller.erase()" disabled>删除所选分区</button>
-                    <button id="externalResourceEraseAll" type="button" class="danger" onclick="ExternalResourceInstaller.erase(true)" disabled>清空全部外置 Flash</button>
-                </div>
-            </details>
-			<div id="externalResourceStatus" class="dfu-hint">连接设备后自动读取外置 Flash 分区状态。</div>
-			<progress id="externalResourceProgress" max="1" value="0" aria-label="设备资源传输进度"></progress>
-			<p id="externalResourceReadbackStatus" class="dfu-hint" role="status">完整回读设备资源后，可保存为 ZIP。</p>
-			<div class="external-resource-actions">
-				<button id="externalResourceSaveRecovery" type="button" class="secondary" onclick="ExternalResourceInstaller.saveRecovery()" disabled>保存恢复备份</button>
-				<button id="externalResourceRetry" type="button" class="secondary" onclick="ExternalResourceInstaller.retry()" disabled>重试未完成资源</button>
+			<div id="resourceStep-send" class="resource-step" role="tabpanel" aria-labelledby="resourceStepTab-send" data-resource-step="send" hidden>
+				<div class="external-resource-actions">
+					<label for="externalResourceFolder" class="external-resource-picker">选择资源目录<input id="externalResourceFolder" class="picker-input" type="file" accept=".ers" multiple webkitdirectory directory aria-label="选择 ERS 资源目录"></label>
+					<button id="externalResourceInstall" type="button" class="primary" onclick="ExternalResourceInstaller.install()" disabled>发送资源到设备</button>
+					<button id="externalResourceRefresh" type="button" class="secondary" onclick="ExternalResourceInstaller.refresh()" disabled>读取分区</button>
+					<button id="externalResourceReadback" type="button" class="secondary" onclick="ExternalResourceInstaller.readback()" disabled>回读资源</button>
+					<button id="externalResourceSave" type="button" class="secondary" onclick="ExternalResourceInstaller.saveReadback()" disabled>保存到本地</button>
+					<button id="externalResourceOffline" type="button" class="secondary" onclick="ExternalResourceInstaller.runOffline()" disabled>应用并断开连接</button>
+				</div>
+				<p class="dfu-hint">空白设备安装完整资源；已有分区表的设备更新日历、布局和字体，保留已安装的设备配置、日期标注与待办事项；已删除或缺失的分区从待发送包恢复。</p>
+				<div class="checkbox-options"><label><input id="externalResourceAutoOffline" type="checkbox" checked> 更新完成后自动断开连接</label>
+				<label><input id="externalResourceForce" type="checkbox"> 强制重写未变化资源</label>
+				</div>
+				<p class="dfu-hint">保持蓝牙连接也可切换模式并刷新屏幕；资源写入期间暂停刷新。断开后时钟继续运行，蓝牙按原策略间歇广播。单张图片仍直接传入屏幕 RAM。</p>
+				<div id="externalResourceStatus" class="dfu-hint">连接设备后自动读取外置 Flash 分区状态。</div>
+				<progress id="externalResourceProgress" max="1" value="0" aria-label="设备资源传输进度"></progress>
+				<p id="externalResourceReadbackStatus" class="dfu-hint" role="status">完整回读设备资源后，可保存为 ZIP。</p>
+				<div class="external-resource-actions">
+					<button id="externalResourceSaveRecovery" type="button" class="secondary" onclick="ExternalResourceInstaller.saveRecovery()" disabled>保存恢复备份</button>
+					<button id="externalResourceRetry" type="button" class="secondary" onclick="ExternalResourceInstaller.retry()" disabled>重试未完成资源</button>
+				</div>
+				<p id="externalResourceRecoveryStatus" class="dfu-hint" role="status">发送前备份待更新的旧资源；中断后可在此查看各模块结果并重试。</p>
+				<div class="resource-step-footer">
+					<button type="button" class="secondary" data-resource-goto="generate">上一步：生成资源</button>
+					<button type="button" class="secondary" data-resource-goto="status">下一步：查看设备状态</button>
+				</div>
 			</div>
-			<p id="externalResourceRecoveryStatus" class="dfu-hint" role="status">发送前备份待更新的旧资源；中断后可在此查看各模块结果并重试。</p>
-			<details class="resource-editor" open>
-				<summary>编辑并生成设备资源</summary>
-				<p>日历与布局在网页内生成，无需重新编译固件。默认资源自动就绪后，可编辑 JSON 或导入自定义文件，再重新生成。布局预览显示组件位置。</p>
-				<div class="external-resource-actions">
-					<label class="external-resource-picker">导入资源工程<input id="resourceProjectImport" data-resource-editor-action class="picker-input" type="file" accept=".json" aria-label="导入 JSON 资源工程"></label>
-					<label class="external-resource-picker">导入日历数据<input id="resourceCalendarImport" data-resource-editor-action class="picker-input" type="file" accept=".json" aria-label="导入 calendar-data.json"></label>
-					<button data-resource-editor-action type="button" onclick="ExternalResourceEditor.exportProject()">导出完整工程</button>
+			<div id="resourceStep-status" class="resource-step" role="tabpanel" aria-labelledby="resourceStepTab-status" data-resource-step="status" hidden>
+				<div id="externalResourceBundle" class="resource-panel resource-bundle-panel">
+					<div class="resource-panel-heading"><h3>待烧录资源包</h3><span class="resource-state">尚未选择</span></div>
+					<p class="resource-panel-note">选择资源目录，或在编辑器中生成资源包，即可查看包内版本与容量。</p>
 				</div>
-				<p class="dfu-hint">完整工程保存当前编辑内容、导入字体和设置，尚未写完的 JSON 也能备份；下载 ERS 或 ZIP 时会先生成并校验。</p>
-				<label for="resourceBuildRevision">资源版本（可选）</label>
-				<input id="resourceBuildRevision" data-resource-editor-action type="number" min="1" max="4294967295" step="1" placeholder="自动按模块更新">
-				<p class="dfu-hint">留空时仅为内容变化的模块增加版本；填写时为生成的全部资源使用指定版本。每次生成会更新生成时间。</p>
-				<label for="resourceCalendarSource">日历数据：节日、休班日期、文字与年份计算表</label>
-				<p class="dfu-hint">holidays 中 work=false 表示休假，true 表示补班。修改年份范围时须提供相应农历和节气计算表；默认数据覆盖 2025–2027，休班表为 2026 年。新增文字的缺失字模会由网页自动生成。</p>
-				<textarea id="resourceCalendarSource" data-resource-editor-action rows="12" spellcheck="false" aria-label="日历资源 JSON"></textarea>
-				<label for="resourceLayoutSource">布局与样式：文字模板、坐标、颜色、字体及控件参数（UIR2）</label>
-				<textarea id="resourceLayoutSource" data-resource-editor-action rows="12" spellcheck="false" aria-label="布局资源 JSON"></textarea>
-				<details><summary>迁移设备配置与日期标注（可选）</summary>
-					<p class="dfu-hint">支持与批处理脚本相同的 EPD-MIG1 备份。导入后配置与标注将包含在生成的资源中，用于初始化空白设备；已有设备仍保留当前配置与标注。</p>
-					<label class="external-resource-picker">导入迁移备份<input id="resourceMigrationImport" data-resource-editor-action class="picker-input" type="file" accept=".json" aria-label="导入 EPD-MIG1 迁移备份"></label>
-					<label for="resourceMigrationSource">迁移备份 JSON</label>
-					<textarea id="resourceMigrationSource" data-resource-editor-action rows="6" spellcheck="false" aria-label="迁移备份 JSON" placeholder="留空时保留当前资源包中的配置与标注"></textarea>
-				</details>
-				<div class="external-resource-actions">
-					<select id="resourcePreviewMode" aria-label="预览模式" onchange="ExternalResourceEditor.preview()"><option value="1">日历</option><option value="2">分屏时钟</option><option value="3">全屏时钟</option><option value="4">待办 + 日历</option><option value="5">全屏待办</option></select>
-					<button type="button" onclick="ExternalResourceEditor.preview()">预览布局</button>
-				</div>
-				<canvas id="resourceLayoutPreview" width="800" height="480" aria-label="设备布局示意"></canvas>
-				<details open><summary>字体与补字</summary>
-                    <label for="resourceFontPixelSize">界面字体像素字号（留空保留字库度量）</label><input id="resourceFontPixelSize" data-resource-editor-action type="number" min="8" max="43" placeholder="8–43；选定字体后重绘所选槽位">
-					<p class="dfu-hint">新增文字会自动补字。也可导入自己的字体，先看设备点阵效果，再生成资源。</p>
-					<div id="resourceFontDrop" class="resource-font-drop">
-						<label class="external-resource-picker">导入 TTF / OTF 字体<input id="resourceFontImport" data-resource-editor-action class="picker-input" type="file" accept=".ttf,.otf" aria-label="导入本地字体"></label>
-						<span id="resourceFontSourceInfo" class="dfu-hint">可将字体拖到这里；文件仅在浏览器内处理。</span>
+				<div class="resource-dashboard">
+					<div id="externalResourceUsage" class="resource-panel flash-panel">
+						<div class="resource-panel-heading"><h3>外置 Flash</h3><span class="resource-state">待获取</span></div>
+						<div class="flash-metrics">
+							<div class="flash-metric"><span class="metric-label">总容量</span><strong class="flash-metric-value">—</strong></div>
+							<div class="flash-metric"><span class="metric-label">资源占用</span><strong class="flash-metric-value">—</strong></div>
+							<div class="flash-metric"><span class="metric-label">资源分区余量</span><strong class="flash-metric-value">—</strong></div>
+						</div>
+						<p class="resource-panel-note">连接设备读取实际占用；载入资源包后可查看容量估算。</p>
 					</div>
-					<div class="resource-font-options">
-						<label>生成字体<select id="resourceFontFamily" data-resource-editor-action><option value="">保留原字模，自动选字体补字</option><option value="imported">已导入的 TTF / OTF</option><option value='"Microsoft YaHei", sans-serif'>系统：微软雅黑</option><option value='"SimSun", serif'>系统：宋体</option><option value='"Noto Sans CJK SC", sans-serif'>系统：思源黑体</option><option value="sans-serif">系统：默认无衬线</option><option value="serif">系统：默认衬线</option></select></label>
-						<label>作用范围<select id="resourceFontTarget" data-resource-editor-action><option value="both">小字和中字</option><option value="0">小字 WQY9</option><option value="1">中字 WQY12</option><option value="2">数字 HELVB18</option></select></label>
-						<label>生成方式<select id="resourceFontMode" data-resource-editor-action><option value="supplement">仅补充缺字</option><option value="redraw">用所选字体重绘整个槽位</option></select></label>
+					<div id="deviceResourceVersions" class="resource-panel resource-versions-panel">
+						<div class="resource-panel-heading"><h3>设备资源版本</h3><span class="resource-state">等待连接</span></div>
+						<p class="resource-panel-note">连接后显示各模块版本和校验状态，并与待烧录资源包比较。</p>
 					</div>
-					<p class="dfu-hint">仅补字会保留已有字形；重绘会更新该槽位所有字形。字号与设备槽位固定，超出尺寸会提示。系统字体按浏览器可用字体回退；导入字体会严格检查缺字。</p>
-					<label for="resourceExtraText">额外需要的文字（可选）</label>
-					<textarea id="resourceExtraText" data-resource-editor-action rows="3" spellcheck="false" placeholder="输入将来要使用的文字，也可导入 UTF-8 TXT"></textarea>
-					<div class="external-resource-actions"><label class="external-resource-picker">导入补字 TXT<input id="resourceExtraImport" data-resource-editor-action class="picker-input" type="file" accept=".txt,text/plain" aria-label="导入补字文本"></label><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.previewFonts()">检查字体并预览点阵</button></div>
-					<details id="resourceFontIssues" hidden open><summary>字体检查未通过的字符</summary><p class="dfu-hint">缺字时请换用包含这些字符的字体；尺寸超限时可更换字体，或使用“仅补充缺字”保留已有字形。</p><pre id="resourceFontIssueDetails" class="resource-font-issues"></pre></details>
-					<canvas id="resourceFontPreview" width="800" height="160" aria-label="最终字模的像素预览"></canvas>
-					<p id="resourceFontPreviewInfo" class="dfu-hint" role="status">预览显示最终字模的 4 倍点阵，横线为基线。</p>
-					<canvas id="resourceFontPreviewSecond" width="800" height="160" aria-label="第二字体槽位的像素预览" hidden></canvas>
-					<p id="resourceFontPreviewSecondInfo" class="dfu-hint" role="status" hidden></p>
-				</details>
-				<details><summary>导入已有 u8g2 字模 BIN（高级）</summary>
-					<p class="dfu-hint">未选择时保留原字模。支持与槽位几何一致的 u8g2 .bin；已有标注和待办需要的字模会一并检查和补充。</p>
-					<label>小字 WQY9 <input id="resourceFont0" data-resource-editor-action type="file" accept=".bin"></label>
-					<label>中字 WQY12 <input id="resourceFont1" data-resource-editor-action type="file" accept=".bin"></label>
-					<label>数字 HELVB18 <input id="resourceFont2" data-resource-editor-action type="file" accept=".bin"></label>
-				</details>
-				<div class="resource-draft"><p id="resourceDraftStatus" class="dfu-hint" role="status">编辑内容及导入字体会自动保存为本地草稿；浏览器清理站点数据后会丢失。</p><div class="external-resource-actions"><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.saveDraft()">保存草稿</button><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.restoreDraft()">恢复草稿</button><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.clearDraft()">清除草稿</button></div></div>
-				<button id="resourceDraftRecoveryExport" data-resource-editor-action type="button" hidden onclick="ExternalResourceEditor.exportProject(true)">导出保留的原草稿</button>
-				<div class="external-resource-actions">
-					<button data-resource-editor-action type="button" class="primary" onclick="ExternalResourceEditor.generate()">重新生成并载入</button>
-					<select id="resourceDownloadPart" aria-label="下载资源类型"><option value="5">日历</option><option value="6">布局</option><option value="7">字体</option><option value="1">分区表</option><option value="2">设备配置</option><option value="3">日期标注</option><option value="9">待办事项</option></select>
-					<button data-resource-editor-action type="button" onclick="ExternalResourceEditor.download()">下载单个 ERS</button>
 				</div>
-			</details>
+				<details class="help-details">
+	                <summary>删除设备资源</summary>
+	                <p id="externalResourceEraseHint" class="dfu-hint">连接设备并读取分区后，可删除指定分区或清空全部外置 Flash。</p>
+	                <div class="external-resource-actions">
+	                    <select id="externalResourceErasePartition" aria-label="要删除的分区" onchange="ExternalResourceInstaller.controls()" disabled><option value="">选择要删除的分区</option></select>
+	                    <button id="externalResourceErase" type="button" class="danger" onclick="ExternalResourceInstaller.erase()" disabled>删除所选分区</button>
+	                    <button id="externalResourceEraseAll" type="button" class="danger" onclick="ExternalResourceInstaller.erase(true)" disabled>清空全部外置 Flash</button>
+	                </div>
+	            </details>
+				<div class="resource-step-footer">
+					<button type="button" class="secondary" data-resource-goto="send">上一步：发送与校验</button>
+					<button type="button" class="secondary" data-resource-goto="edit">下一步：高级编辑</button>
+				</div>
+			</div>
+			<div id="resourceStep-edit" class="resource-step" role="tabpanel" aria-labelledby="resourceStepTab-edit" data-resource-step="edit" hidden>
+				<details class="resource-editor" open>
+					<summary>编辑并生成设备资源</summary>
+					<p>日历与布局在网页内生成，无需重新编译固件。默认资源自动就绪后，可编辑 JSON 或导入自定义文件，再重新生成。布局预览显示组件位置。</p>
+					<div class="external-resource-actions">
+						<label class="external-resource-picker">导入资源工程<input id="resourceProjectImport" data-resource-editor-action class="picker-input" type="file" accept=".json" aria-label="导入 JSON 资源工程"></label>
+						<label class="external-resource-picker">导入日历数据<input id="resourceCalendarImport" data-resource-editor-action class="picker-input" type="file" accept=".json" aria-label="导入 calendar-data.json"></label>
+						<button data-resource-editor-action type="button" onclick="ExternalResourceEditor.exportProject()">导出完整工程</button>
+					</div>
+					<p class="dfu-hint">完整工程保存当前编辑内容、导入字体和设置，尚未写完的 JSON 也能备份；下载 ERS 或 ZIP 时会先生成并校验。</p>
+					<label for="resourceBuildRevision">资源版本（可选）</label>
+					<input id="resourceBuildRevision" data-resource-editor-action type="number" min="1" max="4294967295" step="1" placeholder="自动按模块更新">
+					<p class="dfu-hint">留空时仅为内容变化的模块增加版本；填写时为生成的全部资源使用指定版本。每次生成会更新生成时间。</p>
+					<label for="resourceCalendarSource">日历数据：节日、休班日期、文字与年份计算表</label>
+					<p class="dfu-hint">holidays 中 work=false 表示休假，true 表示补班。修改年份范围时须提供相应农历和节气计算表；默认数据覆盖 2025–2027，休班表为 2026 年。新增文字的缺失字模会由网页自动生成。</p>
+					<textarea id="resourceCalendarSource" data-resource-editor-action rows="12" spellcheck="false" aria-label="日历资源 JSON"></textarea>
+					<label for="resourceLayoutSource">布局与样式：文字模板、坐标、颜色、字体及控件参数（UIR2）</label>
+					<textarea id="resourceLayoutSource" data-resource-editor-action rows="12" spellcheck="false" aria-label="布局资源 JSON"></textarea>
+					<details><summary>迁移设备配置与日期标注（可选）</summary>
+						<p class="dfu-hint">支持与批处理脚本相同的 EPD-MIG1 备份。导入后配置与标注将包含在生成的资源中，用于初始化空白设备；已有设备仍保留当前配置与标注。</p>
+						<label class="external-resource-picker">导入迁移备份<input id="resourceMigrationImport" data-resource-editor-action class="picker-input" type="file" accept=".json" aria-label="导入 EPD-MIG1 迁移备份"></label>
+						<label for="resourceMigrationSource">迁移备份 JSON</label>
+						<textarea id="resourceMigrationSource" data-resource-editor-action rows="6" spellcheck="false" aria-label="迁移备份 JSON" placeholder="留空时保留当前资源包中的配置与标注"></textarea>
+					</details>
+					<div class="external-resource-actions">
+						<select id="resourcePreviewMode" aria-label="预览模式" onchange="ExternalResourceEditor.preview()"><option value="1">日历</option><option value="2">分屏时钟</option><option value="3">全屏时钟</option><option value="4">待办 + 日历</option><option value="5">全屏待办</option></select>
+						<button type="button" onclick="ExternalResourceEditor.preview()">预览布局</button>
+					</div>
+					<canvas id="resourceLayoutPreview" width="800" height="480" aria-label="设备布局示意"></canvas>
+					<details open><summary>字体与补字</summary>
+	                    <label for="resourceFontPixelSize">界面字体像素字号（留空保留字库度量）</label><input id="resourceFontPixelSize" data-resource-editor-action type="number" min="8" max="43" placeholder="8–43；选定字体后重绘所选槽位">
+						<p class="dfu-hint">新增文字会自动补字。也可导入自己的字体，先看设备点阵效果，再生成资源。</p>
+						<div id="resourceFontDrop" class="resource-font-drop">
+							<label class="external-resource-picker">导入 TTF / OTF 字体<input id="resourceFontImport" data-resource-editor-action class="picker-input" type="file" accept=".ttf,.otf" aria-label="导入本地字体"></label>
+							<span id="resourceFontSourceInfo" class="dfu-hint">可将字体拖到这里；文件仅在浏览器内处理。</span>
+						</div>
+						<div class="resource-font-options">
+							<label>生成字体<select id="resourceFontFamily" data-resource-editor-action><option value="">保留原字模，自动选字体补字</option><option value="imported">已导入的 TTF / OTF</option><option value='"Microsoft YaHei", sans-serif'>系统：微软雅黑</option><option value='"SimSun", serif'>系统：宋体</option><option value='"Noto Sans CJK SC", sans-serif'>系统：思源黑体</option><option value="sans-serif">系统：默认无衬线</option><option value="serif">系统：默认衬线</option></select></label>
+							<label>作用范围<select id="resourceFontTarget" data-resource-editor-action><option value="both">小字和中字</option><option value="0">小字 WQY9</option><option value="1">中字 WQY12</option><option value="2">数字 HELVB18</option></select></label>
+							<label>生成方式<select id="resourceFontMode" data-resource-editor-action><option value="supplement">仅补充缺字</option><option value="redraw">用所选字体重绘整个槽位</option></select></label>
+						</div>
+						<p class="dfu-hint">仅补字会保留已有字形；重绘会更新该槽位所有字形。字号与设备槽位固定，超出尺寸会提示。系统字体按浏览器可用字体回退；导入字体会严格检查缺字。</p>
+						<label for="resourceExtraText">额外需要的文字（可选）</label>
+						<textarea id="resourceExtraText" data-resource-editor-action rows="3" spellcheck="false" placeholder="输入将来要使用的文字，也可导入 UTF-8 TXT"></textarea>
+						<div class="external-resource-actions"><label class="external-resource-picker">导入补字 TXT<input id="resourceExtraImport" data-resource-editor-action class="picker-input" type="file" accept=".txt,text/plain" aria-label="导入补字文本"></label><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.previewFonts()">检查字体并预览点阵</button></div>
+						<details id="resourceFontIssues" hidden open><summary>字体检查未通过的字符</summary><p class="dfu-hint">缺字时请换用包含这些字符的字体；尺寸超限时可更换字体，或使用“仅补充缺字”保留已有字形。</p><pre id="resourceFontIssueDetails" class="resource-font-issues"></pre></details>
+						<canvas id="resourceFontPreview" width="800" height="160" aria-label="最终字模的像素预览"></canvas>
+						<p id="resourceFontPreviewInfo" class="dfu-hint" role="status">预览显示最终字模的 4 倍点阵，横线为基线。</p>
+						<canvas id="resourceFontPreviewSecond" width="800" height="160" aria-label="第二字体槽位的像素预览" hidden></canvas>
+						<p id="resourceFontPreviewSecondInfo" class="dfu-hint" role="status" hidden></p>
+					</details>
+					<details><summary>导入已有 u8g2 字模 BIN（高级）</summary>
+						<p class="dfu-hint">未选择时保留原字模。支持与槽位几何一致的 u8g2 .bin；已有标注和待办需要的字模会一并检查和补充。</p>
+						<label>小字 WQY9 <input id="resourceFont0" data-resource-editor-action type="file" accept=".bin"></label>
+						<label>中字 WQY12 <input id="resourceFont1" data-resource-editor-action type="file" accept=".bin"></label>
+						<label>数字 HELVB18 <input id="resourceFont2" data-resource-editor-action type="file" accept=".bin"></label>
+					</details>
+					<div class="resource-draft"><p id="resourceDraftStatus" class="dfu-hint" role="status">编辑内容及导入字体会自动保存为本地草稿；浏览器清理站点数据后会丢失。</p><div class="external-resource-actions"><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.saveDraft()">保存草稿</button><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.restoreDraft()">恢复草稿</button><button data-resource-editor-action type="button" onclick="ExternalResourceEditor.clearDraft()">清除草稿</button></div></div>
+					<button id="resourceDraftRecoveryExport" data-resource-editor-action type="button" hidden onclick="ExternalResourceEditor.exportProject(true)">导出保留的原草稿</button>
+					<div class="external-resource-actions">
+						<button data-resource-editor-action type="button" class="primary" onclick="ExternalResourceEditor.generate()">重新生成并载入</button>
+						<select id="resourceDownloadPart" aria-label="下载资源类型"><option value="5">日历</option><option value="6">布局</option><option value="7">字体</option><option value="1">分区表</option><option value="2">设备配置</option><option value="3">日期标注</option><option value="9">待办事项</option></select>
+						<button data-resource-editor-action type="button" onclick="ExternalResourceEditor.download()">下载单个 ERS</button>
+					</div>
+				</details>
+				<div class="resource-step-footer">
+					<button type="button" class="secondary" data-resource-goto="status">返回设备状态</button>
+				</div>
+			</div>
 		</section>
 		</div>
 		<div class="footer">
@@ -483,14 +578,14 @@
 				<a href="https://qm.qq.com/q/SQAYIKMOKQ">交流群</a>
 				<a href="?debug=true" id="debug-toggle">开发模式</a>
 			</span>
-			<div id="busuanzi_container_site_pv" style="display:none; width: 100%; margin-top: 4px; opacity: 0.8;">
+			<div id="busuanzi_container_site_pv" style="display:none; width: 100%; margin-top: 4px;">
 				本站总访问量 <span id="busuanzi_value_site_pv">--</span> 次 |
 				访客数 <span id="busuanzi_value_site_uv">--</span> 人
 			</div>
 		</div>
 	</main>
-	<div id="deviceSelectModal" class="device-modal" style="display:none;">
-		<div class="device-modal-content" role="dialog" aria-modal="true" aria-labelledby="deviceModalTitle">
+	<dialog id="deviceSelectModal" class="device-modal" aria-labelledby="deviceModalTitle">
+		<div class="device-modal-content">
 			<div class="device-modal-header">
 				<h3 id="deviceModalTitle">选择蓝牙设备</h3>
 			</div>
@@ -501,7 +596,7 @@
 				<button id="deviceModalCancel" type="button" class="secondary">取消</button>
 			</div>
 		</div>
-	</div>
+	</dialog>
 	<dialog id="legacyFirmwareDialog" class="device-modal-content firmware-dialog" aria-labelledby="legacyFirmwareTitle" aria-describedby="legacyFirmwareMessage legacyFirmwareHint">
 		<h3 id="legacyFirmwareTitle">请使用旧版网页</h3>
 		<p id="legacyFirmwareMessage" class="device-modal-hint"></p>
@@ -512,36 +607,35 @@
 			<button type="submit" value="legacy" class="primary" autofocus>使用旧版网页</button>
 		</form>
 	</dialog>
+	<button id="backToTop" class="back-to-top" type="button" aria-label="回到顶部" title="回到顶部" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
 	<div id="toast" class="toast-message" role="status" aria-live="polite" style="display:none;"></div>
-	<script defer src="js/main.js?v=20261029a"></script>
-	<script defer src="js/dithering.js?v=20261013a"></script>
-	<script defer src="js/paint.js?v=20261013a"></script>
-	<script defer src="js/paint_schedule.js?v=20261005b"></script>
-	<script defer src="js/crop.js?v=20261005a"></script>
-	<script defer src="js/rle.js?v=20261104a"></script>
-	<script defer src="js/ble_transfer.js?v=20261026a"></script>
-	<script defer src="js/calendar_annotations.js?v=20261026b"></script>
-	<script defer src="js/resource_store.js?v=20261026a"></script>
-	<script defer src="js/resource_archive.js?v=20261004a"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261017a"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261017a"></script>
-	<script defer src="js/ui_tools/ui_preview.js?v=20261017a"></script>
-	<script defer src="js/resource_builder.js?v=20261017a"></script>
-	<script defer src="js/ui_tools/resource_defaults.js?v=20261017a"></script>
-	<script defer src="js/ui_tools/default_fonts.js?v=20261017b"></script>
-	<script defer src="js/ui_tools/font_store_tool.js?v=20261017b"></script>
-	<script defer src="js/ui_tools/resource_pack.js?v=20261017c"></script>
-	<script defer src="js/font_builder.js?v=20261017a"></script>
-	<script defer src="js/ui_tools/font_sources.js?v=20261011a"></script>
-	<script defer src="js/ui_tools/resource_project.js?v=20261017a"></script>
-	<script defer src="js/ui_tools/resource_draft.js?v=20261012a"></script>
-	<script defer src="js/font_sync.js?v=20261012a"></script>
-	<script defer src="js/todo_sync.js?v=20261005h"></script>
-	<script defer src="js/resource_installer.js?v=20261026a"></script>
-	<script defer src="js/todo_calendar.js?v=20261026b"></script>
-	<script defer src="js/resource_editor.js?v=20261017a"></script>
-	<script defer src="js/console_ui.js?v=20261017f"></script>
-	<script defer src="js/site_statistics.js?v=20261017g"></script>
+	<div id="swUpdateBanner" class="update-banner" role="status" aria-live="polite" hidden>
+		<span class="update-banner-text">控制台有新版本，刷新后生效。</span>
+		<span class="update-banner-actions">
+			<button id="swUpdateReload" type="button" class="primary">立即刷新</button>
+			<button id="swUpdateDismiss" type="button" class="secondary">稍后</button>
+		</span>
+	</div>
+	<!-- Resource-workspace scripts are loaded on first visit to the todo/calendar/resources workspaces. -->
+	<script type="application/json" id="lazyScriptManifest">
+	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/resource_installer.js","js/resource_editor.js"]}
+	</script>
+	<script defer src="js/main.js?v=20261109k"></script>
+	<script defer src="js/dithering.js?v=20261109k"></script>
+	<script defer src="js/paint.js?v=20261109k"></script>
+	<script defer src="js/paint_schedule.js?v=20261109k"></script>
+	<script defer src="js/crop.js?v=20261109k"></script>
+	<script defer src="js/rle.js?v=20261109k"></script>
+	<script defer src="js/ble_transfer.js?v=20261109k"></script>
+	<script defer src="js/calendar_annotations.js?v=20261109k"></script>
+	<script defer src="js/resource_store.js?v=20261109k"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261109k"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261109k"></script>
+	<script defer src="js/resource_builder.js?v=20261109k"></script>
+	<script defer src="js/todo_sync.js?v=20261109k"></script>
+	<script defer src="js/todo_calendar.js?v=20261109k"></script>
+	<script defer src="js/console_ui.js?v=20261109k"></script>
+	<script defer src="js/site_statistics.js?v=20261109k"></script>
 </body>
 
 </html>

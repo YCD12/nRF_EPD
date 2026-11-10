@@ -32,8 +32,12 @@ class CropManager {
     this.lastTouchDistance = 0;
   }
 
+  canvasContainer() {
+    return (this.canvas.closest && this.canvas.closest('.canvas-container')) || this.canvas.parentNode;
+  }
+
   isCropMode() {
-    return this.canvas.parentNode.classList.contains('crop-mode');
+    return this.canvasContainer().classList.contains('crop-mode');
   }
 
   exitCropMode() {
@@ -42,7 +46,7 @@ class CropManager {
     this.cropUrl = null;
     this.canvas.style.backgroundImage = '';
     this.canvas.style.cursor = '';
-    this.canvas.parentNode.classList.remove('crop-mode');
+    this.canvasContainer().classList.remove('crop-mode');
     setCanvasTitle("");
 
     this.canvas.removeEventListener('wheel', this.handleBackgroundZoom);
@@ -89,7 +93,7 @@ class CropManager {
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
     setCanvasTitle("裁剪模式: 可用鼠标滚轮或双指触摸缩放图片");
-    this.canvas.parentNode.classList.add('crop-mode');
+    this.canvasContainer().classList.add('crop-mode');
   }
 
   finishCrop(callback) {
@@ -155,6 +159,9 @@ class CropManager {
   }
 
   handleBackgroundZoom(e) {
+    // Ctrl/⌘+wheel is the browser's own page-zoom gesture; let the browser
+    // handle it instead of swallowing it for crop-image zoom.
+    if (e.ctrlKey || e.metaKey) return;
     e.preventDefault();
     const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
     this.backgroundZoom *= zoomFactor;

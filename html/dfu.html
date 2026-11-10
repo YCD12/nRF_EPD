@@ -3,11 +3,17 @@
 
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#2563eb">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="墨水屏控制台">
   <title>固件升级开发中 · EPD 控制台</title>
   <link rel="shortcut icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="css/main.css?v=20261005d">
+  <link rel="stylesheet" href="css/main.css?v=20261109k">
 </head>
 
 <body>
@@ -159,15 +165,28 @@
         <div class="log-container" id="log" role="region" aria-label="DFU 升级日志" tabindex="0"></div>
       </details>
     </section>
-    <footer class="footer">
-      <div class="site-statistics" aria-label="网站访问统计">
-        <span id="busuanzi_container_site_pv" style="display:none;">本站总访问量 <strong id="busuanzi_value_site_pv">—</strong> 次</span>
-        <span id="busuanzi_container_site_uv" style="display:none;">访客人数 <strong id="busuanzi_value_site_uv">—</strong> 人</span>
-      </div>
-    </footer>
   </main>
 
+  <!-- Upgrade counter: the upgrade page keeps its own busuanzi page counter
+       (page_pv), independent from the console's site-wide totals. Each visit
+       to this URL is counted as one upgrade attempt. -->
+  <div class="main dfu-page">
+    <footer class="footer">
+      <div class="site-statistics" aria-label="升级统计">
+        <span id="busuanzi_container_page_pv" style="display:none;">升级次数 <strong id="busuanzi_value_page_pv">—</strong> 次</span>
+      </div>
+    </footer>
+  </div>
+
   <div id="toast" class="toast-message" style="display:none;" role="status" aria-live="polite"></div>
+  <script>
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () {});
+    });
+  }
+  </script>
+  <script defer src="js/site_statistics.js?v=20261109k"></script>
 </body>
 
 </html>

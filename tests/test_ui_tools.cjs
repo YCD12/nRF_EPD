@@ -167,7 +167,11 @@ test('file URL generates the same seven packages without fetching BINs and retur
   (await context.EPDFontStoreTool.loadDefault()).forEach((bytes, slot) => assert.deepEqual(bytes, fonts()[slot]));
   assert.equal(calls, 0);
   const html = fs.readFileSync(path.join(__dirname, '../html/index.html'), 'utf8');
-  assert.ok(html.indexOf('src="js/ui_tools/default_fonts.js') < html.indexOf('src="js/ui_tools/font_store_tool.js'));
+  // These scripts are lazy-loaded now; the JSON manifest keeps their load order.
+  const manifestMatch = html.match(/<script type="application\/json" id="lazyScriptManifest">([\s\S]*?)<\/script>/);
+  assert.ok(manifestMatch, 'lazyScriptManifest missing from index.html');
+  const lazyOrder = JSON.parse(manifestMatch[1]).scripts.join('\n');
+  assert.ok(lazyOrder.indexOf('js/ui_tools/default_fonts.js') < lazyOrder.indexOf('js/ui_tools/font_store_tool.js'));
 });
 
 test('file URL reports an incomplete webpage directory without attempting blocked fetches', async () => {

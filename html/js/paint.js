@@ -107,7 +107,19 @@ class PaintManager {
     }
   }
 
-  isCropMode() { return this.canvas.parentNode.classList.contains('crop-mode'); }
+  canvasContainer() {
+    return (this.canvas.closest && this.canvas.closest('.canvas-container')) || this.canvas.parentNode;
+  }
+
+  isCropMode() { return this.canvasContainer().classList.contains('crop-mode'); }
+
+  // CanvasView (console_ui.js) owns canvas zoom/viewport state and the
+  // empty-canvas hint. Restoring or undoing content must re-sync it so the hint
+  // and selection overlay reflect the drawing that is actually on the canvas.
+  refreshCanvasView() {
+    const view = typeof window !== 'undefined' ? window.CanvasView : globalThis.CanvasView;
+    if (view && typeof view.refresh === 'function') view.refresh();
+  }
 
   captureBaseImage() {
     this.baseImageData = this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height);
@@ -269,6 +281,7 @@ class PaintManager {
         this.saveToHistory();
         if (imageUrl && !data.imageAdjustments)
           this.report('已恢复旧画布。旧缓存底图可能已经转为点阵；若调整效果无变化，请重新导入原图。');
+        this.refreshCanvasView();
         return true;
       };
       const imageUrl = data.version === 2 ? data.baseDataUrl : data.imageDataUrl;
@@ -338,6 +351,7 @@ class PaintManager {
     if (typeof restoreCanvasOrientation === 'function') restoreCanvasOrientation(state.orientation || 0);
     else if (typeof updateOrientationBadge === 'function') updateOrientationBadge();
     this.saveCanvasToLocalStorage();
+    this.refreshCanvasView();
   }
 
   updateUndoRedoButtons() {
@@ -420,7 +434,7 @@ class PaintManager {
     this.saveToHistory(false);
     const initialRevision = this.workspaceRevision;
     const restoreLegacySchedule = async success => {
-      if (success || this.workspaceRevision !== initialRevision) return;
+      if (success || this.workspaceRevision !== initialRevision) { this.refreshCanvasView(); return; }
       if (typeof this.loadScheduleFromLocalStorage === 'function') {
         const restoredSchedule = await this.loadScheduleFromLocalStorage();
         if (restoredSchedule) {
@@ -429,6 +443,7 @@ class PaintManager {
           this.saveToHistory();
         }
       }
+      this.refreshCanvasView();
     };
     // Restore once at startup; changing tools never reloads or erases the workspace.
     const restored = this.loadCanvasFromLocalStorage();
@@ -472,8 +487,9 @@ class PaintManager {
       todo: '每行输入一项，点击画布放置整组；点击方框切换完成状态，拖动文字调整位置。',
       schedule: '创建课表后点击单元格编辑，可批量填入课程。'
     };
+    const modeContainer = this.canvasContainer();
     ['brush', 'eraser', 'text', 'todo', 'schedule'].forEach(name => {
-      this.canvas.parentNode.classList.toggle(`${name}-mode`, tool === name);
+      modeContainer.classList.toggle(`${name}-mode`, tool === name);
       const button = this.element(`${name}-mode`);
       if (button) { button.classList.toggle('active', tool === name); button.setAttribute('aria-pressed', String(tool === name)); }
     });
@@ -549,12 +565,11 @@ class PaintManager {
     if (!selected || this.isCropMode()) { this.selectionOverlay.style.display = 'none'; return; }
     const bounds = this.getTextBounds(selected, selected.text, this.currentTool === 'todo');
     const rect = this.canvas.getBoundingClientRect();
-    const parent = this.canvas.parentNode.getBoundingClientRect();
     const scaleX = rect.width / this.canvas.width;
     const scaleY = rect.height / this.canvas.height;
     Object.assign(this.selectionOverlay.style, { display: 'block',
-      left: `${rect.left - parent.left + bounds.minX * scaleX - 3}px`,
-      top: `${rect.top - parent.top + bounds.minY * scaleY - 3}px`,
+      left: `${this.canvas.offsetLeft + bounds.minX * scaleX - 3}px`,
+      top: `${this.canvas.offsetTop + bounds.minY * scaleY - 3}px`,
       width: `${(bounds.maxX - bounds.minX) * scaleX + 6}px`,
       height: `${(bounds.maxY - bounds.minY) * scaleY + 6}px` });
   }
