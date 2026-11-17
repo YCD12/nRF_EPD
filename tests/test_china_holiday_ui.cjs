@@ -8,9 +8,10 @@ const table={year:2026,days:[{date:'2026-01-01',work:false}]};
 const result=()=>({table,source:holidays.SOURCE,repository:holidays.REPOSITORY,papers:['https://www.gov.cn/notice.htm'],warnings:[],fetchedAt:new Date().toISOString()});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(options={}){
-  function node(){return {value:'',checked:true,disabled:false,hidden:false,textContent:'',children:[],listeners:{},classList:{toggle(){}},
-    appendChild(child){this.children.push(child);},addEventListener(name,handler){this.listeners[name]=handler;},click(){}};}
-  const elements=Object.fromEntries(['Year','Auto','Fetch','Sync','Export','Backup','Status','Preview','Panel'].map(x=>['chinaHoliday'+x,node()]));
+  function node(){return {value:'',checked:true,disabled:false,hidden:false,open:false,textContent:'',children:[],listeners:{},dataset:{},classList:{toggle(){}},
+    appendChild(child){this.children.push(child);child.parentNode=this;},addEventListener(name,handler){this.listeners[name]=handler;},click(){}};}
+  const elements=Object.fromEntries(['Year','Auto','Fetch','Sync','Export','Backup','Status','Preview','Panel','Summary','Overview','Manual'].map(x=>['chinaHoliday'+x,node()]));
+  if(options.manualForm)elements.liteHolidaySettings=node();
   elements.chinaHolidayYear.value='2026';
   let fetches=0,saves=0,loads=0;
   const context=vm.createContext({console,setTimeout,clearTimeout,AbortController,Intl,Date,URL,Blob,
@@ -31,10 +32,51 @@ test('offline fetch/export is allowed and synchronization requires a connected c
 test('connection checks data once without writing; explicit sync uses the Full adapter',async()=>{
   const f=fixture();f.api.updateConnection(f.info);await tick();
   assert.equal(f.counts().fetches,1);assert.equal(f.counts().saves,0);
-  assert.equal(f.elements.chinaHolidaySync.disabled,false);assert.equal(f.elements.chinaHolidayPanel.open,true);
+  assert.equal(f.elements.chinaHolidaySync.disabled,false);assert.equal(f.elements.chinaHolidayPanel.open,false);
+  assert.match(f.elements.chinaHolidaySummary.textContent,/2026.*已获取.*待核对设备/);
   f.api.updateConnection({...f.info});await tick();assert.equal(f.counts().fetches,1);
   assert.equal(await f.api.synchronize(),true);assert.equal(f.counts().saves,1);assert.equal(f.counts().loads,1);
   assert.match(f.elements.chinaHolidayStatus.textContent,/回读核验/);
+  assert.match(f.elements.chinaHolidaySummary.textContent,/已同步/);
+  assert.equal(f.elements.chinaHolidaySummary.dataset.state,'success');
+});
+
+test('automatic refresh and cached reconnection preserve the user disclosure choice',async()=>{
+  const f=fixture();f.elements.chinaHolidayPanel.open=true;
+  f.api.updateConnection(f.info);await tick();
+  assert.equal(f.elements.chinaHolidayPanel.open,true);
+  f.elements.chinaHolidayPanel.open=false;
+  f.api.updateConnection({...f.info,generation:2});await tick();
+  assert.equal(f.elements.chinaHolidayPanel.open,false);assert.equal(f.counts().fetches,1);
+});
+
+test('verified device status cannot carry across devices, disconnects or selected years',async()=>{
+  const f=fixture();f.elements.chinaHolidayAuto.checked=false;f.api.updateConnection(f.info);
+  await f.api.fetchTable();assert.ok(!f.elements.chinaHolidaySummary.textContent.includes('已同步'));
+  await f.api.synchronize();assert.match(f.elements.chinaHolidaySummary.textContent,/已同步/);
+  f.elements.chinaHolidayYear.value='2027';f.elements.chinaHolidayYear.listeners.input();
+  assert.equal(f.elements.chinaHolidayOverview.hidden,true);assert.equal(f.elements.chinaHolidayPreview.hidden,true);
+  assert.ok(!f.elements.chinaHolidaySummary.textContent.includes('已同步'));
+  f.api.updateConnection({...f.info,deviceId:'two',generation:2});
+  f.elements.chinaHolidayYear.value='2026';f.elements.chinaHolidayYear.listeners.input();
+  assert.ok(!f.elements.chinaHolidaySummary.textContent.includes('已同步'));
+  f.api.updateConnection({...f.info,connected:false,ready:false,generation:3});
+  assert.equal(f.elements.chinaHolidaySummary.dataset.state,'neutral');
+});
+
+test('failed fetch is visible on a collapsed card without opening it or writing a device',async()=>{
+  const f=fixture({fetch:async()=>{throw new Error('offline');}});
+  f.api.updateConnection(f.info);await tick();
+  assert.match(f.elements.chinaHolidaySummary.textContent,/获取失败/);
+  assert.equal(f.elements.chinaHolidaySummary.dataset.state,'error');
+  assert.equal(f.elements.chinaHolidayPanel.open,false);assert.equal(f.counts().saves,0);
+});
+
+test('existing Lite manual form is moved intact into more methods; Full needs no form',()=>{
+  const f=fixture({manualForm:true});
+  assert.equal(f.elements.liteHolidaySettings.parentNode,f.elements.chinaHolidayManual);
+  assert.equal(f.elements.chinaHolidayManual.children[0],f.elements.liteHolidaySettings);
+  assert.equal(fixture().elements.chinaHolidayManual.children.length,0);
 });
 test('one-byte Full compatibility, zero capabilities and manual-check preference',async()=>{
   const f=fixture();f.api.updateConnection({...f.info,capabilities:null});await tick();

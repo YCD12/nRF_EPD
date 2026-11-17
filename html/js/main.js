@@ -165,7 +165,7 @@ async function runDeviceOperation(kind, action, parent = null) {
 }
 
 // APP版本号 (便于调试)
-const APP_VERSION = '2.3.8';
+const APP_VERSION = '2.3.9';
 const APP_BUILD_DATE = '2026-11-17';
 const EPD_DEVICE_NAME_PREFIX = 'NRF_EPD';
 const SCAN_DURATION_MS = 5000;

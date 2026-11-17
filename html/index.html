@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261117e">
+	<link rel="stylesheet" href="css/main.css?v=20261117f">
 </head>
 
 <body class="workspace-shell">
@@ -59,20 +59,6 @@
 		<section id="deviceConnection" class="section connection-section" aria-labelledby="connectionHeading" tabindex="-1">
 			<div class="section-heading"><div><p class="section-kicker">01 / CONNECT</p><h2 id="connectionHeading">设备连接</h2></div></div>
 			<p id="connectionDetail" class="section-note">连接蓝牙设备后，自动同步时间并读取设备信息。</p>
-			<details id="chinaHolidayPanel" class="resource-panel">
-				<summary>中国年度节假日和调休表</summary>
-				<p class="section-note">在线获取国务院公布的放假和补班日期。设备每次保存一个年度，同步会替换原休班表；字体、布局和历法年份范围保持不变。</p>
-				<div class="flex-container">
-					<label for="chinaHolidayYear">年份 <input id="chinaHolidayYear" type="number" min="1900" max="4094" step="1" aria-label="节假日年份"></label>
-					<button id="chinaHolidayFetch" type="button" class="secondary">获取年度表</button>
-					<button id="chinaHolidaySync" type="button" class="primary" disabled>获取并同步到设备</button>
-					<button id="chinaHolidayExport" type="button" class="secondary" disabled>导出 JSON</button>
-					<button id="chinaHolidayBackup" type="button" class="secondary" hidden>下载更新前日历备份</button>
-				</div>
-				<label class="section-note"><input id="chinaHolidayAuto" type="checkbox" checked>连接后检查所选年度表（同步前由你确认）</label>
-				<p id="chinaHolidayStatus" class="section-note" role="status">未连接时也可获取并导出年度表；保留现有手动导入方式。</p>
-				<div id="chinaHolidayPreview"></div>
-			</details>
 			<div class="flex-container">
 				<div class="flex-group">
 					<button id="connectbutton" type="button" class="primary" onclick="preConnect()">连接设备</button>
@@ -143,6 +129,32 @@
 					<button id="sendcmdbutton" type="button" class="primary" onclick="sendcmd()">发送命令</button>
 				</div>
 			</div>
+		</section>
+		<section class="section holiday-section" aria-labelledby="chinaHolidayHeading">
+			<details id="chinaHolidayPanel" class="holiday-panel">
+				<summary class="holiday-summary">
+					<span class="holiday-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18m-12 5 2 2 4-4"/></svg></span>
+					<span class="holiday-heading"><span id="chinaHolidayHeading" class="holiday-title">节假日与调休</span><span class="holiday-subtitle">中国年度安排 · 更新日历中的休 / 班标记</span></span>
+					<span id="chinaHolidaySummary" class="holiday-summary-state" role="status" data-state="neutral">待核对</span>
+					<span class="holiday-disclosure" aria-hidden="true"><span class="holiday-expand-label">管理</span><span class="holiday-collapse-label">收起</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 6 4 4 4-4"/></svg></span>
+				</summary>
+				<div class="holiday-body">
+					<div class="holiday-toolbar">
+						<label class="holiday-year" for="chinaHolidayYear">年度 <input id="chinaHolidayYear" type="number" min="1900" max="4094" step="1" aria-label="节假日年份"></label>
+						<div class="holiday-primary-actions"><button id="chinaHolidaySync" type="button" class="primary" disabled>获取并同步到设备</button><button id="chinaHolidayFetch" type="button" class="secondary">仅获取预览</button></div>
+					</div>
+					<p class="holiday-replace-note">设备每次保存一个年度；同步所选年份会替换原休班表。</p>
+					<label class="holiday-auto"><input id="chinaHolidayAuto" type="checkbox" checked>连接后检查所选年度，不自动同步</label>
+					<p id="chinaHolidayStatus" class="holiday-status">连接后可同步到设备，也可先获取预览。</p>
+					<p id="chinaHolidayOverview" class="holiday-overview" hidden></p>
+					<details class="holiday-more" id="chinaHolidayMore">
+						<summary>日期明细与更多方式</summary>
+						<div id="chinaHolidayPreview" class="holiday-preview" hidden></div>
+						<div class="holiday-file-actions"><button id="chinaHolidayExport" type="button" class="secondary" disabled>导出年度表 JSON</button><button id="chinaHolidayBackup" type="button" class="secondary" hidden>下载更新前日历备份</button></div>
+						<div id="chinaHolidayManual"></div>
+					</details>
+				</div>
+			</details>
 		</section>
 		<section class="section quick-start" aria-labelledby="quickStartHeading">
 			<div class="section-heading"><div><p class="section-kicker">GETTING STARTED</p><h2 id="quickStartHeading">快速开始</h2></div><span class="device-badge">3 步上手</span></div>
@@ -634,24 +646,24 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261117e"></script>
-	<script defer src="js/china_holidays.js?v=20261117e"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261117e"></script>
-	<script defer src="js/dithering.js?v=20261117e"></script>
-	<script defer src="js/paint.js?v=20261117e"></script>
-	<script defer src="js/paint_schedule.js?v=20261117e"></script>
-	<script defer src="js/crop.js?v=20261117e"></script>
-	<script defer src="js/rle.js?v=20261117e"></script>
-	<script defer src="js/ble_transfer.js?v=20261117e"></script>
-	<script defer src="js/calendar_annotations.js?v=20261117e"></script>
-	<script defer src="js/resource_store.js?v=20261117e"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261117e"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261117e"></script>
-	<script defer src="js/resource_builder.js?v=20261117e"></script>
-	<script defer src="js/todo_sync.js?v=20261117e"></script>
-	<script defer src="js/todo_calendar.js?v=20261117e"></script>
-	<script defer src="js/console_ui.js?v=20261117e"></script>
-	<script defer src="js/site_statistics.js?v=20261117e"></script>
+	<script defer src="js/main.js?v=20261117f"></script>
+	<script defer src="js/china_holidays.js?v=20261117f"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261117f"></script>
+	<script defer src="js/dithering.js?v=20261117f"></script>
+	<script defer src="js/paint.js?v=20261117f"></script>
+	<script defer src="js/paint_schedule.js?v=20261117f"></script>
+	<script defer src="js/crop.js?v=20261117f"></script>
+	<script defer src="js/rle.js?v=20261117f"></script>
+	<script defer src="js/ble_transfer.js?v=20261117f"></script>
+	<script defer src="js/calendar_annotations.js?v=20261117f"></script>
+	<script defer src="js/resource_store.js?v=20261117f"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261117f"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261117f"></script>
+	<script defer src="js/resource_builder.js?v=20261117f"></script>
+	<script defer src="js/todo_sync.js?v=20261117f"></script>
+	<script defer src="js/todo_calendar.js?v=20261117f"></script>
+	<script defer src="js/console_ui.js?v=20261117f"></script>
+	<script defer src="js/site_statistics.js?v=20261117f"></script>
 </body>
 
 </html>
