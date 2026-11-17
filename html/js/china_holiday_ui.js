@@ -19,6 +19,7 @@
     if (compactState?.year === year && (!compactState.device || (connection.connected && compactState.device === deviceKey()))) {
       label = compactState.label; tone = compactState.tone;
     }
+    if (tone !== 'error' && selected?.table.year === year && selected.warnings.length) label += ' · 有提醒';
     node.textContent = validYear ? `${year} 年 · ${label}` : '请选择年度';
     node.dataset.state = tone;
   }
@@ -40,6 +41,17 @@
     if ($('chinaHolidaySync')) $('chinaHolidaySync').disabled = !validYear || !connection.ready || !supported() || busy || !!fetching;
     if ($('chinaHolidayExport')) $('chinaHolidayExport').disabled = !valid;
     if ($('chinaHolidayBackup')) $('chinaHolidayBackup').hidden = !backup;
+    const backupInfo = $('chinaHolidayBackupInfo');
+    if (backupInfo) {
+      backupInfo.hidden = !backup;
+      if (backup) backupInfo.textContent = `备份设备：${backup.deviceId || '未知设备'}；原年度：${backup.year ?? '未知'}；版本：${backup.revision ?? '未知'}；生成时间：${new Date(backup.createdAt).toLocaleString()}。` +
+        (connection.connected && connection.deviceId !== backup.deviceId ? '此备份与当前设备不同，恢复前请核对设备。' : '备份保留在本页，关闭或刷新前请下载。');
+    }
+    const warnings = $('chinaHolidayWarnings');
+    if (warnings) {
+      warnings.hidden = !valid || !selected.warnings.length;
+      warnings.textContent = valid ? selected.warnings.join(' ') : '';
+    }
     for (const id of ['chinaHolidayOverview', 'chinaHolidayPreview']) if ($(id)) $(id).hidden = !valid;
     renderSummary();
   }
@@ -60,10 +72,6 @@
       link.href = url; link.textContent = ` 国务院公告 ${i + 1}`;
       link.target = '_blank'; link.rel = 'noopener noreferrer'; node.appendChild(link);
     });
-    for (const warning of result.warnings) {
-      const note = root.document.createElement('p'); note.className = 'section-note';
-      note.textContent = warning; node.appendChild(note);
-    }
     const details = root.document.createElement('details'), summary = root.document.createElement('summary');
     summary.textContent = '查看休班日期'; details.appendChild(summary);
     const list = root.document.createElement('p');
@@ -121,7 +129,11 @@
         await root.ConsoleUI?.ensureLazyWorkspaceBundle(); check();
         if (!root.ExternalResourceInstaller?.saveHolidays) throw new Error('年度表同步模块未加载，请刷新网页后重试');
         result = await root.ExternalResourceInstaller.saveHolidays(table, null, {
-          progress: text => { check(); message(text, false, '同步中…', 'device'); }, onBackup: bytes => { backup = bytes.slice(); controls(); },
+          progress: text => { check(); message(text, false, '同步中…', 'device'); },
+          onBackup: (bytes, metadata = {}) => {
+            check(); backup = { bytes: bytes.slice(), deviceId: current.deviceId,
+              year: metadata.year, revision: metadata.revision, createdAt: new Date().toISOString() }; controls();
+          },
         });
         if (!result || typeof result.changed !== 'boolean' || result.year !== table.year)
           throw new Error('设备同步结果尚未确认');
@@ -149,10 +161,24 @@
   }
   function download(bytes, name, type) {
     const url = URL.createObjectURL(new Blob([bytes], { type })), link = root.document.createElement('a');
-    link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    link.href = url; link.download = name; root.document.body.appendChild(link);
+    try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
   }
   function exportTable() {
     if (selected) download(JSON.stringify(selected.table, null, 2) + '\n', `holidays-${selected.table.year}.json`, 'application/json');
+  }
+  function invalidateDeviceTable() {
+    // The active synchronizer performs its own complete verification. Other
+    // write paths retire the old result without polling or touching Flash.
+    if (!connection.connected || syncing) return;
+    compactState = null;
+    message('设备日历数据可能已通过其他入口更改，请重新核对年度表。', false, '待核对', 'device');
+  }
+  function downloadBackup() {
+    if (!backup) return;
+    const device = String(backup.deviceId || 'unknown-device').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const stamp = backup.createdAt.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    download(backup.bytes, `calendar-${device}-${backup.year ?? 'unknown-year'}-v${backup.revision ?? 'unknown'}-${stamp}.ers`, 'application/octet-stream');
   }
   function updateConnection(next) {
     const changed = connection.generation !== next.generation || connection.deviceId !== next.deviceId ||
@@ -181,12 +207,12 @@
     $('chinaHolidayFetch')?.addEventListener('click', () => fetchTable());
     $('chinaHolidaySync')?.addEventListener('click', fetchAndSynchronize);
     $('chinaHolidayExport')?.addEventListener('click', exportTable);
-    $('chinaHolidayBackup')?.addEventListener('click', () => { if (backup) download(backup, 'calendar-before-holiday-sync.ers', 'application/octet-stream'); });
+    $('chinaHolidayBackup')?.addEventListener('click', downloadBackup);
     year.addEventListener('input', controls);
     $('chinaHolidayAuto')?.addEventListener('change', () => updateConnection(connection));
     controls();
   }
-  root.ChinaHolidayUI = { updateConnection, fetchTable, synchronize, fetchAndSynchronize, exportTable };
+  root.ChinaHolidayUI = { updateConnection, fetchTable, synchronize, fetchAndSynchronize, exportTable, invalidateDeviceTable };
   if (root.document?.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', init);
   else init();
 })(globalThis);

@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261117f">
+	<link rel="stylesheet" href="css/main.css?v=20261117g">
 </head>
 
 <body class="workspace-shell">
@@ -147,10 +147,12 @@
 					<label class="holiday-auto"><input id="chinaHolidayAuto" type="checkbox" checked>连接后检查所选年度，不自动同步</label>
 					<p id="chinaHolidayStatus" class="holiday-status">连接后可同步到设备，也可先获取预览。</p>
 					<p id="chinaHolidayOverview" class="holiday-overview" hidden></p>
+					<p id="chinaHolidayWarnings" class="holiday-warning" role="status" hidden></p>
 					<details class="holiday-more" id="chinaHolidayMore">
 						<summary>日期明细与更多方式</summary>
 						<div id="chinaHolidayPreview" class="holiday-preview" hidden></div>
 						<div class="holiday-file-actions"><button id="chinaHolidayExport" type="button" class="secondary" disabled>导出年度表 JSON</button><button id="chinaHolidayBackup" type="button" class="secondary" hidden>下载更新前日历备份</button></div>
+						<p id="chinaHolidayBackupInfo" class="holiday-backup-info section-note" hidden></p>
 						<div id="chinaHolidayManual"></div>
 					</details>
 				</div>
@@ -646,24 +648,24 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261117f"></script>
-	<script defer src="js/china_holidays.js?v=20261117f"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261117f"></script>
-	<script defer src="js/dithering.js?v=20261117f"></script>
-	<script defer src="js/paint.js?v=20261117f"></script>
-	<script defer src="js/paint_schedule.js?v=20261117f"></script>
-	<script defer src="js/crop.js?v=20261117f"></script>
-	<script defer src="js/rle.js?v=20261117f"></script>
-	<script defer src="js/ble_transfer.js?v=20261117f"></script>
-	<script defer src="js/calendar_annotations.js?v=20261117f"></script>
-	<script defer src="js/resource_store.js?v=20261117f"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261117f"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261117f"></script>
-	<script defer src="js/resource_builder.js?v=20261117f"></script>
-	<script defer src="js/todo_sync.js?v=20261117f"></script>
-	<script defer src="js/todo_calendar.js?v=20261117f"></script>
-	<script defer src="js/console_ui.js?v=20261117f"></script>
-	<script defer src="js/site_statistics.js?v=20261117f"></script>
+	<script defer src="js/main.js?v=20261117g"></script>
+	<script defer src="js/china_holidays.js?v=20261117g"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261117g"></script>
+	<script defer src="js/dithering.js?v=20261117g"></script>
+	<script defer src="js/paint.js?v=20261117g"></script>
+	<script defer src="js/paint_schedule.js?v=20261117g"></script>
+	<script defer src="js/crop.js?v=20261117g"></script>
+	<script defer src="js/rle.js?v=20261117g"></script>
+	<script defer src="js/ble_transfer.js?v=20261117g"></script>
+	<script defer src="js/calendar_annotations.js?v=20261117g"></script>
+	<script defer src="js/resource_store.js?v=20261117g"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261117g"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261117g"></script>
+	<script defer src="js/resource_builder.js?v=20261117g"></script>
+	<script defer src="js/todo_sync.js?v=20261117g"></script>
+	<script defer src="js/todo_calendar.js?v=20261117g"></script>
+	<script defer src="js/console_ui.js?v=20261117g"></script>
+	<script defer src="js/site_statistics.js?v=20261117g"></script>
 </body>
 
 </html>

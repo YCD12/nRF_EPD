@@ -328,6 +328,10 @@
     if (deviceSnapshot) { deviceSnapshot.stale = true; renderUsage(); renderVersions(); }
   }
 
+  function markCalendarChanged(id) {
+    if (id === 0 || id === 1 || id === 5) root.ChinaHolidayUI?.invalidateDeviceTable?.();
+  }
+
   async function ensureFonts(requests, parent = null, progress = () => {}) {
     const session = client;
     if (running || !session) throw new Error('设备资源连接不可用或正在执行其他任务');
@@ -392,7 +396,7 @@
       session.owner = owner; running = true; controls();
       return await root.ChinaHolidaySync.save(session, table, { ...options,
         assertCurrent: () => { ensureCurrent(session); if (owner) root.DeviceOperations.assert(owner); },
-        onWrite: markResourcesChanged,
+        onWrite: () => { markResourcesChanged(); markCalendarChanged(5); },
       });
     } finally {
       if (session.owner === owner) session.owner = null;
@@ -528,6 +532,7 @@
         ensureCurrent(session);
         started = true;
         completionMessage = '删除过程中连接已断开，部分数据可能已删除；请重新读取分区，或再次执行删除。';
+        markCalendarChanged(id);
         markResourcesChanged();
         await session.eraseSector(id, offset);
         ensureCurrent(session);
@@ -868,6 +873,7 @@
         report(`正在写入 ${i + 1}/${packages.length}：${title}`);
         entered = true;
         ensureCurrent(session);
+        markCalendarChanged(item.pack.id);
         if (readbackData && !readbackData.stale) { readbackData.stale = true; renderReadback(); }
         if (deviceSnapshot && !deviceSnapshot.stale) {
           deviceSnapshot.stale = true;

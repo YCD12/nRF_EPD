@@ -6,6 +6,19 @@
   const builder = node ? require('./resource_builder.js') : root.EPDResourceBuilder;
   const noop = () => {};
   async function read(client, options = {}) {
+    // This read-only phase can begin while firmware main is blocked by a
+    // full refresh. The caller owns the resource client for the whole phase.
+    // Bound each request to three 30 s attempts, then restore normal timeouts.
+    const previousTimeout = client.timeout;
+    if (Number.isFinite(previousTimeout) && previousTimeout > 0) client.timeout = Math.max(previousTimeout, 30000);
+    try {
+      options.progress?.('正在读取设备日历；刷新期间将等待设备响应…');
+      return await readCurrent(client, options);
+    } finally {
+      if (Number.isFinite(previousTimeout) && previousTimeout > 0) client.timeout = previousTimeout;
+    }
+  }
+  async function readCurrent(client, options) {
     const check = options.assertCurrent || noop;
     const status = store.parseStatus(await client.status()); check();
     if (status.code !== 0 || !status.hotReload || !status.verify)
@@ -37,7 +50,7 @@
     if (original.pack.revision === 0xffffffff) throw new Error('日历资源版本已用尽，请先维护设备资源');
     const bytes = builder.wrap(5, payload, original.pack.revision + 1), expected = store.parsePackage(bytes);
     store.validateTarget(expected, original.partitions);
-    if (options.onBackup) options.onBackup(original.bytes.slice());
+    if (options.onBackup) options.onBackup(original.bytes.slice(), { year: original.calendar.holiday_year, revision: original.pack.revision });
     let entered = false, enterUncertain = false, wrote = false;
     const acquire = async () => {
       const deadline = Date.now() + (options.busyTimeout ?? 90000);

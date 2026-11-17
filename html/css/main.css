@@ -1159,6 +1159,8 @@ body.theme-dark .back-to-top { box-shadow: 0 10px 24px rgba(0, 0, 0, .4); }
 .holiday-status { margin: 12px 0 0; color: var(--muted-color); font-size: 13px; overflow-wrap: anywhere; }
 .holiday-status.error { color: var(--error-color); }
 .holiday-overview { margin: 14px 0 0; padding: 11px 14px; border-radius: 8px; background: var(--surface-soft); color: var(--text-color); font-size: 13px; font-variant-numeric: tabular-nums; }
+.holiday-warning { margin: 10px 0 0; padding: 10px 12px; border-left: 3px solid var(--warning-color); border-radius: 6px; background: var(--warning-bg); color: var(--text-color); font-size: 12px; overflow-wrap: anywhere; }
+.holiday-backup-info { overflow-wrap: anywhere; }
 .holiday-more { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 8px; }
 .holiday-more > summary { min-height: 40px; display: list-item; list-style-position: inside; padding: 9px 0; color: var(--muted-color); font-size: 12px; }
 .holiday-preview { margin-bottom: 14px; color: var(--muted-color); font-size: 12px; overflow-wrap: anywhere; }

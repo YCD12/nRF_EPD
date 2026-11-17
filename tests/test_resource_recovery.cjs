@@ -45,6 +45,8 @@ function fixture({ blank = false, verify = true, offline = false } = {}) {
     EPDResourceStore: { ...store, ResourceClient: Client }, EPDResourcePack: packer, EPDFontSync: sync };
   context.appVersion = firmwarePolicy.newWebMinVersion;
   context.EpdFirmwarePolicy = firmwarePolicy;
+  const calendarChanges=[];
+  context.ChinaHolidayUI={invalidateDeviceTable(){calendarChanges.push(true);}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../html/js/resource_installer.js'), 'utf8'), context);
   const installer = context.ExternalResourceInstaller;
   function bind(id = 'same-device') { installer.bind({ service: { device: { id } } }); }
@@ -58,8 +60,23 @@ function fixture({ blank = false, verify = true, offline = false } = {}) {
     installer.saveRecovery(); delete context.document.createElement;
     return captured;
   }
-  return { installed, node, installer, context, uploads, backups, state, bind, archive };
+  return { installed, node, installer, context, uploads, backups, state, bind, archive, calendarChanges };
 }
+
+test('resource installs invalidate holiday verification for calendar writes, but not unchanged resources or fonts',async()=>{
+  const f=fixture();await f.installer.loadBundle(base.packages);f.bind();await f.installer.install();
+  assert.equal(f.calendarChanges.length,0);
+  const calendar=base.packages.find(item=>item.pack.id===5),model=builder.decodeCalendar(calendar.pack.payload);
+  model.holiday_year=2027;
+  const changed=builder.wrap(5,builder.encodeCalendar(model),calendar.pack.revision+1);
+  await f.installer.loadBundle(base.packages.map(item=>item.pack.id===5?{...item,bytes:changed}:item));
+  await f.installer.install();assert.equal(f.calendarChanges.length,1);assert.deepEqual(f.uploads,[5]);
+  const fontsOnly=fixture();
+  const newerFonts=builder.wrap(7,base.packages.find(item=>item.pack.id===7).pack.payload,2);
+  await fontsOnly.installer.loadBundle(base.packages.map(item=>item.pack.id===7?{...item,bytes:newerFonts}:item));
+  fontsOnly.bind();await fontsOnly.installer.install();assert.deepEqual(fontsOnly.uploads,[7]);
+  assert.equal(fontsOnly.calendarChanges.length,0);
+});
 
 test('regular installer does not rewrite identical merged fonts or downgrade their revision', async () => {
   const f = fixture();

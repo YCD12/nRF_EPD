@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const sync=require('../html/js/china_holiday_sync.js');
 const store=require('../html/js/resource_store.js');
 const builder=require('../html/js/resource_builder.js');
+const fs=require('node:fs'), vm=require('node:vm');
 const template=require('../html/resources/default-project.json');
 const originalBundle=store.prepareBundle(template.files.map(f=>({name:f.name,bytes:new Uint8Array(Buffer.from(f.base64,'base64'))})));
 const calendar=()=>builder.decodeCalendar(originalBundle.packages.find(x=>x.pack.id===5).pack.payload);
@@ -54,9 +55,10 @@ function fixture(options={}) {
   return {client,initial,model,calls,uploads,data:()=>data,entered:()=>entered,check:()=>{if(closed)throw new Error('connection changed');}};
 }
 test('Full sync changes only CAL1 annual days; complete readback precedes LEAVE',async()=>{
-  const f=fixture();let backup;
-  assert.deepEqual(await sync.save(f.client,table,{onBackup:x=>{backup=x;},assertCurrent:f.check}),{changed:true,year:2026});
+  const f=fixture();let backup,metadata;
+  assert.deepEqual(await sync.save(f.client,table,{onBackup:(x,info)=>{backup=x;metadata=info;},assertCurrent:f.check}),{changed:true,year:2026});
   assert.deepEqual(backup,f.initial);assert.equal(f.uploads.length,1);
+  assert.deepEqual(metadata,{year:f.model.holiday_year,revision:7});
   const pack=store.parsePackage(f.data()),next=builder.decodeCalendar(pack.payload);
   assert.equal(pack.revision,8);assert.equal(next.holiday_year,2026);
   assert.deepEqual(next.holidays,[{month:1,day:1,work:false},{month:1,day:4,work:true}]);
@@ -138,4 +140,58 @@ test('failed rollback is explicitly reported, never reported as success',async()
   const f=fixture({failWrite:true});const upload=f.client.upload;
   f.client.upload=async(...args)=>{if(f.uploads.length)throw new Error('radio lost');return upload(...args);};
   await assert.rejects(sync.save(f.client,table),error=>error.recoveryIncomplete && /恢复未完成/.test(error.message));
+});
+
+function timedPreflight(phase=0) {
+  let now=0,nextTimer=0,released=false,held;
+  const timers=new Map(),packets=[],memory=fixture();
+  const context={Uint8Array,DataView,module:{exports:{}},Date:{now:()=>now},
+    setTimeout(callback,delay){const id=++nextTimer;timers.set(id,{at:now+delay,callback});return id;},
+    clearTimeout(id){timers.delete(id);}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../html/js/resource_store.js'),'utf8'),context);
+  let client;
+  const reply=packet=>{
+    const data=packet[1]===0?Uint8Array.of(0xa7,0,packet[2],0,0x13,1,0,0,0,0,0,0,0,0,8,0)
+      :Uint8Array.of(0xa7,packet[1],packet[2],0);
+    client.receive(data);
+  };
+  client=new context.module.exports.ResourceClient(async packet=>{
+    packets.push(packet.slice());
+    if(packet[1]===phase&&!released)held=packet.slice();else reply(packet);
+  });
+  client.partitions=memory.client.partitions;client.inspect=memory.client.inspect;
+  client.readPackage=async()=>{if(phase===1)await client.request(1);return memory.initial.slice();};
+  const settle=async()=>{for(let i=0;i<32;i++)await Promise.resolve();};
+  const advance=async ms=>{
+    const end=now+ms;
+    for(;;){const next=[...timers.entries()].sort((a,b)=>a[1].at-b[1].at)[0];
+      if(!next||next[1].at>end)break;now=next[1].at;timers.delete(next[0]);next[1].callback();await settle();}
+    now=end;await settle();
+  };
+  const same={year:memory.model.holiday_year,days:memory.model.holidays.map(x=>({
+    date:`${memory.model.holiday_year}-${String(x.month).padStart(2,'0')}-${String(x.day).padStart(2,'0')}`,work:x.work}))};
+  return {client,packets,settle,advance,same,release(){released=true;reply(held);}};
+}
+
+test('Full preflight waits through a 28-second refresh at status or raw read, then restores ordinary timeouts',async()=>{
+  for(const phase of [0,1]){
+    const f=timedPreflight(phase),messages=[];let done=false;
+    const job=sync.save(f.client,f.same,{progress:x=>messages.push(x)}).finally(()=>{done=true;});job.catch(()=>{});
+    await f.settle();await f.advance(28000);
+    assert.equal(done,false);assert.equal(f.packets.filter(x=>x[1]===phase).length,1);
+    f.release();assert.equal((await job).changed,false);assert.equal(f.client.timeout,5000);
+    assert.ok(messages.some(x=>x.includes('等待设备响应')));assert.ok(f.packets.every(x=>x[1]===0||x[1]===1));
+  }
+});
+
+test('a silent Full preflight still times out after three 30-second attempts without entering or writing',async()=>{
+  const f=timedPreflight();const job=sync.save(f.client,f.same);job.catch(()=>{});
+  await f.settle();await f.advance(90000);await assert.rejects(job,/资源请求超时/);
+  assert.equal(f.client.timeout,5000);assert.equal(f.packets.length,3);assert.ok(f.packets.every(x=>x[1]===0));
+});
+
+test('disconnect cancels a waiting preflight immediately and restores the session timeout',async()=>{
+  const f=timedPreflight();const job=sync.save(f.client,f.same);job.catch(()=>{});
+  await f.settle();f.client.disconnect();await assert.rejects(job);
+  assert.equal(f.client.timeout,5000);assert.equal(f.packets.length,1);
 });

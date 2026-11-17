@@ -9,13 +9,13 @@ const result=()=>({table,source:holidays.SOURCE,repository:holidays.REPOSITORY,p
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(options={}){
   function node(){return {value:'',checked:true,disabled:false,hidden:false,open:false,textContent:'',children:[],listeners:{},dataset:{},classList:{toggle(){}},
-    appendChild(child){this.children.push(child);child.parentNode=this;},addEventListener(name,handler){this.listeners[name]=handler;},click(){}};}
-  const elements=Object.fromEntries(['Year','Auto','Fetch','Sync','Export','Backup','Status','Preview','Panel','Summary','Overview','Manual'].map(x=>['chinaHoliday'+x,node()]));
+    appendChild(child){this.children.push(child);child.parentNode=this;},remove(){this.parentNode=null;},addEventListener(name,handler){this.listeners[name]=handler;},click(){}};}
+  const elements=Object.fromEntries(['Year','Auto','Fetch','Sync','Export','Backup','BackupInfo','Warnings','Status','Preview','Panel','Summary','Overview','Manual'].map(x=>['chinaHoliday'+x,node()]));
   if(options.manualForm)elements.liteHolidaySettings=node();
   elements.chinaHolidayYear.value='2026';
   let fetches=0,saves=0,loads=0;
   const context=vm.createContext({console,setTimeout,clearTimeout,AbortController,Intl,Date,URL,Blob,
-    document:{readyState:'complete',getElementById:id=>elements[id]||null,createElement:()=>node()},
+    document:{readyState:'complete',body:node(),getElementById:id=>elements[id]||null,createElement:()=>node()},
     ChinaHolidays:{...holidays,fetchYear:async(...args)=>{fetches++;return options.fetch?options.fetch(...args):result();}},
     ConsoleUI:{ensureLazyWorkspaceBundle:async()=>{loads++;}},
     ExternalResourceInstaller:{saveHolidays:async(value,owner,settings)=>{saves++;return options.save?options.save(value,settings):{changed:true,year:value.year};}},
@@ -127,4 +127,54 @@ test('one explicit action fetches and synchronizes; a failed fetch never calls t
   const failed=fixture({fetch:async()=>{throw new Error('offline');}});
   failed.elements.chinaHolidayAuto.checked=false;failed.api.updateConnection(failed.info);
   assert.equal(await failed.api.fetchAndSynchronize(),false);assert.equal(failed.counts().saves,0);
+});
+
+test('external calendar writes invalidate verified state without polling; own writes can finish verification',async()=>{
+  const f=fixture({save:async()=>{f.api.invalidateDeviceTable();return {changed:true,year:2026};}});
+  f.elements.chinaHolidayAuto.checked=false;f.api.updateConnection(f.info);
+  await f.api.fetchAndSynchronize();assert.match(f.elements.chinaHolidaySummary.textContent,/已同步/);
+  f.api.updateConnection({...f.info,busy:true});f.api.updateConnection(f.info);
+  assert.equal(f.elements.chinaHolidaySummary.dataset.state,'success');
+  f.api.invalidateDeviceTable();
+  assert.equal(f.elements.chinaHolidaySummary.dataset.state,'neutral');
+  assert.match(f.elements.chinaHolidayStatus.textContent,/重新核对/);
+  f.elements.chinaHolidayYear.value='2027';f.elements.chinaHolidayYear.listeners.input();
+  f.elements.chinaHolidayYear.value='2026';f.elements.chinaHolidayYear.listeners.input();
+  assert.doesNotMatch(f.elements.chinaHolidaySummary.textContent,/已同步|与设备一致/);
+  assert.deepEqual(f.counts(),{fetches:1,saves:1,loads:1});
+});
+
+test('cross-year warnings are visible outside details and remain after sync; changing year hides them',async()=>{
+  const warning='次年公告尚未取得；公布后请重新检查跨年安排。';
+  const f=fixture({fetch:async()=>({...result(),warnings:[warning]})});
+  f.elements.chinaHolidayAuto.checked=false;f.api.updateConnection(f.info);
+  await f.api.fetchAndSynchronize();
+  assert.equal(f.elements.chinaHolidayWarnings.hidden,false);
+  assert.equal(f.elements.chinaHolidayWarnings.textContent,warning);
+  assert.match(f.elements.chinaHolidaySummary.textContent,/已同步.*有提醒/);
+  assert.equal(f.elements.chinaHolidayPanel.open,false);
+  f.elements.chinaHolidayYear.value='2027';f.elements.chinaHolidayYear.listeners.input();
+  assert.equal(f.elements.chinaHolidayWarnings.hidden,true);
+  const clean=fixture();await clean.api.fetchTable();assert.equal(clean.elements.chinaHolidayWarnings.hidden,true);
+});
+
+test('backup retains original year/revision and device identity across disconnects and other devices',async()=>{
+  const bytes=Uint8Array.of(1,2,3);
+  const f=fixture({save:async(_,settings)=>{
+    settings.onBackup(bytes,{year:2025,revision:7});return {changed:true,year:2026};
+  }});
+  f.elements.chinaHolidayAuto.checked=false;f.api.updateConnection(f.info);await f.api.fetchAndSynchronize();
+  f.api.updateConnection({...f.info,deviceId:'two',generation:2});
+  assert.equal(f.elements.chinaHolidayBackup.hidden,false);
+  assert.match(f.elements.chinaHolidayBackupInfo.textContent,/one.*2025.*7/);
+  assert.match(f.elements.chinaHolidayBackupInfo.textContent,/不同/);
+  let blob,name,attached;
+  f.context.URL={createObjectURL(value){blob=value;return 'blob:backup';},revokeObjectURL(){}};
+  f.context.setTimeout=callback=>callback();
+  f.context.document.createElement=()=>({remove(){},click(){name=this.download;attached=this.parentNode===f.context.document.body;}});
+  f.elements.chinaHolidayBackup.listeners.click();
+  assert.equal(attached,true);assert.match(name,/calendar-one-2025-v7-\d{8}T\d{6}Z\.ers$/);
+  assert.deepEqual(new Uint8Array(await blob.arrayBuffer()),bytes);
+  f.api.updateConnection({...f.info,connected:false,ready:false,generation:3});
+  assert.equal(f.elements.chinaHolidayBackup.hidden,false);
 });
