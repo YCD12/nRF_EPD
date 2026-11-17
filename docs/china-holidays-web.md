@@ -69,3 +69,24 @@ Lite 的 `uploadHolidayTableValue` 复用/去重改动属于当前 Lite 工作�
 验证：当前工作区 729 / 729 Node 网页测试（`_build/china-holiday-card-all.log`），独立 Full 基线相关回归 145 / 145（`_build/china-holiday-card-standalone.log`）。两种页面均通过隔离 Chrome 的 1280 px 桌面、390 / 360 px 手机、深色主题、Enter / Space、卡片展开前后连接按钮位置不变、自动检查不展开和收起态失败提示检查，页面脚本错误为 0；当前集成另验证 Lite 表单复用。浏览器 QA 使用已下载的真实年度 JSON 与模拟设备回执，不代表本轮新增真机写入验证。日志 `_build/china-holiday-card-ui-{current,standalone}.log`，截图 `output/playwright/china-holidays-card-20261117/`。
 
 另通过原生 Chrome 操作更新现有 `127.0.0.1:8765` 控制台，观察到 v2.3.9、新卡片位于设备控制之后、默认收起并显示“2026 年 · 未连接 · 可预览”；未连接或写入真实设备。
+
+## 2026-11-17 标准测试入口复核
+
+此前新增的四个年度表测试文件没有接入 `tests/run_host_tests.sh` 的显式 Node 列表，这是需要修复的测试入口遗漏。现已分别在独立 Full 分支和当前 Lite 集成工作区的 Node 段加入 `test_china_holidays.cjs`、`test_china_holiday_sync.cjs`、`test_china_holiday_ui.cjs`、`test_china_holiday_connection.cjs` 四条命令；继续沿用显式清单，不把未提交的 Lite 文件引入独立分支。装有 Node.js 时，`bash tests/run_host_tests.sh` 及调用它的构建测试入口都会执行这四个文件。
+
+历史记录中的 725 / 729 是当前工作区手动枚举 Node 文件执行的总数；141 / 145 是独立 Full 的相关子集，均不是此前标准脚本覆盖了这些新增文件的证据。本轮直接执行两套完整标准脚本，C / Node / Python 及生成器检查均跑到 `HOST_OK`，四个文件的首项用例均在日志中确认执行：
+
+| 验证范围 | 标准脚本中的 Node 文件 / 用例 | 完整脚本结果 | 日志 |
+| --- | --- | --- | --- |
+| 当前工作区（含待提交 Lite 集成） | 38 / 615，0 失败 | HOST_OK | `_build/china-holiday-runner-current.log` |
+| 基于 `713607c` 的隔离 Full 独立分支 | 36 / 592，0 失败 | HOST_OK | `_build/china-holiday-runner-standalone.log` |
+
+本次独立提交只修改测试运行器和本说明，不修改网页运行代码、版本、固件或资源格式；保留原工作区 HEAD / 暂存区及 Lite 改动，未推送。
+
+同时复核其余提醒，处理结论如下：
+
+- `wrote` 表示上传可能已改写分区，必须覆盖上传中途失败；不能简单移到整个 `upload()` 成功后，否则会漏掉部分擦写后的恢复。现有标记可能在上传内部前置校验 / ENTER 失败时触发一次多余恢复，继续保守处理；若要精确优化，需要由资源客户端暴露 BEGIN 前的写入阶段契约，并同时处理 BEGIN 回执丢失，另行实现和验证。
+- 独立 Full 中能力标识符未声明时 `typeof` 可安全回退；当前 Lite 集成的 `deviceCapabilities` / `deviceCapabilitiesKnown` 在脚本早期初始化，界面初始化在脚本求值结束后触发，未发现现存 TDZ。能力接入必须保持此顺序，不能把 `typeof` 当作 TDZ 防护。
+- 下载链接目前沿用项目既有模式，未扩大浏览器支持范围；不把尚未验证的其他浏览器视为已支持。
+- CAL1 的 `holiday_year` 合法性沿用既有资源契约，不放宽为 0。仓库生成器默认值及实际解码的网页出厂模板均为 2026；现场历史资源仍须按真实设备检查，模板验证不能代替出厂设备抽检。
+- Full 真机故障注入 / 断电恢复仍未验收；标准脚本通过不代表该限制消除，也不提供原分区就地写入的掉电原子性。

@@ -143,6 +143,10 @@ if command -v node >/dev/null 2>&1; then
     node --test tests/test_resource_editor.cjs
     node --test tests/test_resource_draft.cjs
     node --test tests/test_resource_recovery.cjs
+    node --test tests/test_china_holidays.cjs
+    node --test tests/test_china_holiday_sync.cjs
+    node --test tests/test_china_holiday_ui.cjs
+    node --test tests/test_china_holiday_connection.cjs
     node --test tests/test_ui_tools.cjs
     node --test tests/test_ui_model.cjs
     node --test tests/test_font_builder.cjs
