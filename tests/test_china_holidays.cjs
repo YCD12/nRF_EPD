@@ -64,6 +64,49 @@ test('invalid current or following data fails closed instead of accepting a stal
   assert.equal(calls,1);
   await assert.rejects(h.fetchYear(2026,{fetch:async url=>response(doc(url.endsWith('2026.json')?2026:2028))}),/格式错误/);
 });
+
+test('an interrupted response body retries the mirror rather than marking data invalid',async()=>{
+  const calls=[];
+  const value=await h.fetchYear(2026,{fetch:async url=>{
+    calls.push(url);
+    if(url.endsWith('/2027.json'))return response(null,404);
+    if(url.includes('raw.githubusercontent.com'))return {ok:true,status:200,text:async()=>{throw new Error('connection reset');}};
+    return response(doc(2026));
+  }});
+  assert.equal(value.table.year,2026);assert.equal(calls.length,3);assert.match(calls[1],/cdn.jsdelivr/);
+});
+
+test('timeout while streaming a body retries the mirror and releases the reader',async()=>{
+  let released=false;
+  const value=await h.fetchYear(2026,{timeout:5,fetch:async(url,{signal})=>{
+    if(url.endsWith('/2027.json'))return response(null,404);
+    if(url.includes('cdn.jsdelivr'))return response(doc(2026));
+    return {ok:true,status:200,body:{getReader:()=>({
+      read:()=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('body timeout')),{once:true})),
+      releaseLock(){released=true;},
+    })}};
+  }});
+  assert.equal(value.table.year,2026);assert.equal(released,true);
+});
+
+test('malformed JSON, invalid UTF-8 and oversized content do not fall back to stale data',async()=>{
+  for(const data of [
+    {ok:true,status:200,text:async()=>'{invalid'},
+    {ok:true,status:200,headers:{get:()=>65537}},
+    {ok:true,status:200,body:{getReader:()=>{let once=false;return {
+      async read(){if(once)return {done:true};once=true;return {done:false,value:Uint8Array.of(0xff)};},releaseLock(){},
+    };}}},
+  ]){
+    let calls=0;
+    await assert.rejects(h.fetchYear(2026,{fetch:async()=>{calls++;return data;}}));
+    assert.equal(calls,1);
+  }
+});
+
+test('the highest selectable year can still check its following announcement',async()=>{
+  const value=await h.fetchYear(4094,{fetch:async url=>response(doc(url.endsWith('/4094.json')?4094:4095))});
+  assert.equal(value.table.year,4094);
+});
 test('unreachable next-year data cannot erase previously known December arrangements',async()=>{
   await assert.rejects(h.fetchYear(2026,{fetch:async url=>{
     if(url.endsWith('2026.json'))return response(doc(2026));

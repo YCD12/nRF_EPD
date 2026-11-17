@@ -12,10 +12,10 @@ function fixture(options={}) {
   const model=calendar(), calls=[],uploads=[];
   const payload=builder.encodeCalendar(model);
   const initial=builder.wrap(5,payload,options.revision??7).slice(0,32+payload.length);
-  let data=initial.slice(),closed=false,uploaded=false,enterTries=0,failedWrite=false,failedLeave=false,tampered=false;
+  let data=initial.slice(),closed=false,uploaded=false,enterTries=0,failedWrite=false,failedLeave=false,tampered=false,entered=false;
   const partition={id:5,type:5,offset:0x4000,size:options.capacity??16384};
   const client={
-    async status(){return Uint8Array.of(0xa7,0,0,options.code??0,options.flags??0x13,1,0,0,0,0,0,0,0,0,8,0);},
+    async status(){return Uint8Array.of(0xa7,0,0,options.code??0,options.flags??0x13,1,0,entered?1:0,0,0,0,0,0,0,8,0);},
     async partitions(){return [partition];},
     async inspect(id){
       assert.equal(id,5);const p=store.parsePackage(data);
@@ -34,9 +34,12 @@ function fixture(options={}) {
       calls.push(`request:${op}`);
       if(op===6){
         enterTries++;
-        if(enterTries <= (options.busy??0))throw Object.assign(new Error('busy'),{code:2});
+        if(enterTries <= (options.busy??0))throw Object.assign(new Error('busy'),{device:true,code:2});
+        entered=true;
+        if(options.lostEnterAck)throw Object.assign(new Error('ENTER ACK lost'),options.transportCode===undefined?{}:{code:options.transportCode});
         if(options.changeBeforeWrite && !uploaded){data=builder.wrap(5,payload,9).slice(0,32+payload.length);}
       }
+      if(op===7)entered=false;
       if(op===7 && options.failLeave && !failedLeave){failedLeave=true;throw new Error('LEAVE ACK lost');}
       return new Uint8Array();
     },
@@ -48,7 +51,7 @@ function fixture(options={}) {
       if(options.failWrite && !failedWrite){failedWrite=true;throw new Error('write failed');}
     },
   };
-  return {client,initial,model,calls,uploads,data:()=>data,check:()=>{if(closed)throw new Error('connection changed');}};
+  return {client,initial,model,calls,uploads,data:()=>data,entered:()=>entered,check:()=>{if(closed)throw new Error('connection changed');}};
 }
 test('Full sync changes only CAL1 annual days; complete readback precedes LEAVE',async()=>{
   const f=fixture();let backup;
@@ -94,6 +97,36 @@ test('lost LEAVE ACK reacquires maintenance before rollback',async()=>{
   const f=fixture({failLeave:true});await assert.rejects(sync.save(f.client,table),/LEAVE ACK lost/);
   assert.deepEqual(f.data(),f.initial);assert.equal(f.uploads.length,2);
   assert.ok(f.calls.filter(x=>x==='request:6').length>=2);
+});
+
+test('lost ENTER ACK releases possible maintenance without writing calendar data',async()=>{
+  const f=fixture({lostEnterAck:true});
+  await assert.rejects(sync.save(f.client,table),/ENTER ACK lost/);
+  assert.equal(f.entered(),false);assert.equal(f.uploads.length,0);
+  assert.deepEqual(f.data(),f.initial);assert.equal(f.calls.at(-1),'request:7');
+});
+
+test('numeric browser transport errors do not count as definite device rejections',async()=>{
+  for(const transportCode of [2,19]){
+    const f=fixture({lostEnterAck:true,transportCode});
+    await assert.rejects(sync.save(f.client,table,{busyTimeout:0}),/ENTER ACK lost/);
+    assert.equal(f.entered(),false);assert.equal(f.uploads.length,0);
+    assert.equal(f.calls.at(-1),'request:7');
+  }
+});
+
+test('definite ENTER BUSY expiry never aborts a maintenance session it did not acquire',async()=>{
+  const f=fixture({busy:99});
+  await assert.rejects(sync.save(f.client,table,{busyTimeout:0}),/busy/);
+  assert.ok(!f.calls.includes('request:5'));assert.ok(!f.calls.includes('request:7'));
+  assert.equal(f.uploads.length,0);
+});
+
+test('failure to release uncertain ENTER is reported with reconnect guidance',async()=>{
+  const f=fixture({lostEnterAck:true}),request=f.client.request;
+  f.client.request=async(op,...args)=>{if(op===7)throw new Error('radio lost');return request(op,...args);};
+  await assert.rejects(sync.save(f.client,table),error=>error.recoveryIncomplete && /重新连接/.test(error.message));
+  assert.equal(f.uploads.length,0);
 });
 test('mismatched verification or complete readback triggers recovery before any success',async()=>{
   for(const options of [{badVerify:true},{corruptReadAfterUpload:true}]){

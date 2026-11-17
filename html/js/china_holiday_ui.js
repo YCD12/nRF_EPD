@@ -93,6 +93,8 @@
         if (!current.saveHolidayTable) throw new Error('当前网页未接入设备的年度表通道');
         check(); result = await current.saveHolidayTable(table);
         if (result === false) throw new Error('年度表未完成提交和回读核验，请查看连接日志后重试');
+        if (result !== true && (!result || typeof result.changed !== 'boolean'))
+          throw new Error('设备同步结果尚未确认');
       } else {
         await root.ConsoleUI?.ensureLazyWorkspaceBundle(); check();
         if (!root.ExternalResourceInstaller?.saveHolidays) throw new Error('年度表同步模块未加载，请刷新网页后重试');

@@ -38,14 +38,23 @@
     const bytes = builder.wrap(5, payload, original.pack.revision + 1), expected = store.parsePackage(bytes);
     store.validateTarget(expected, original.partitions);
     if (options.onBackup) options.onBackup(original.bytes.slice());
-    let entered = false, wrote = false;
+    let entered = false, enterUncertain = false, wrote = false;
     const acquire = async () => {
       const deadline = Date.now() + (options.busyTimeout ?? 90000);
       while (!entered) {
         check();
-        try { await client.request(6, Uint8Array.of(77, 73, 71, 49)); entered = true; check(); }
+        // A lost ACK does not prove ENTER failed. Retain responsibility for
+        // releasing maintenance until a definite device rejection or LEAVE.
+        enterUncertain = true;
+        try {
+          await client.request(6, Uint8Array.of(77, 73, 71, 49));
+          entered = true; enterUncertain = false; check();
+        }
         catch (error) {
-          if (error.code !== 2 || Date.now() >= deadline) throw error;
+          // DOMException also has a numeric .code. Only ResourceClient's
+          // explicit device errors confirm that the firmware rejected ENTER.
+          if (error.device === true) enterUncertain = false;
+          if (error.device !== true || error.code !== 2 || Date.now() >= deadline) throw error;
           progress('等待设备完成当前刷新…');
           await (options.pause || (ms => new Promise(resolve => setTimeout(resolve, ms))))(250);
         }
@@ -70,7 +79,7 @@
       await client.leave(); check(); entered = false;
       return { changed: true, year: table.year };
     } catch (error) {
-      if (entered || wrote) {
+      if (entered || enterUncertain || wrote) {
         try {
           check(); await client.request(5); check();
           if (wrote) {
@@ -80,7 +89,9 @@
           }
           await client.leave(); check();
         } catch (recovery) {
-          const failure = new Error(`${error.message}；原日历恢复未完成：${recovery.message}。请重新连接并用更新前备份恢复日历资源。`);
+          const advice = wrote ? '请重新连接并用更新前备份恢复日历资源。'
+            : '日历写入尚未开始；请重新连接后重试。';
+          const failure = new Error(`${error.message}；${wrote ? '原日历恢复未完成' : '维护模式退出未确认'}：${recovery.message}。${advice}`);
           failure.recoveryIncomplete = true; failure.cause = error; throw failure;
         }
       }

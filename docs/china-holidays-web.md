@@ -38,3 +38,20 @@ Lite 的 `uploadHolidayTableValue` 复用/去重改动属于当前 Lite 工作�
 2026-11-17 实际 GitHub 响应：2026 年 39 条（33 休 / 6 班），2027 年 34 条（29 休 / 5 班），`Access-Control-Allow-Origin: *`；2028 年 Raw 文件为 404。真实获取和解析记录保存在本地 `_build/china_holidays_live/`、`_build/china-holiday-live-fetch.json`。隔离浏览器使用模拟设备回执，仅验证网页交互；不替代真实 BLE/Flash 故障或屏幕验收。
 
 最终软件验证：当前工作区 716 项 Node 网页测试通过；独立 Full 基线 96 项相关测试通过，补丁可对已提交 HEAD 单独应用。两种网页均通过隔离 Chrome 的桌面与 390 px 手机检查、真实 JSON 预览、显式同步适配和缺失年份不写设备检查，无页面脚本错误。日志为 `_build/china_holiday_web_verified.log`、`_build/china-holidays-standalone-tests.log`、`_build/china-holidays-ui-{current,standalone}.log`；截图位于 `output/playwright/china-holidays-20261117/`。本功能未修改或烧录固件，真实设备同步尚未验收。
+
+## 2026-11-17 独立分支 review
+
+对 `bfc3045` 和既有资源协议 / Git 历史复核后，保留现有两年度合并、分区原包备份、内容去重和提交后完整回读的设计；不引入新固件命令。补充了以下修复：
+
+| 优先级 | 原问题与后果 | 修复 |
+| --- | --- | --- |
+| P1 | Full 的 ENTER 已执行但三次回执都丢失时，`entered` 仍为 false，错误路径不退出维护模式，连接继续保持时可能阻止日历维护 | 独立记录 ENTER 结果未确认的状态；传输错误仍负责 ABORT / LEAVE 清理，明确设备拒绝（含 BUSY）不冒认会话；退出失败提示重连，不误称日历已写入 |
+| P2 | Fetch 收到响应头后，正文读取中断 / 超时也被标为格式错误，跳过备用源 | 正文传输错误允许固定镜像回退；完整 JSON / UTF-8 / schema 错误、64 KiB 超限仍立即拒绝，不用旧镜像掩盖坏数据 |
+| P2 | Lite 保存回调若意外返回 undefined / null / 空对象，UI 仍显示成功 | 只接受明确 true 或含布尔 changed 的既有回执，缺少确认时报告失败 |
+| P3 | 选择上限 4094 年时，下一年度 4095 的获取被同一上限拦截 | 用户表年份上限保持 4094，来源文档校验允许后继 4095；不扩大固件历法窗口 |
+
+修复前新增边界测试复现 6 项失败；修复后 36 项取数 / Full 同步 / UI 定向测试覆盖上述路径，包括数字 `DOMException.code` 与资源协议明确拒绝的区别。网页 / 离线缓存更新为 v2.3.8、`20261117e` / `20261117-5`，独立 Full 基线和当前 Lite 集成分别回归。公共修复在 `feat/china-holidays-web` 追加独立提交，保留原工作区 HEAD / 暂存区，不携带 Lite 固件或其等待时序改动。
+
+最终回归：当前工作区 Node 网页测试 725 / 725（`_build/china-holiday-review-all.log`），独立 Full 基线功能 / 资源 / 缓存相关测试 141 / 141（`_build/china-holiday-review-standalone.log`），`git diff --check` 通过。本次是传输与错误状态修复，未改变页面布局、资源协议或固件；未重复上轮摄像头与实际写表测试，不能当作新增真机故障注入证据。既有 `resource_transfer_process()` 已有约 60 秒无活动会话回收及断连复位兜底，但网页仍须主动释放结果不明的 ENTER，不能靠固件超时作为正常退出流程。
+
+仍需保留的限制：Full 资源更新是原分区就地写入，网页备份和在线回滚不能提供掉电原子性，关闭页面会丢失内存中的备份，因此支持下载更新前原包；彻底解决需另立固件存储方案。Full 真机故障注入、断电与恢复仍未验收，已有 Lite 真机通过不等于 Full 真机通过。第三方源的语法 / 公告链接校验也不能证明每一条政策解析无误，页面继续提供公告链接供核对；两类限制都不应通过放宽校验来隐藏。

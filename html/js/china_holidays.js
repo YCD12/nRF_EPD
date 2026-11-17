@@ -4,8 +4,8 @@
   const REPOSITORY = 'https://github.com/' + SOURCE;
   const LIMIT = 65536;
   const fail = message => { throw new Error(message); };
-  function yearNumber(year) {
-    if (!Number.isInteger(year) || year < 1900 || year > 4094) fail('年份须为 1900–4094 的整数');
+  function yearNumber(year, maximum = 4094) {
+    if (!Number.isInteger(year) || year < 1900 || year > maximum) fail(`年份须为 1900–${maximum} 的整数`);
     return year;
   }
   function validDate(value) {
@@ -21,7 +21,7 @@
     } catch (_) { return false; }
   }
   function validateDocument(value, year) {
-    yearNumber(year);
+    yearNumber(year, 4095);
     if (!value || value.year !== year || !Array.isArray(value.days) || value.days.length > 732 ||
         !Array.isArray(value.papers) || value.papers.length > 32 || !value.papers.every(paperUrl))
       fail(`${year} 年数据格式错误或年份不匹配`);
@@ -69,15 +69,16 @@
       warnings: following?.published ? [] : ['次年公告尚未取得；公布后请重新检查本年度的跨年安排。'] };
   }
   function endpoints(year) {
-    yearNumber(year);
+    yearNumber(year, 4095);
     return [`https://raw.githubusercontent.com/${SOURCE}/master/${year}.json`,
       `https://cdn.jsdelivr.net/gh/${SOURCE}@master/${year}.json`];
   }
   async function responseText(response) {
-    if (Number(response.headers?.get('content-length')) > LIMIT) fail('在线年度表超过 64 KiB');
+    const oversized = () => { throw Object.assign(new Error('在线年度表超过 64 KiB'), { invalidData: true }); };
+    if (Number(response.headers?.get('content-length')) > LIMIT) oversized();
     if (!response.body?.getReader) {
       const text = await response.text();
-      if (new TextEncoder().encode(text).length > LIMIT) fail('在线年度表超过 64 KiB');
+      if (new TextEncoder().encode(text).length > LIMIT) oversized();
       return text;
     }
     const reader = response.body.getReader(), parts = [];
@@ -87,14 +88,15 @@
         const { done, value } = await reader.read();
         if (done) break;
         length += value.length;
-        if (length > LIMIT) { await reader.cancel(); fail('在线年度表超过 64 KiB'); }
+        if (length > LIMIT) { try { await reader.cancel(); } catch (_) {} oversized(); }
         parts.push(value);
       }
     } finally { reader.releaseLock(); }
     const bytes = new Uint8Array(length);
     let at = 0;
     for (const part of parts) { bytes.set(part, at); at += part.length; }
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch (error) { error.invalidData = true; throw error; }
   }
   async function documentFor(year, options) {
     const fetcher = options.fetch || root.fetch?.bind(root);
@@ -117,7 +119,10 @@
           continue;
         }
         if (!response.ok) throw new Error(`数据源返回 HTTP ${response.status}`);
-        try { return validateDocument(JSON.parse(await responseText(response)), year); }
+        // Fetch resolves once headers arrive. Interrupted/aborted body reads
+        // are transport failures too; only complete but invalid data is fatal.
+        const text = await responseText(response);
+        try { return validateDocument(JSON.parse(text), year); }
         catch (error) { error.invalidData = true; throw error; }
       } catch (error) {
         if (options.signal?.aborted) fail('已取消获取年度表');

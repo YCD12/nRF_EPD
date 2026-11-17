@@ -50,6 +50,10 @@ test('Lite uses its existing annual-table channel and a failed commit cannot sho
   assert.match(f.elements.chinaHolidayStatus.textContent,/未完成/);
   f.api.updateConnection({...f.info,capabilities:0x7e03,saveHolidayTable:async()=>({changed:false})});
   assert.equal(await f.api.synchronize(),true);assert.match(f.elements.chinaHolidayStatus.textContent,/无需重复写入/);
+  for(const outcome of [undefined,null,{},0]){
+    f.api.updateConnection({...f.info,capabilities:0x7e03,saveHolidayTable:async()=>outcome});
+    assert.equal(await f.api.synchronize(),false);assert.match(f.elements.chinaHolidayStatus.textContent,/未完成|尚未确认/);
+  }
 });
 test('disconnect aborts a pending automatic fetch; a late reply cannot enable synchronization',async()=>{
   let finish,signal;
