@@ -381,6 +381,26 @@
     return todoOperation((session, options) => root.EPDTodoSync.read(session, options), parent);
   }
 
+  async function saveHolidays(table, parent = null, options = {}) {
+    const session = client;
+    if (running || !session || !root.ChinaHolidaySync || root.ExternalResourceEditor?.busy())
+      throw new Error('设备资源连接不可用或正在执行其他任务');
+    requireNewFirmware();
+    const owner = parent || root.DeviceOperations?.begin('holidays');
+    try {
+      if (owner) root.DeviceOperations.assert(owner);
+      session.owner = owner; running = true; controls();
+      return await root.ChinaHolidaySync.save(session, table, { ...options,
+        assertCurrent: () => { ensureCurrent(session); if (owner) root.DeviceOperations.assert(owner); },
+        onWrite: markResourcesChanged,
+      });
+    } finally {
+      if (session.owner === owner) session.owner = null;
+      if (session === client) { running = false; controls(); }
+      if (!parent && owner) root.DeviceOperations.end(owner);
+    }
+  }
+
   async function readStatus(silent = false, session = client) {
     ensureCurrent(session);
     const status = api.parseStatus(await session.status());
@@ -1053,6 +1073,6 @@
   renderBundle(); renderUsage(); renderVersions(); renderReadback(); renderRecovery();
   controls();
   root.ExternalResourceInstaller = { bind, disconnect, notification, refresh, readback, saveReadback, saveRecovery, retry, install, runOffline,
-    erase, ensureFonts, saveTodo, readTodo, loadBundle, loadLatestOutput, controls, getBundle: () => bundle,
+    erase, ensureFonts, saveTodo, readTodo, saveHolidays, loadBundle, loadLatestOutput, controls, getBundle: () => bundle,
     selectionVersion: () => bundleGeneration, busy: () => running };
 })(globalThis);

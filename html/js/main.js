@@ -165,8 +165,8 @@ async function runDeviceOperation(kind, action, parent = null) {
 }
 
 // APP版本号 (便于调试)
-const APP_VERSION = '2.3.3';
-const APP_BUILD_DATE = '2026-10-17';
+const APP_VERSION = '2.3.6';
+const APP_BUILD_DATE = '2026-11-17';
 const EPD_DEVICE_NAME_PREFIX = 'NRF_EPD';
 const SCAN_DURATION_MS = 5000;
 const LOG_CONSOLE_STORAGE_KEY = 'epd_log_to_console';
@@ -988,6 +988,16 @@ function downloadDataArray() {
 
 function updateButtonStatus(forceDisabled = false) {
   const connected = !!(gattServer != null && gattServer.connected);
+  window.ChinaHolidayUI?.updateConnection({
+    connected, ready: connected && !isConnecting, generation: connectionGeneration,
+    deviceId: bleDevice?.id || '', supported: EpdFirmwarePolicy.isNewFirmware(appVersion),
+    busy: !!(forceDisabled || DeviceOperations.current),
+    capabilities: typeof deviceCapabilities === 'number' &&
+      (deviceCapabilities || (typeof deviceCapabilitiesKnown !== 'undefined' && deviceCapabilitiesKnown))
+      ? deviceCapabilities : null,
+    saveHolidayTable: typeof uploadHolidayTableValue === 'function'
+      ? value => runDeviceOperation('holiday', owner => uploadHolidayTableValue(value, owner)) : null,
+  });
   const status = forceDisabled || DeviceOperations.current ? 'disabled' : (connected ? null : 'disabled');
   const reconnect = document.getElementById('reconnectbutton');
   if (reconnect) reconnect.disabled = !bleDevice || connected || isConnecting;
