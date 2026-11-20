@@ -147,9 +147,11 @@ class ResourcePackTests(unittest.TestCase):
     def test_ui_payload_is_bounded_versioned_component_schema(self):
         payload, records = pack.ui_payload()
         self.assertEqual(struct.unpack_from('<I6H', payload),
-                         (0x32524955, 2, 46, 800, 480, 32, 0))
-        self.assertGreater(len(payload), 16 + 46 * 32)
-        self.assertEqual([r['id'] for r in records], list(range(1, 47)))
+                         (0x32524955, 2, 51, 800, 480, 32, 0))
+        self.assertGreater(len(payload), 16 + len(records) * 32)
+        ids = [r['id'] for r in records]
+        self.assertEqual(sorted(ids), list(range(1, 52)))
+        self.assertLess(ids.index(47), ids.index(48))
         tail=16+len(records)*32
         for i, record in enumerate(records):
             raw = struct.unpack_from('<8B6h4BHBBHH', payload, 16 + i * 32)

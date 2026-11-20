@@ -243,7 +243,7 @@ test('exported sidecars describe the actual binary resources and section CRCs', 
     assert.equal(section.length, section.count * section.item_size);
     assert.equal(Number(section.crc32), store.crc32(data));
   }
-  assert.equal(json(files, 'ui.json').components.length, 46);
+  assert.equal(json(files, 'ui.json').components.length, 51);
   assert.equal(json(files, 'fonts.json').slots.length, 3);
   assert.equal(json(files, 'records.json').epd_config.bytes, 14);
   assert.equal(json(files, 'todo.json').record_size, 80);

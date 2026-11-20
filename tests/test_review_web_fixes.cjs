@@ -168,8 +168,10 @@ function todoFixture() {
   const uiModel = require(path.join(ROOT, 'html/js/ui_tools/ui_model.js'));
   const policy = require(path.join(ROOT, 'html/js/main.js'));
   const storage = new Map();
+  const badge = { hidden: true };
   const sandbox = context({
     EPDResourceBuilder: builder,
+    EPDResourceStore: require(path.join(ROOT, 'html/js/resource_store.js')),
     EPDUIModel: uiModel,
     EpdFirmwarePolicy: policy,
     localStorage: {
@@ -178,17 +180,17 @@ function todoFixture() {
       removeItem: key => storage.delete(key),
     },
     document: {
-      readyState: 'test', hidden: false, addEventListener() {}, getElementById: () => null,
-      createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, setAttribute() {}, appendChild() {} }),
+      readyState: 'test', hidden: false, addEventListener() {}, getElementById: id => id === 'todoUnsavedBadge' ? badge : null,
     },
     epdCharacteristic: {},
+    bleDevice: { id: 'epd-fixture' },
     appVersion: policy.newWebMinVersion,
     ExternalResourceInstaller: { readTodo: async () => null, saveTodo: async () => true },
   });
   run(sandbox, read('todo_calendar.js'));
   const todo = sandbox.TodoCalendar;
   assert.ok(todo, 'TodoCalendar exported on globalThis');
-  return { sandbox, todo, storage };
+  return { sandbox, todo, storage, badge };
 }
 const item = (id, text = `事项 ${id}`) => ({ id, text, start: 0, end: 0, resident: true, completed: false });
 const backup = (ids) => JSON.stringify({ version: 1, limit: 5, fontSize: 12, leadMinutes: 10,
@@ -284,10 +286,8 @@ test('plain wheel still zooms the crop image', () => {
 /* 5. todo_calendar.js "not saved to device" badge                     */
 /* ------------------------------------------------------------------ */
 test('hasUnsavedChanges() flips on local edits and clears after save/read', async () => {
-  const { todo } = todoFixture();
+  const { todo, badge } = todoFixture();
   assert.equal(todo.hasUnsavedChanges(), false, 'a fresh draft starts synced');
-  const badge = todo.ensureUnsavedBadge();
-  assert.ok(badge, 'badge element is created lazily');
   assert.equal(badge.hidden, true);
 
   todo.items = [item(1)];

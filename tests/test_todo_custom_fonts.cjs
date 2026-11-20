@@ -63,6 +63,7 @@ function todoFixture(read = null) {
   const owner = {}, context = { Uint8Array, DataView, TextEncoder, TextDecoder, Date, Set, Map,
     EpdFirmwarePolicy: firmwarePolicy,
     EPDUIModel: require('../html/js/ui_tools/ui_model.js'), EPDUIRenderer: require('../html/js/ui_tools/ui_preview.js'), EPDResourceBuilder: builder, appVersion: firmwarePolicy.newWebMinVersion, epdCharacteristic: {},
+    EPDResourceStore: store, bleDevice: { id: 'epd-fixture' },
     ExternalResourceInstaller: { busy: () => false, readTodo: async () => read, saveTodo: async () => true },
     DeviceOperations: { current: null, assert(actual) { assert.equal(actual, owner); assert.equal(this.current, owner); } },
   };

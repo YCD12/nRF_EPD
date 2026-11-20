@@ -26,12 +26,22 @@ for (let mode = 1; mode <= 5; mode++)
     add('default-' + mode, mode);
 for (const mode of [4, 5])
     add('tasks-' + mode, mode, ui.defaults(), tasks, { annotations: annos });
+add('full-three-tasks', 5, ui.defaults(), { ...tasks, items: tasks.items.slice(0, 3) });
+add('full-header-maximum', 5, ui.defaults(), { ...tasks, limit: 8,
+    items: Array.from({length: 32}, (_, index) => ({ id: index + 1, text: '123', resident: true,
+        completed: false, start: 0, end: 0 })) }, { temperature: 127 });
+const fiveTasks = { ...tasks, items: [...tasks.items,
+    { id: 5, text: 'Another long title should stay within its own column', resident: true, completed: false, start: 0, end: 0 }] };
+add('full-odd-columns', 5, ui.defaults(), fiveTasks);
+const narrowFull = ui.defaults();
+narrowFull.components.find(c => c.id === 21).width = 679;
+add('full-narrow-pane', 5, narrowFull, fiveTasks);
 const moved = ui.defaults();
-Object.assign(moved.components.find(c => c.id === 23), { x: 440, y: 10, width: 180, align: 1, foreground: 2 });
+Object.assign(moved.components.find(c => c.id === 23), { x: 440, y: 8, width: 180, foreground: 2 });
 moved.components.find(c => c.id === 22).text = ['待办 {todo_count}/{todo_daily}'];
 for (const c of moved.components.filter(c => c.kind === 6))
     Object.assign(c.style, { marker_size: 11, active_color: 0, expired_color: 2, text_inset: 20, strike_width: 2, line_gap: 7 });
-for (const c of moved.components.filter(c => c.kind === 2)) {
+for (const c of moved.components.filter(c => c.kind === 2 && c.id < 47)) {
     c.height = Math.min(c.height + 3, 480 - c.y);
     c.foreground = 2;
 }
@@ -67,10 +77,19 @@ for (const mv of [3000, 2800, 2500, 2000])
 const holidayBackground=ui.defaults();holidayBackground.components.find(c=>c.id===3).background=0;
 add('holiday-background',1,holidayBackground,undefined,{timestamp:Math.floor(Date.UTC(2026,8,25,9)/1000),annotations:annos});
 (async () => {
-    const styled = { ...tasks, fontSize: 20, fontBold: true, fontItalic: true, limit: 6 };
+    const styled = { ...fiveTasks, fontSize: 20, fontBold: true, fontItalic: true, limit: 6 };
     const requests = todo.fontRequests.call({ ...todo, ...styled });
     const custom = (await glyphs.extendFonts(fonts, requests, { rasterize: async () => ({ width: 5, height: 15, x: -2, y: -2, advance: 8, pixels: new Uint8Array(75).fill(1) }) })).fonts;
     add('custom-font', 4, ui.defaults(), styled, { fonts: custom, annotations: annos });
+    const paddedFull = ui.defaults();
+    paddedFull.components.find(c => c.id === 21).style.two_line_padding = 60;
+    add('full-padded-columns', 5, paddedFull, styled, { fonts: custom });
+    const largeTasks = { ...tasks, fontSize: 24 };
+    const largeRequests = todo.fontRequests.call({ ...todo, ...largeTasks });
+    const largeTodoFonts = (await glyphs.extendFonts(fonts, largeRequests, {
+        rasterize: async () => ({ width: 8, height: 20, x: -2, y: -2, advance: 10, pixels: new Uint8Array(160).fill(1) }),
+    })).fonts;
+    add('full-large-single-column', 5, ui.defaults(), largeTasks, { fonts: largeTodoFonts });
     const large = fonts.map(f => f.slice());
     large[0].set([30, 38, 252, 248, 30, 248, 30, 248], 9);
     add('external-metrics', 1, ui.defaults(), undefined, { fonts: large });

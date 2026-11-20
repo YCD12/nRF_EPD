@@ -1,8 +1,12 @@
 (function (root) {
   'use strict';
-  const builder = typeof module !== 'undefined' && module.exports ? require('./resource_builder.js') : root.EPDResourceBuilder;
-  const uiModel = typeof module !== 'undefined' && module.exports ? require('./ui_tools/ui_model.js') : root.EPDUIModel;
-  const firmwarePolicy = typeof module !== 'undefined' && module.exports ? require('./main.js') : root.EpdFirmwarePolicy;
+  const node = typeof module !== 'undefined' && module.exports;
+  const builder = node ? require('./resource_builder.js') : root.EPDResourceBuilder;
+  const store = node ? require('./resource_store.js') : root.EPDResourceStore;
+  const uiModel = node ? require('./ui_tools/ui_model.js') : root.EPDUIModel;
+  const firmwarePolicy = node ? require('./main.js') : root.EpdFirmwarePolicy;
+  const defaultLayout = uiModel.defaults();
+  const SYNC_KEY_PREFIX = 'epd_todo_calendar_confirmed_v1:';
 
   // Times are seconds on the device's local wall clock, as used by SYNC_TIME.
   // They are intentionally independent of the browser's UTC offset.
@@ -30,13 +34,15 @@
     previewMode: 4,
     _editingId: null,
     _revision: 0,
-    _savedRevision: 0,
+    _hasListDraft: false,
+    _memoryConfirmations: new Map(),
     _initialized: false,
     _composing: false,
     _importToken: 0,
     _temperature: null,
     _batchMode: false,
     _selected: new Set(),
+    _filter: 'all',
 
     element(id) { return typeof document === 'undefined' ? null : document.getElementById(id); },
     minimumFirmwareLabel() { return `0x${firmwarePolicy.newWebMinVersion.toString(16).toUpperCase()}`; },
@@ -98,6 +104,10 @@
       return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}T${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
     },
     displayTime(seconds) { return this.formatTime(seconds).replace('T', ' ').replace(/:00$/, ''); },
+    displayRange(item) {
+      const start = this.displayTime(item.start), end = this.displayTime(item.end);
+      return `${start} → ${start.slice(0, 10) === end.slice(0, 10) ? end.slice(11) : end}`;
+    },
     normalizeItem(item) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('待办记录格式无效');
       if (!Number.isInteger(item.id) || item.id < 1 || item.id > 0xffffffff) throw new Error('待办 ID 无效');
@@ -118,8 +128,6 @@
       const retainMinutes = config.retainMinutes === undefined ? 5 : config.retainMinutes;
       for (const value of [leadMinutes, retainMinutes])
         if (!Number.isInteger(value) || value < 0 || value > 1440) throw new Error('显示提前时间和过期保留时间应为 0 至 1440 分钟');
-      const maximum = this.maxVisible(config);
-      if (config.limit > maximum) throw new Error(`当前字号最多显示 ${maximum} 项，请减少屏幕显示数量`);
       if (config.items.length > this.MAX_RECORDS) throw new Error('最多保存 32 条待办事项');
       const items = config.items.map(item => this.normalizeItem(item));
       if (new Set(items.map(item => item.id)).size !== items.length) throw new Error('待办 ID 重复');
@@ -128,12 +136,16 @@
       return normalized;
     },
     usesTypography(config = this) { return config.fontSize > 12 || config.fontBold === true || config.fontItalic === true; },
-    maxVisible(config = this) {
-      const selected=root.ExternalResourceEditor?.previewModel?.();
-      const slot=this.usesTypography(config)||config.fontFamily?3:config.fontSize===9?0:1;
-      const pixels=Math.ceil(config.fontSize*4/3);
-      const height=this.usesTypography(config)?pixels+Math.ceil(pixels/3):selected?.fonts[slot]?.[10]||(config.fontSize===9?12:16);
-      return uiModel.todoCapacity(config.ui||selected?.ui||uiModel.defaults(),height,this.usesTypography(config)||height>16);
+    maxVisible(config = this, model = { ui: config.ui || defaultLayout }) {
+      const extended = this.usesTypography(config);
+      const slot = config.fontSize === 9 ? 0 : 1;
+      const height = extended ? builder.todoFontGeometry(config.fontSize)[1] :
+        model.fonts?.[slot]?.[10] ?? (slot === 0 ? 12 : 16);
+      return uiModel.todoCapacity(model.ui, height, extended || height > 16);
+    },
+    assertCapacity(config, model) {
+      const maximum = this.maxVisible(config, model);
+      if (config.limit > maximum) throw new Error(`设备当前布局和字库最多显示 ${maximum} 项，请调整字号或显示数量`);
     },
     compare(a, b) {
       return Number(b.resident) - Number(a.resident) || a.start - b.start || a.end - b.end || a.id - b.id;
@@ -166,6 +178,9 @@
         title.textContent = `TODO ${current}/${total}`;
         title.setAttribute('aria-label', `当前显示 ${current} 项，当天未完成待办总数 ${total}`);
       }
+      const shown = this.element('todoCalendarPreviewShown'), daily = this.element('todoCalendarPreviewDaily');
+      if (shown) shown.textContent = String(current);
+      if (daily) daily.textContent = String(total);
       const temperature = this.element('todoCalendarPreviewTemperature');
       if (temperature) {
         const number = temperature.querySelector?.('.todo-calendar-temperature-value');
@@ -259,9 +274,9 @@
       }
       return config;
     },
-    fontRequests(source = this) {
+    fontRequests(source = this, layout = source.ui || defaultLayout) {
       const config = this.normalizeConfig(source);
-      const ui=source.ui||root.ExternalResourceEditor?.previewModel?.()?.ui||uiModel.defaults();
+      const ui = uiModel.migrate(layout);
       const ellipsis=[...new Set(ui.components.filter(c=>c.kind===6).map(c=>c.text[2]))].join('');
       const text = config.items.map(item => item.text).join('');
       const fontFamily = this.normalizeFontFamily(source.fontFamily);
@@ -273,56 +288,49 @@
     },
     changed() {
       ++this._revision;
+      this._hasListDraft = true;
       this.persist(); this.render();
     },
-    // The local draft is "saved" only once the current revision reached the
-    // device (saveTodo) or was just read back from it (readTodo).
-    hasUnsavedChanges() {
-      return this._revision !== this._savedRevision;
+    deviceId() {
+      return typeof bleDevice === 'undefined' ? '' : bleDevice?.id || '';
     },
-    markDeviceSynced() {
-      this._savedRevision = this._revision;
-      this.updateUnsavedBadge();
+    fingerprint(bytes = this.pack()) {
+      return `${bytes.length}:${store.crc32(bytes)}`;
     },
-    // The badge is injected next to the todo device bar so index.html stays
-    // untouched; it survives leaving the todo workspace because the draft state
-    // itself is the source of truth.
-    ensureUnsavedBadge() {
-      if (this._unsavedBadge) return this._unsavedBadge;
-      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-      let badge = typeof document.getElementById === 'function' ? document.getElementById('todoUnsavedBadge') : null;
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.id = 'todoUnsavedBadge';
-        badge.className = 'todo-unsaved-badge';
-        badge.textContent = '未保存到设备';
-        if (typeof badge.setAttribute === 'function') {
-          badge.setAttribute('role', 'status');
-          badge.setAttribute('aria-live', 'polite');
+    rememberDeviceSync(deviceId, fingerprint) {
+      if (!deviceId) return;
+      const key = SYNC_KEY_PREFIX + deviceId;
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(key, fingerprint);
+          this._memoryConfirmations.delete(key);
+          return;
         }
-      }
-      this._unsavedBadge = badge;
-      badge.hidden = !this.hasUnsavedChanges();
-      this.placeUnsavedBadge(badge);
-      return badge;
+      } catch (_) {}
+      this._memoryConfirmations.set(key, fingerprint);
     },
-    placeUnsavedBadge(badge) {
-      if (!badge || badge.parentNode) return;
-      const bar = (typeof document.querySelector === 'function' ? document.querySelector('.todo-device-bar') : null)
-        || this.element('todoDeviceBar');
-      if (bar && typeof bar.appendChild === 'function') { bar.appendChild(badge); return; }
-      if (document.body && typeof document.body.appendChild === 'function') document.body.appendChild(badge);
+    confirmedFingerprint(deviceId) {
+      if (!deviceId) return null;
+      const key = SYNC_KEY_PREFIX + deviceId;
+      if (this._memoryConfirmations.has(key)) return this._memoryConfirmations.get(key);
+      try { return typeof localStorage === 'undefined' ? null : localStorage.getItem(key); }
+      catch (_) { return null; }
+    },
+    hasUnsavedChanges() {
+      if (!this._hasListDraft) return false;
+      const confirmed = this.confirmedFingerprint(this.deviceId());
+      return !confirmed || confirmed !== this.fingerprint();
     },
     updateUnsavedBadge() {
-      const badge = this.ensureUnsavedBadge();
-      if (!badge) return;
-      badge.hidden = !this.hasUnsavedChanges();
+      const badge = this.element('todoUnsavedBadge');
+      if (badge) badge.hidden = !this.hasUnsavedChanges();
     },
     persist() {
       try {
         if (typeof localStorage !== 'undefined') localStorage.setItem(this.STORAGE_KEY, JSON.stringify({
           version: this.VERSION, items: this.items, limit: this.limit, fontSize: this.fontSize, fontFamily: this.fontFamily,
           fontBold: this.fontBold, fontItalic: this.fontItalic, leadMinutes: this.leadMinutes, retainMinutes: this.retainMinutes, previewMode: this.previewMode,
+          hasListDraft: this._hasListDraft,
           editor: { id: this._editingId, text: this.value('todoCalendarText'), start: this.value('todoCalendarStart'),
             end: this.value('todoCalendarEnd'), resident: this.checked('todoCalendarResident'), completed: this.checked('todoCalendarCompleted') },
         }));
@@ -338,6 +346,8 @@
         if (parsed.version !== this.VERSION) throw new Error('草稿版本无效');
         const config = this.normalizeConfig(parsed), fontFamily = this.normalizeFontFamily(parsed.fontFamily);
         Object.assign(this, config, { fontFamily, fontBold: config.fontBold || false, fontItalic: config.fontItalic || false });
+        // Earlier sync flags were not tied to a device.
+        this._hasListDraft = parsed.hasListDraft !== false;
         this.previewMode = parsed.previewMode === 5 ? 5 : 4;
         const editor = parsed.editor;
         if (editor && typeof editor === 'object') {
@@ -354,10 +364,16 @@
     },
     updateEditor() {
       const resident = this.checked('todoCalendarResident');
+      const schedule = this.element('todoCalendarSchedule');
+      if (schedule) schedule.hidden = resident;
       for (const id of ['todoCalendarStart', 'todoCalendarEnd']) { const input = this.element(id); if (input) input.disabled = resident; }
       const submit = this.element('todoCalendarSubmit'), cancel = this.element('todoCalendarCancel');
       if (submit) submit.textContent = this._editingId === null ? '添加事项' : '更新事项';
       if (cancel) cancel.hidden = this._editingId === null;
+      const heading = this.element('todoCalendarEditorHeading');
+      if (heading) heading.textContent = this._editingId === null ? '新增事项' : '编辑事项';
+      const pending = this.element('todoCalendarPendingEditor');
+      if (pending) pending.hidden = !this.hasPendingEditor();
       const hint = this.element('todoCalendarTextHint');
       if (hint) {
         const bytes = this.textByteLength(this.value('todoCalendarText'));
@@ -376,6 +392,16 @@
       this.updateEditor();
       if (persist) this.persist();
     },
+    setNextHour() {
+      const now = this.localNow();
+      this.element('todoCalendarStart').value = this.formatTime(now);
+      this.element('todoCalendarEnd').value = this.formatTime(now + 3600);
+      this.editorChanged();
+    },
+    editorChanged() {
+      ++this._revision;
+      this.updateEditor(); this.persist();
+    },
     addOrUpdate() {
       try {
         if (this._composing) throw new Error('请先完成事项文字输入');
@@ -386,6 +412,12 @@
         if (index < 0) {
           if (this.items.length >= this.MAX_RECORDS) throw new Error('最多保存 32 条待办事项，请删除不再需要的事项');
           this.items.push(item);
+          if (!this.filteredItems().includes(item)) {
+            this._filter = 'all';
+            this._selected.clear();
+            const filter = this.element('todoCalendarFilter');
+            if (filter) filter.value = this._filter;
+          }
         } else this.items[index] = item;
         this.resetEditor(false); this.changed();
         this.report('事项已更新到本地草稿，保存到设备后生效。');
@@ -394,6 +426,8 @@
     },
     edit(id) {
       const item = this.items.find(entry => entry.id === id); if (!item) return;
+      if (this._editingId === id) { this.element('todoCalendarText')?.focus(); return; }
+      if (this.hasPendingEditor() && typeof confirm === 'function' && !confirm('放弃表单中尚未提交的内容，编辑此事项？')) return;
       ++this._revision;
       this._editingId = id;
       const now = Math.floor(this.localNow() / 60) * 60;
@@ -419,16 +453,21 @@
       this.changed();
     },
     selectedItems() {
-      return this.items.filter(item => this._selected.has(item.id));
+      return this.filteredItems().filter(item => this._selected.has(item.id));
     },
-    // Selection ids can survive an external list replacement (device read,
-    // backup import, legacy migration). Drop ids that no longer exist so a new
-    // item that later reuses an id is not silently pre-selected and the batch
-    // count/select-all state stays consistent with the visible rows.
+    filteredItems() {
+      return this._filter === 'all' ? this.items : this.items.filter(item => item.completed === (this._filter === 'completed'));
+    },
+    setFilter(filter) {
+      if (!['all', 'pending', 'completed'].includes(filter) || filter === this._filter) return;
+      this._filter = filter;
+      this._selected.clear();
+      this.render();
+    },
+    // Batch actions only apply to rows in the current filter.
     pruneSelection() {
-      const ids = new Set(this.items.map(item => item.id));
+      const ids = new Set(this.filteredItems().map(item => item.id));
       for (const id of [...this._selected]) if (!ids.has(id)) this._selected.delete(id);
-      this.updateBatchControls();
     },
     setBatchMode(enabled) {
       this._batchMode = !!enabled;
@@ -440,7 +479,7 @@
       this.updateBatchControls();
     },
     selectAllSelected(selected) {
-      this._selected = selected ? new Set(this.items.map(item => item.id)) : new Set();
+      this._selected = selected ? new Set(this.filteredItems().map(item => item.id)) : new Set();
       this.render();
     },
     updateBatchControls() {
@@ -451,14 +490,14 @@
       }
       const bar = this.element('todoCalendarBatchBar');
       if (bar) bar.hidden = !this._batchMode;
-      const selected = this.selectedItems();
+      const selected = this.selectedItems(), total = this.filteredItems().length;
       const count = this.element('todoCalendarSelectedCount');
       if (count) count.textContent = `已选 ${selected.length} 项`;
       const selectAll = this.element('todoCalendarSelectAll');
       if (selectAll) {
-        selectAll.disabled = !this.items.length;
-        selectAll.checked = this._batchMode && this.items.length > 0 && selected.length === this.items.length;
-        selectAll.indeterminate = selected.length > 0 && selected.length < this.items.length;
+        selectAll.disabled = total === 0;
+        selectAll.checked = this._batchMode && total > 0 && selected.length === total;
+        selectAll.indeterminate = selected.length > 0 && selected.length < total;
       }
       const complete = this.element('todoCalendarBatchComplete');
       const restore = this.element('todoCalendarBatchRestore');
@@ -470,24 +509,23 @@
     batchSetCompleted(completed) {
       const selected = this.selectedItems();
       if (!selected.length) return;
-      let changed = false;
+      let changed = 0;
       for (const item of selected) {
         if (item.completed === completed) continue;
         item.completed = completed;
-        changed = true;
+        ++changed;
         if (this._editingId === item.id) { const input = this.element('todoCalendarCompleted'); if (input) input.checked = completed; }
       }
       if (!changed) return;
       this.changed();
-      this.report(`已${completed ? '完成' : '恢复'} ${selected.length} 项，保存到设备后生效。`);
+      this.report(`已${completed ? '完成' : '恢复'} ${changed} 项，保存到设备后生效。`);
     },
     batchRemove() {
       const selected = this.selectedItems();
       if (!selected.length) return;
       if (typeof confirm === 'function' && !confirm(`删除选中的 ${selected.length} 项待办？保存到设备后生效。`)) return;
-      this.items = this.items.filter(item => !this._selected.has(item.id));
+      this.items = this.items.filter(item => !selected.includes(item));
       if (selected.some(item => item.id === this._editingId)) this.resetEditor(false);
-      this.pruneSelection();
       this.changed();
       this.report(`已删除 ${selected.length} 项，保存到设备后生效。`);
     },
@@ -499,11 +537,11 @@
           fontItalic: this.element('todoCalendarFontItalic') ? this.checked('todoCalendarFontItalic') : this.fontItalic,
           leadMinutes: Number(this.value('todoCalendarLeadMinutes', this.leadMinutes)),
           retainMinutes: Number(this.value('todoCalendarRetainMinutes', this.retainMinutes)) };
-        if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 8) throw new Error('屏幕显示数量应为 1 至 8');
-        const maximum = this.maxVisible(options), adjusted = options.limit > maximum;
-        if (adjusted) options.limit = maximum;
         const next = this.normalizeConfig(options);
         const fontFamily = this.normalizeFontFamily(this.value('todoCalendarFontFamily', this.fontFamily));
+        const typographyChanged = next.fontSize !== this.fontSize || next.fontBold !== this.fontBold || next.fontItalic !== this.fontItalic;
+        const maximum = this.maxVisible(next), adjusted = typographyChanged && next.limit > maximum;
+        if (adjusted) next.limit = maximum;
         Object.assign(this, next, { fontFamily }); this.syncOptions(true); this.changed();
         if (adjusted) this.report(`字号 ${this.fontSize} 最多显示 ${maximum} 项，屏幕显示数量已调整为 ${maximum}。`);
       } catch (error) { this.syncOptions(true); this.report(error.message, true); }
@@ -520,11 +558,10 @@
       for (const [id, value] of [['todoCalendarFontBold', this.fontBold], ['todoCalendarFontItalic', this.fontItalic]]) {
         const input = this.element(id); if (input) input.checked = !!value;
       }
-      const limit = this.element('todoCalendarLimit'); if (limit) limit.max = String(this.maxVisible());
       const hint = this.element('todoCalendarFontSizeHint');
-      if (hint) hint.textContent = `当前字号最多显示 ${this.maxVisible()} 项。大字号、加粗及斜体需要固件 ${this.minimumFirmwareLabel()}。`;
+      if (hint) hint.textContent = `默认布局下当前字号最多显示 ${this.maxVisible()} 项。保存时以设备布局为准。大字号、加粗及斜体需要固件 ${this.minimumFirmwareLabel()}。`;
       const timingHint = this.element('todoCalendarTimingHint');
-      if (timingHint) timingHint.textContent = `事项会提前 ${this.leadMinutes} 分钟出现，触发后方框变红；截止后保留 ${this.retainMinutes} 分钟并加删除线，再自动隐藏。保存需要固件 ${this.minimumFirmwareLabel()}。`;
+      if (timingHint) timingHint.textContent = `事项会提前 ${this.leadMinutes} 分钟出现，触发后状态标记加重，截止后加删除线并保留 ${this.retainMinutes} 分钟，再自动隐藏。保存需要固件 ${this.minimumFirmwareLabel()}。`;
       const preview = this.element('todoCalendarPreviewItems');
       if (preview?.style) {
         preview.style.fontFamily = this.fontFamily || '';
@@ -547,7 +584,7 @@
         this.ensureFontOption(family, option.textContent || family);
       }
     },
-    assertEditorApplied() {
+    hasPendingEditor() {
       let pending = this._composing;
       if (this._editingId === null) pending ||= this.value('todoCalendarText').trim().length > 0;
       else {
@@ -559,7 +596,14 @@
           pending ||= !existing || JSON.stringify(item) !== JSON.stringify(this.normalizeItem(existing));
         } catch (_) { pending = true; }
       }
-      if (pending) throw new Error('表单中的事项尚未加入清单，请先点击“添加事项”或“更新事项”，再保存或导出。');
+      return pending;
+    },
+    assertEditorApplied() {
+      if (this.hasPendingEditor()) throw new Error('表单中的事项尚未加入清单，请先点击“添加事项”或“更新事项”，再保存或导出。');
+    },
+    confirmDraftReplacement(source) {
+      return (!this.hasUnsavedChanges() && !this.hasPendingEditor()) ||
+        typeof confirm !== 'function' || confirm(`${source}将替换本地清单和表单。继续操作？`);
     },
     setPreviewMode() {
       const value = Number(this.value('todoCalendarLayout', this.previewMode));
@@ -573,11 +617,16 @@
       this._layoutMode = this.previewMode;
       const select = this.element('todoCalendarLayout'); if (select) select.value = String(this.previewMode);
       const full = this.previewMode === 5, screen = this.element('todoCalendarPreviewScreen');
-      if (screen) screen.dataset.layout = full ? 'full' : 'split';
+      const canvas = this.element('todoCalendarResourceCanvas');
+      if (canvas?.getContext) canvas.hidden = true;
+      if (screen) {
+        screen.dataset.layout = full ? 'full' : 'split';
+        screen.hidden = false;
+      }
       const calendar = this.element('todoCalendarPreviewCalendar'); if (calendar) calendar.hidden = full;
       const caption = this.element('todoCalendarPreviewLayout'); if (caption) caption.textContent = full ? '全屏待办' : '左待办 · 右日历';
       const hint = this.element('todoCalendarLayoutHint');
-      if (hint) hint.textContent = `${full ? '全屏待办' : '待办+日历'}需要固件 ${this.minimumFirmwareLabel()} 或更新版本。`;
+      if (hint) hint.textContent = `启用后会校时，并使用设备已保存的清单。需要固件 ${this.minimumFirmwareLabel()} 或更新版本。`;
       const activate = this.element('todoCalendarActivate'); if (activate) activate.textContent = full ? '启用全屏待办' : '启用待办+日历';
     },
     async activate() {
@@ -630,11 +679,12 @@
         return true;
       } catch (error) { this.report(error.message, true); return false; }
     },
-    importJSON(text) {
+    importJSON(text, confirmReplace = false) {
       const parsed = JSON.parse(text);
       if (parsed.version !== this.VERSION) throw new Error('待办备份版本无效');
       const next = this.normalizeConfig(parsed);
       const fontFamily = this.normalizeFontFamily(parsed.fontFamily);
+      if (confirmReplace && !this.confirmDraftReplacement('导入备份')) return false;
       Object.assign(this, next, { fontFamily, fontBold: next.fontBold || false, fontItalic: next.fontItalic || false });
       this._selected.clear(); // Replacing the list invalidates any previous batch selection.
       this.resetEditor(false); this.changed();
@@ -686,39 +736,46 @@
       catch (error) { this.report(error.message, true); return false; }
       return this.deviceTask(async owner => {
         try {
-          const bytes = this.pack(), requests = this.fontRequests(), revision = this._revision;
+          const deviceId = this.deviceId(), bytes = this.pack(), fingerprint = this.fingerprint(bytes);
           this.report('正在保存待办事项并检查设备字库…');
-          const ok = await root.ExternalResourceInstaller.saveTodo(bytes, requests, owner, message => {
+          const ok = await root.ExternalResourceInstaller.saveTodo(bytes, owner, message => {
             if (this.ownerCurrent(owner)) this.report(message);
           });
           this.assertOwner(owner);
           if (ok !== true) throw new Error('设备未确认待办保存成功，请重试');
-          this._savedRevision = revision;
-          this.report(revision === this._revision ? `已保存 ${new DataView(bytes.buffer).getUint16(6, true)} 条待办到设备，触发与截止时间将在离线状态下生效。`
-            : '本次待办已保存到设备；本地还有新修改，请再次保存。');
+          this.rememberDeviceSync(deviceId, fingerprint);
+          this.report(fingerprint !== this.fingerprint() ? '本次待办已保存到设备，本地还有新修改，请再次保存。'
+            : `已保存 ${new DataView(bytes.buffer).getUint16(6, true)} 条待办到设备。`);
           this.updateUnsavedBadge();
           return true;
         } catch (error) { if (this.ownerCurrent(owner)) this.report(error.message, true); return false; }
       }, parent);
     },
+    storedDraft() {
+      try { return typeof localStorage === 'undefined' ? null : localStorage.getItem(this.STORAGE_KEY); }
+      catch (_) { return null; }
+    },
     async loadFromDevice(parent = null) {
       if (!this.requireDevice()) return false;
+      const revision = this._revision, draft = this.storedDraft();
+      if (!this.confirmDraftReplacement('读取设备待办')) return false;
       return this.deviceTask(async owner => {
         try {
-          const revision = this._revision;
+          const deviceId = this.deviceId();
           this.report('正在读取设备待办…');
           const bytes = await root.ExternalResourceInstaller.readTodo(owner);
           this.assertOwner(owner);
-          if (revision !== this._revision) throw new Error('读取期间本地草稿已修改，请再次读取以替换草稿');
+          if (revision !== this._revision || draft !== this.storedDraft())
+            throw new Error('读取期间本地草稿已修改，请再次读取以替换草稿');
           const config = bytes === null ? { items: [], limit: 5, fontSize: 12, leadMinutes: 10, retainMinutes: 5 } : this.unpack(bytes);
           Object.assign(this, config, { fontFamily: config.fontFamily || '', fontBold: config.fontBold || false, fontItalic: config.fontItalic || false });
           this._selected.clear(); // The device list replaces the local draft; old batch selection no longer applies.
-          this.resetEditor(false); this.changed();
-          // The just-read draft matches the device exactly; local edits made after
-          // this point will flip the badge back on through _revision.
-          this._savedRevision = this._revision;
-          this.updateUnsavedBadge();
+          this.resetEditor(false);
+          ++this._revision;
+          this._hasListDraft = true;
+          this.rememberDeviceSync(deviceId, this.fingerprint());
           this.report(`已从设备读取 ${this.items.length} 条待办。`);
+          this.persist(); this.render();
           return true;
         } catch (error) { if (this.ownerCurrent(owner)) this.report(error.message, true); return false; }
       }, parent);
@@ -731,6 +788,7 @@
       for (const id of ['todoCalendarSave', 'todoCalendarRead', 'todocalendarmodebutton', 'todofullmodebutton', 'todoCalendarActivate']) {
         const button = this.element(id); if (button) button.disabled = !ready || busy;
       }
+      this.updateUnsavedBadge();
     },
     previewNow() {
       const value = this.value('todoCalendarPreviewTime');
@@ -751,17 +809,27 @@
       if (className) node.className = className;
       parent.appendChild(node); return node;
     },
-    previewGeometry() {
-      if (this.element('todoCalendarResourceCanvas')?.getContext) return;
+    previewGeometry(visibleCount = this.visibleItems(this.previewNow()).length) {
+      const canvas = this.element('todoCalendarResourceCanvas');
+      if (canvas?.getContext && !canvas.hidden) return;
       const screen = this.element('todoCalendarPreviewScreen'), preview = this.element('todoCalendarPreviewItems');
       if (!preview?.style) return;
       const scale = screen?.clientWidth ? screen.clientWidth / 800 : 0.6;
-      const pixels = Math.ceil(this.fontSize * 4 / 3), height = pixels + Math.ceil(pixels / 3);
-      const ui=this.ui||root.ExternalResourceEditor?.previewModel?.()?.ui||uiModel.defaults();
-      const pane=ui.components.find(c=>c.kind===6&&(c.modes&(1<<(this.previewMode-1)))), style=pane.style;
-      const rowHeight=Math.floor(pane.height/this.limit),lines=rowHeight>=2*height+style.two_line_padding?2:1;
-      preview.dataset.typography = String(this.usesTypography());
-      preview.dataset.lines = String(lines);
+      const pixels = Math.ceil(this.fontSize * 4 / 3), extended = this.usesTypography();
+      const ui = this._previewLayout || defaultLayout;
+      const pane=ui.components.find(c=>c.kind===6&&(c.modes&(1<<(this.previewMode-1))));
+      if (!pane) return;
+      const style = pane.style;
+      const metrics = extended ? { ascent: pixels, height: pixels + Math.ceil(pixels / 3), y: -Math.ceil(pixels / 3) } :
+        { ascent: this.fontSize === 9 ? 8 : 11, height: pixels, y: -2 };
+      const { columns, gutter, height, twoLines, step, markerY, top } =
+        uiModel.todoRowGeometry(pane, metrics, extended, this.limit, this.previewMode === 5, visibleCount);
+      const inks = ['#111', '#fff', '#b91c1c'];
+      preview.dataset.typography = String(extended);
+      preview.dataset.lines = twoLines ? '2' : '1';
+      preview.dataset.columns = String(columns);
+      preview.dataset.expiredDash = String(style.marker_size >= 7);
+      preview.dataset.residentFill = String(Boolean(style.resident_fill));
       preview.style.fontSize = `${pixels * scale}px`;
       if (screen?.style) {
         const headerScale = Math.min(1, (screen.clientWidth || 505) / 505);
@@ -772,29 +840,40 @@
         }
       }
       // Keep text spacing and the available body height proportional to 800×480.
-      for (const [name, value] of [['--todo-row-height', rowHeight * scale], ['--todo-line-height', (height + 4) * scale],
+      for (const [name, value] of [['--todo-row-height', height * scale], ['--todo-line-height', step * scale],
         ['--todo-body-height', pane.height * scale], ['--todo-marker-size', style.marker_size * scale],
-        ['--todo-marker-top', (style.text_top + Math.floor((height - style.marker_size) / 2)) * scale], ['--todo-copy-inset', (style.text_inset + Math.ceil(pixels / 4)) * scale]]) {
+        ['--todo-active-stroke', Math.max(1, (style.marker_size > 3 ? 2 : 1) * scale)],
+        ['--todo-dash-inset', Math.floor(style.marker_size / 3) * scale], ['--todo-dash-height', Math.max(1, 2 * scale)],
+        ['--todo-column-gap', gutter * scale],
+        ['--todo-content-top', top * scale],
+        ['--todo-marker-top', markerY * scale], ['--todo-copy-inset', (style.text_inset + (extended ? Math.ceil(pixels / 4) : 0)) * scale]]) {
         if (typeof preview.style.setProperty === 'function') preview.style.setProperty(name, `${value}px`);
         else preview.style[name] = `${value}px`;
+      }
+      if (typeof preview.style.setProperty === 'function') {
+        preview.style.setProperty('--todo-marker-ink', inks[pane.foreground]);
+        preview.style.setProperty('--todo-active-ink', inks[style.active_color]);
+        preview.style.setProperty('--todo-expired-ink', inks[style.expired_color]);
       }
     },
     render() {
       this.pruneSelection();
       this.syncOptions(); this.syncLayout();
-      this.previewGeometry();
       const count = this.element('todoCalendarCount'); if (count) count.textContent = `${this.items.length} / ${this.MAX_RECORDS}`;
       const now = this.previewNow(), active = this.activeItems(now), shown = active.slice(0, this.limit), visible = new Set(shown.map(item => item.id));
+      this.previewGeometry(shown.length);
       this.renderHeader(now);
       const list = this.element('todoCalendarList');
-      const listSignature = JSON.stringify([this._editingId, this._batchMode, [...this._selected],
-        this.items.map(item => [item, this.state(item, now, visible)])]);
+      const filtered = this.filteredItems();
+      const listSignature = JSON.stringify([this._filter, this._editingId, this._batchMode, [...this._selected],
+        filtered.map(item => [item, this.state(item, now, visible)])]);
       if (list && this._listSignature !== listSignature) {
         this._listSignature = listSignature;
         list.replaceChildren();
         if (list.classList) list.classList.toggle('batch-mode', this._batchMode);
-        if (!this.items.length) this.append(list, 'p', '还没有事项，添加一个定时待办，或导入旧版待办草稿。', 'todo-calendar-empty');
-        this.items.slice().sort((a, b) => this.compare(a, b)).forEach(item => {
+        if (!filtered.length) this.append(list, 'p', this._filter === 'all' ? '还没有待办事项' :
+          this._filter === 'completed' ? '没有已完成的事项' : '没有未完成的事项', 'todo-calendar-empty');
+        filtered.slice().sort((a, b) => this.compare(a, b)).forEach(item => {
           const row = this.append(list, 'div', '', `todo-calendar-row${item.completed ? ' completed' : ''}${this._editingId === item.id ? ' editing' : ''}`);
           if (this._batchMode) {
             const check = document.createElement('input');
@@ -807,9 +886,10 @@
           }
           const content = this.append(row, 'div', '', 'todo-calendar-item-content');
           this.append(content, 'strong', item.text);
-          this.append(content, 'span', item.resident ? '常驻 · 完成后隐藏' : `${this.displayTime(item.start)} → ${this.displayTime(item.end)}`, 'todo-calendar-time');
+          this.append(content, 'span', item.resident ? '常驻事项' : this.displayRange(item), 'todo-calendar-time');
           const state = this.append(row, 'span', this.state(item, now, visible), 'todo-calendar-state');
           state.dataset.state = item.completed ? 'completed' : visible.has(item.id) ? 'visible' : 'pending';
+          state.dataset.phase = this.phase(item, now);
           const actions = this.append(row, 'div', '', 'todo-calendar-actions');
           for (const [label, action, danger] of [[item.completed ? '恢复' : '完成', () => this.toggleComplete(item.id), false],
             ['编辑', () => this.edit(item.id), false], ['删除', () => this.remove(item.id), true]]) {
@@ -819,9 +899,10 @@
         });
       }
       const listSummary = this.element('todoCalendarListSummary');
-      if (listSummary) listSummary.textContent = this.items.length
-        ? `共 ${this.items.length} 项 · ${this._batchMode ? '勾选事项后可批量完成、恢复或删除' : '设备端按常驻优先、触发时间排序'}`
-        : '还没有事项，先在左侧添加或导入备份。';
+      if (listSummary) {
+        const complete = this.items.filter(item => item.completed).length;
+        listSummary.textContent = this.items.length ? `${this.items.length - complete} 项未完成 · ${complete} 项已完成` : '';
+      }
       this.updateBatchControls();
       const preview = this.element('todoCalendarPreviewItems');
       const previewSignature = JSON.stringify([this.fontSize, this.fontFamily, this.fontBold, this.fontItalic, this.limit, this.previewMode,
@@ -844,23 +925,37 @@
       if (summary) summary.textContent = `${this.displayTime(now)} · 显示 ${shown.length} / ${this.limit} 项${active.length > shown.length ? ` · ${active.length - shown.length} 项等待空位` : ''}`;
       this.renderCalendar(now); this.updateEditor(); this.controls();
       this.renderResourcePreview(now);
-      this.updateUnsavedBadge();
     },
     async renderResourcePreview(now = this.previewNow()) {
       const canvas=this.element('todoCalendarResourceCanvas');
       if (!canvas?.getContext || !root.ExternalResourceEditor || !root.EPDUIRenderer) return;
       const token=this._resourcePreviewToken=(this._resourcePreviewToken||0)+1;
       try {
-        if (!root.ExternalResourceEditor.previewModel()) await root.ExternalResourceEditor.ensureReady();
-        const model=root.ExternalResourceEditor.previewModel();
+        let model = root.ExternalResourceEditor.previewModel();
+        if (!model) {
+          await root.ExternalResourceEditor.ensureReady();
+          model = root.ExternalResourceEditor.previewModel();
+        }
         if (!model || token!==this._resourcePreviewToken) return;
-        const requests=this.fontRequests();
+        const ui = uiModel.migrate(model.ui);
+        const requests = this.fontRequests(this, ui);
         const fonts=(await root.EPDWebFonts.extendFonts(model.fonts,requests,{fontFamily:this.fontFamily||undefined})).fonts;
         if (token!==this._resourcePreviewToken) return;
-        root.EPDUIRenderer.draw(canvas,model.ui,model.calendar,fonts,
+        root.EPDUIRenderer.draw(canvas,ui,model.calendar,fonts,
           {...root.ExternalResourceEditor.previewRuntime(this.previewMode),timestamp:now},this,root.CalendarAnnotations?.annotations||[]);
+        this._previewLayout = ui;
         canvas.hidden=false;
-      } catch(error) { if(token===this._resourcePreviewToken) this.report(`预览失败：${error.message}`,true); }
+        const fallback = this.element('todoCalendarPreviewScreen'), error = this.element('todoCalendarPreviewError');
+        if (fallback) fallback.hidden = true;
+        if (error) error.hidden = true;
+      } catch (error) {
+        if (token !== this._resourcePreviewToken) return;
+        const fallback = this.element('todoCalendarPreviewScreen'), status = this.element('todoCalendarPreviewError');
+        canvas.hidden = true;
+        if (fallback) fallback.hidden = false;
+        if (status) { status.textContent = `字模预览不可用，当前为示意预览。 ${error.message}`; status.hidden = false; }
+        this.previewGeometry();
+      }
     },
     renderCalendar(now) {
       const calendar = this.element('todoCalendarPreviewCalendar'); if (!calendar) return;
@@ -890,12 +985,13 @@
       const on = (id, event, listener) => this.element(id)?.addEventListener(event, listener);
       on('todoCalendarForm', 'submit', event => { event.preventDefault(); this.addOrUpdate(); });
       on('todoCalendarCancel', 'click', () => { this.resetEditor(); this.render(); });
+      on('todoCalendarNextHour', 'click', () => this.setNextHour());
       on('todoCalendarText', 'compositionstart', () => { ++this._revision; this._composing = true; });
-      on('todoCalendarText', 'compositionend', () => { ++this._revision; this._composing = false; this.updateEditor(); this.persist(); });
+      on('todoCalendarText', 'compositionend', () => { this._composing = false; this.editorChanged(); });
       for (const id of ['todoCalendarText', 'todoCalendarStart', 'todoCalendarEnd'])
-        on(id, 'input', () => { ++this._revision; this.updateEditor(); this.persist(); });
+        on(id, 'input', () => this.editorChanged());
       for (const id of ['todoCalendarResident', 'todoCalendarCompleted'])
-        on(id, 'change', () => { ++this._revision; this.updateEditor(); this.persist(); });
+        on(id, 'change', () => this.editorChanged());
       for (const id of ['todoCalendarLimit', 'todoCalendarFontSize', 'todoCalendarFontFamily', 'todoCalendarFontBold', 'todoCalendarFontItalic',
         'todoCalendarLeadMinutes', 'todoCalendarRetainMinutes'])
         on(id, 'change', () => this.setOptions());
@@ -913,10 +1009,11 @@
           const text = await file.text();
           if (token !== this._importToken) return;
           if (revision !== this._revision) throw new Error('读取备份期间草稿已修改，请重新选择备份以替换草稿');
-          this.importJSON(text);
+          this.importJSON(text, true);
         } catch (error) { if (token === this._importToken) this.report(`导入失败：${error.message}`, true); }
         finally { if (token === this._importToken) input.value = ''; }
       });
+      on('todoCalendarFilter', 'change', () => this.setFilter(this.value('todoCalendarFilter')));
       on('todoCalendarBatchToggle', 'click', () => this.setBatchMode(!this._batchMode));
       on('todoCalendarSelectAll', 'change', () => this.selectAllSelected(this.checked('todoCalendarSelectAll')));
       on('todoCalendarBatchComplete', 'click', () => this.batchSetCompleted(true));
@@ -925,6 +1022,13 @@
       on('todoCalendarPreviewTime', 'input', () => this.render());
       on('todoCalendarPreviewNow', 'click', () => { this.element('todoCalendarPreviewTime').value = ''; this.render(); });
       on('weekStart', 'change', () => this.render());
+      root.addEventListener?.('storage', event => {
+        const key = SYNC_KEY_PREFIX + this.deviceId();
+        if (event.key === null || event.key === key) {
+          this._memoryConfirmations.delete(key);
+          this.updateUnsavedBadge();
+        }
+      });
       this.render();
       if (typeof ResizeObserver === 'function') {
         const screen = this.element('todoCalendarPreviewScreen');
@@ -933,7 +1037,7 @@
       // Refresh the preview periodically and recompute immediately after sleep.
       if (typeof setInterval === 'function') this._timer = setInterval(() => {
         const workspace = this.element('todoWorkspace');
-        if (!workspace || workspace.hidden) return;
+        if (!workspace || workspace.hidden || this.value('todoCalendarPreviewTime')) return;
         this.render();
       }, 15000);
       if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => {

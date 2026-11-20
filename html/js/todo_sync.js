@@ -3,6 +3,7 @@
   const node = typeof module !== 'undefined' && module.exports;
   const store = node ? require('./resource_store.js') : root.EPDResourceStore;
   const builder = node ? require('./resource_builder.js') : root.EPDResourceBuilder;
+  const uiModel = node ? require('./ui_tools/ui_model.js') : root.EPDUIModel;
   const TABLE = { id: 1, type: 1, offset: 0, size: 4096 };
   const noop = () => {};
 
@@ -58,10 +59,20 @@
     if (options.validate) options.validate(pack.payload);
     return pack.payload.slice();
   }
+
+  async function installedLayout(client, partitions, check) {
+    const partition = partitions.find(part => part.id === 6 && part.type === 6);
+    if (!partition) throw new Error('设备缺少布局分区，请先安装设备资源');
+    const bytes = await client.readPackage(partition); check();
+    const pack = store.parsePackage(bytes);
+    if (pack.id !== 6) throw new Error('设备布局资源分区不匹配');
+    return { partition, pack, ui: uiModel.decode(pack.payload) };
+  }
+
   async function save(client, payload, requests, options = {}) {
     const check = options.assertCurrent || noop, progress = options.progress || noop;
     check();
-    if (options.validate) options.validate(payload);
+    const config = options.validate?.(payload);
     await available(client, check);
     // Validate every known failure before the font's first sector erase. The
     // old packages are also the recovery snapshots for this one connection.
@@ -81,6 +92,10 @@
     const bytes = builder.wrap(9, payload, nextRevision(installed.code === 0 ? installed.revision : 0));
     const expected = store.parsePackage(bytes);
     store.validateTarget(expected, plan.partitions);
+    if (options.todo) progress('正在核对设备已安装的布局…');
+    const layout = options.todo ? await installedLayout(client, plan.partitions, check) : null;
+    const validateFonts = layout ? fonts => options.todo.assertCapacity(config, { ui: layout.ui, fonts }) : undefined;
+    if (layout) requests = options.todo.fontRequests(config, layout.ui);
     let entered = false, tableWritten = false, todoWritten = false, fontResult;
     const acquire = async () => {
       const until = Date.now() + (options.busyTimeout ?? 90000);
@@ -103,8 +118,8 @@
     try {
       // Commit glyphs and items in one session, then reload once. This keeps
       // the old list from being rendered using a newly selected font.
-      if (requests.length) {
-        fontResult = await options.ensureFonts(requests);
+      if (requests.length || validateFonts) {
+        fontResult = await options.ensureFonts(requests, validateFonts);
         entered = fontResult?.deferred === true; check();
       }
       // Existing panel activity may finish before the session can be acquired.
@@ -114,6 +129,14 @@
       const current = store.parseHeader(await client.readRange(0, 32), TABLE); check();
       if (current.revision !== original.revision || current.crc !== original.crc || current.length !== original.payload.length)
         throw new Error('设备分区表已变化，请重新保存');
+      if (layout) {
+        const header = store.parseHeader(await client.readRange(layout.partition.offset, 32), layout.partition); check();
+        if (header.revision !== layout.pack.revision || header.crc !== layout.pack.crc || header.length !== layout.pack.payload.length)
+          throw new Error('设备布局已变化，请重新保存');
+      }
+      if (fontResult?.assertFontPackageCurrent) {
+        await fontResult.assertFontPackageCurrent(); check();
+      }
       if (options.onWrite) options.onWrite();
       if (plan.bytes) {
         progress('正在创建待办存储空间…');

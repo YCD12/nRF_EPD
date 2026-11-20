@@ -287,7 +287,26 @@
             return 8;
         return Math.max(0, Math.min(8, ...panes.map(c => Math.floor(c.height / (fontHeight + c.style.row_padding)))));
     }
-    const api = { defaults, schema: data.schema, compile, decompile, encode, decode, migrate, validate, clockGeometry, todoCapacity };
+    function todoRowGeometry(pane, metrics, extended, limit, full = false, count = 0) {
+        const s = pane.style;
+        const columns = full && count >= 4 && pane.width >= 680 && metrics.height <= 36 ? 2 : 1;
+        const gutter = columns === 2 ? 48 : 0;
+        const columnWidth = Math.floor((pane.width - gutter) / columns);
+        const rows = full && count ? Math.ceil(count / columns) : limit;
+        const first = extended ? metrics.ascent + s.text_top : s.baseline;
+        const step = extended ? metrics.height + s.line_gap : s.line_step;
+        const markerY = extended ? s.text_top + Math.trunc((metrics.height - s.marker_size) / 2) : s.marker_y;
+        const descent = Math.max(metrics.height - metrics.ascent, -metrics.y);
+        const wrapHeight = extended ? 2 * metrics.height + s.two_line_padding : s.legacy_two_line + descent;
+        const available = Math.floor(pane.height / rows);
+        const rowHeight = columns === 2 ? Math.min(available, 136) : available;
+        const twoLines = s.max_lines > 1 && rowHeight >= wrapHeight;
+        const preferred = Math.max(wrapHeight, first + step + descent, markerY + s.marker_size) + s.row_padding;
+        const height = twoLines && columns === 1 ? Math.min(rowHeight, preferred) : rowHeight;
+        const top = columns === 2 ? Math.max(0, Math.floor((height - first - (twoLines ? step : 0) - descent) / 2)) : 0;
+        return { columns, columnWidth, rows, gutter, height, twoLines, first: first + top, step, markerY: markerY + top, top };
+    }
+    const api = { defaults, schema: data.schema, compile, decompile, encode, decode, migrate, validate, clockGeometry, todoCapacity, todoRowGeometry };
     if (node)
         module.exports = api;
     else

@@ -8,10 +8,10 @@ const fonts = () => ['wqy9_t_lunar', 'wqy12_t_lunar', 'helvB18_tn'].map(n => new
 test('UIR2 round-trips all five modes, external styles, templates and drawing order', () => {
     const model = ui.defaults(), bytes = ui.encode(model);
     assert.deepEqual(ui.decode(bytes), model);
-    assert.equal(model.components.length, 46);
+    assert.equal(model.components.length, 51);
     assert.deepEqual([...new Set(model.components.flatMap(c => [1, 2, 3, 4, 5].filter(mode => c.modes & (1 << (mode - 1)))))].sort(), [1, 2, 3, 4, 5]);
-    for (const mutate of [m => m.components[22].x -= 50, m => m.components[19].style.active_color = 0,
-        m => m.components[3].height = 6, m => m.components[22].text = ['{temperature}{f1} C'],
+    for (const mutate of [m => m.components.find(c => c.id === 23).x -= 50, m => m.components[19].style.active_color = 0,
+        m => m.components[3].height = 6, m => m.components.find(c => c.id === 23).text = ['{temperature}{f1} C'],
         m => m.components[2].style.dot_radius = 5, m => m.components[16].style.digit_1 = 127]) {
         const next = structuredClone(model);
         mutate(next);
@@ -23,7 +23,7 @@ test('unsupported JSON keys, invalid bounds, tokens, duplicate IDs and unsafe cl
     const edits = [m => m.components[0].color = 2, m => m.foo = 1, m => m.components[0].style.typo = 5,
         m => m.components[0].text = ['{unknown}'], m => m.components[0].text = ['bad\0text'], m => m.components[0].text = ['😀'],
         m => m.components[1].id = m.components[0].id, m => m.components[0].width = 800,
-        m => m.components[22].text = ['{f2}missing'], m => m.components[11].style.horizontal_length = 20,
+        m => m.components.find(c => c.id === 23).text = ['{f2}missing'], m => m.components[11].style.horizontal_length = 20,
         m => m.components[11].x = 1, m => m.components[0].flags = 12, m => m.components[3].value0 = 1,
         m => m.components[3].align = 1, m => m.components[19].text[2] = '{year}'];
     for (const edit of edits) {
@@ -58,6 +58,23 @@ test('battery token renders the integer voltage curve and tracks voltage changes
     assert.notDeepEqual(render.render(encoded, calendar, f, { ...base, voltage_mv: 3000 }),
         render.render(encoded, calendar, f, { ...base, voltage_mv: 2000 }));
 });
+test('full-screen TODO arranges four or more visible tasks into paired rows', () => {
+    const pane = ui.defaults().components.find(c => c.id === 21);
+    const metrics = { height: 30, ascent: 22, y: -8 };
+    assert.equal(ui.todoRowGeometry(pane, metrics, true, 8, true, 3).columns, 1);
+    const paired = ui.todoRowGeometry(pane, metrics, true, 8, true, 5);
+    assert.deepEqual([paired.columns, paired.rows, paired.columnWidth, paired.gutter, paired.height], [2, 3, 352, 48, 128]);
+    assert.equal(ui.todoRowGeometry(pane, metrics, true, 8, true, 4).height, 136);
+    assert.equal(ui.todoRowGeometry(pane, metrics, true, 8, false, 5).columns, 1);
+    assert.equal(ui.todoRowGeometry({ ...pane, width: 679 }, metrics, true, 8, true, 5).columns, 1);
+    assert.equal(ui.todoRowGeometry(pane, {height: 43, ascent: 32, y: -11}, true, 7, true, 5).columns, 1);
+    const largeSparse = ui.todoRowGeometry(pane, {height: 58, ascent: 43, y: -15}, true, 6, true, 3);
+    assert.equal(largeSparse.height, 128);
+    assert.equal(largeSparse.twoLines, true);
+    const padded = { ...pane, style: { ...pane.style, two_line_padding: 60 } };
+    assert.equal(ui.todoRowGeometry(padded, { height: 36, ascent: 27, y: -9 }, true, 8, true, 5).twoLines, false);
+});
+
 test('TODO capacity is computed from every visible resource pane and its row padding', () => {
     const m = ui.defaults();
     assert.equal(ui.todoCapacity(m, 58), 6);

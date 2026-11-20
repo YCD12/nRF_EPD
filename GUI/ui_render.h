@@ -52,6 +52,14 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
     int16_t text_x;
     int16_t first;
     int16_t line;
+    int16_t marker_y;
+    int16_t descent;
+    int16_t wrap_height;
+    int16_t column_width;
+    const int16_t column_gap = 48;
+    int16_t text_inset;
+    uint8_t columns;
+    uint8_t rows;
     bool two_lines;
     if (!ui_resource_text(c, 2, m_todo_ellipsis, sizeof(m_todo_ellipsis)))
         goto invalid;
@@ -74,69 +82,109 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
         if (ui_resource_text(c, 0, message, sizeof(message))) {
             const char *cursor = message;
-            GFX_setCursor(gfx, c->x, c->y + s[UI_TODO_EMPTY_BASELINE]);
-            DrawTodoText(gfx, &cursor, c->w, true, false, s);
+            int16_t inset = 0;
+            int16_t y = c->y + s[UI_TODO_EMPTY_BASELINE];
+            if (data->mode == MODE_TODO && c->h >= 80) {
+                y = c->y + c->h / 2;
+                const gui_font_metrics_t *empty_font = GUI_GetFontMetrics((gui_font_id_t)c->font_primary);
+                if (empty_font && !gui_page_hits(gfx, y - empty_font->max_char_height,
+                                                y + empty_font->max_char_height))
+                    return;
+                int16_t width = todo_text_width(gfx, message);
+                if (width < c->w) inset = (c->w - width) / 2;
+            }
+            GFX_setCursor(gfx, c->x + inset, y);
+            DrawTodoText(gfx, &cursor, c->w - inset, true, false, s);
         } else
             s_render_valid = false;
         return;
     }
-    row_height = c->h / todo_items_display_limit();
-    if (!metrics || row_height < metrics->max_char_height + s[UI_TODO_ROW_PADDING])
-        goto invalid;
-    extended = todo_items_extended_font() || (metrics && metrics->max_char_height > 16);
-    text_x = c->x + s[UI_TODO_TEXT_INSET];
+    if (!metrics) goto invalid;
+    extended = todo_items_extended_font() || metrics->max_char_height > 16;
+    columns = data->mode == MODE_TODO && selection.count >= 4U && c->w >= 680 &&
+              metrics->max_char_height <= 36 ? 2U : 1U;
+    rows = data->mode == MODE_TODO ? (selection.count + columns - 1U) / columns
+                                  : todo_items_display_limit();
+    column_width = columns == 2U ? (c->w - column_gap) / 2 : c->w;
+    row_height = c->h / rows;
+    if (columns == 2U && row_height > 136) row_height = 136;
+    if (row_height < metrics->max_char_height + s[UI_TODO_ROW_PADDING]) goto invalid;
+    text_inset = s[UI_TODO_TEXT_INSET];
     first = s[UI_TODO_BASELINE];
     line = s[UI_TODO_LINE_STEP];
-    two_lines = false;
+    marker_y = s[UI_TODO_MARKER_Y];
+    descent = metrics->max_char_height - metrics->ascent;
+    if (descent < -metrics->y_offset) descent = -metrics->y_offset;
+    wrap_height = s[UI_TODO_LEGACY_TWO_LINE] + descent;
     if (extended) {
-        if (!metrics || row_height < metrics->max_char_height + s[UI_TODO_ROW_PADDING])
-            goto invalid;
         if (metrics->x_offset < 0)
-            text_x -= metrics->x_offset;
+            text_inset -= metrics->x_offset;
         first = metrics->ascent + s[UI_TODO_TEXT_TOP];
         line = metrics->max_char_height + s[UI_TODO_LINE_GAP];
-        two_lines = row_height >= 2 * metrics->max_char_height + s[UI_TODO_TWO_LINE_PADDING];
-    } else {
-        int16_t descent = metrics ? metrics->max_char_height - metrics->ascent : 0;
-        if (metrics && descent < -metrics->y_offset)
-            descent = -metrics->y_offset;
-        two_lines = row_height >= s[UI_TODO_LEGACY_TWO_LINE] + descent;
+        marker_y = s[UI_TODO_TEXT_TOP] + (metrics->max_char_height - s[UI_TODO_MARKER_SIZE]) / 2;
+        wrap_height = 2 * metrics->max_char_height + s[UI_TODO_TWO_LINE_PADDING];
     }
-    if (text_x >= c->x + c->w)
-        goto invalid;
-    two_lines = two_lines && s[UI_TODO_MAX_LINES] > 1;
-    for (uint8_t row = 0; row < selection.count; row++) {
-        int16_t y = c->y + row * row_height;
+    if (text_inset >= column_width) goto invalid;
+    two_lines = row_height >= wrap_height && s[UI_TODO_MAX_LINES] > 1;
+    if (two_lines && columns == 1U) {
+        /* Keep space for a wrapped title without stretching sparse rows. */
+        int16_t used = first + line + descent;
+        if (used < marker_y + s[UI_TODO_MARKER_SIZE]) used = marker_y + s[UI_TODO_MARKER_SIZE];
+        if (used < wrap_height) used = wrap_height;
+        used += s[UI_TODO_ROW_PADDING];
+        if (row_height > used) row_height = used;
+    }
+    if (columns == 2U) {
+        /* Align both columns to the same two-line text area. */
+        int16_t space = row_height - first - (two_lines ? line : 0) - descent;
+        if (space > 0) {
+            first += space / 2;
+            marker_y += space / 2;
+        }
+    }
+    for (uint8_t index = 0; index < selection.count; index++) {
+        int16_t y = c->y + (index / columns) * row_height;
         if (!gui_page_hits(gfx, y, y + row_height))
             continue;
+        int16_t x = c->x + ((columns == 2U && (index & 1U)) ? column_width + column_gap : 0);
+        text_x = x + text_inset;
+        gfx->clip_left = x;
+        gfx->clip_right = x + column_width;
         gfx->clip_top = y;
         gfx->clip_bottom = y + row_height;
         todo_item_t item;
-        if (!todo_items_read(selection.index[row], &item)) {
+        if (!todo_items_read(selection.index[index], &item)) {
             s_render_valid = false;
             continue;
         }
-        int16_t marker_y =
-            y + (extended
-                     ? s[UI_TODO_TEXT_TOP] + (metrics->max_char_height - s[UI_TODO_MARKER_SIZE]) / 2
-                     : s[UI_TODO_MARKER_Y]);
-        uint8_t color = selection.phase[row] == TODO_PHASE_ACTIVE    ? s[UI_TODO_ACTIVE_COLOR]
-                        : selection.phase[row] == TODO_PHASE_EXPIRED ? s[UI_TODO_EXPIRED_COLOR]
-                                                                     : c->foreground;
-        if ((item.flags & TODO_ITEM_RESIDENT) && s[UI_TODO_RESIDENT_FILL])
-            GFX_fillRect(gfx, c->x, marker_y, s[UI_TODO_MARKER_SIZE], s[UI_TODO_MARKER_SIZE],
-                         ui_color(color));
-        else
-            GFX_drawRect(gfx, c->x, marker_y, s[UI_TODO_MARKER_SIZE], s[UI_TODO_MARKER_SIZE],
-                         ui_color(color));
+        int16_t size = s[UI_TODO_MARKER_SIZE], mark = y + marker_y;
+        bool active = selection.phase[index] == TODO_PHASE_ACTIVE;
+        bool expired = selection.phase[index] == TODO_PHASE_EXPIRED;
+        uint16_t ink = ui_color(c->foreground);
+        uint16_t color = active ? ui_color(s[UI_TODO_ACTIVE_COLOR])
+                         : expired ? ui_color(s[UI_TODO_EXPIRED_COLOR]) : ink;
+        if ((item.flags & TODO_ITEM_RESIDENT) && s[UI_TODO_RESIDENT_FILL]) {
+            GFX_fillRect(gfx, x, mark, size, size, ink);
+        } else {
+            GFX_drawRect(gfx, x, mark, size, size, color);
+            if (active && size > 3) {
+                GFX_drawRect(gfx, x + 1, mark + 1, size - 2, size - 2, color);
+            } else if (expired && size >= 7) {
+                /* A short dash distinguishes a retained item from an upcoming one. */
+                int16_t inset = size / 3;
+                GFX_fillRect(gfx, x + inset, mark + size / 2 - 1, size - 2 * inset, 2, color);
+            }
+        }
         const char *cursor = item.text;
         GFX_setCursor(gfx, text_x, y + first);
-        bool strike = selection.phase[row] == TODO_PHASE_EXPIRED && s[UI_TODO_STRIKE];
-        DrawTodoText(gfx, &cursor, c->x + c->w - text_x, !two_lines, strike, s);
+        bool strike = expired && s[UI_TODO_STRIKE];
+        DrawTodoText(gfx, &cursor, column_width - text_inset, !two_lines, strike, s);
         if (two_lines && *cursor) {
             GFX_setCursor(gfx, text_x, y + first + line);
-            DrawTodoText(gfx, &cursor, c->x + c->w - text_x, true, strike, s);
+            DrawTodoText(gfx, &cursor, column_width - text_inset, true, strike, s);
         }
+        if (columns == 2U && index + 2U < selection.count)
+            GFX_drawFastHLine(gfx, x, y + row_height - 1, column_width, ink);
     }
     return;
 invalid:

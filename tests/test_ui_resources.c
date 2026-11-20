@@ -63,12 +63,12 @@ int main(void) {
     _Static_assert(sizeof(ui_component_t) == 32, "UIR2 wire layout");
     reset();
     assert(ui_resources_init());
-    assert(ui_resources_count() == 46);
+    assert(ui_resources_count() == 51);
     assert(ui_resources_revision() == 7);
     assert(ui_resource_component(UI_COMP_TODO_SPLIT)->h == 384);
     assert(ui_resources_todo_capacity(58, true) == 6);
-    const ui_component_t *temp = ui_resource_at(22);
-    assert(temp->x + temp->w == 775);
+    const ui_component_t *temp = ui_resource_component((ui_component_id_t)23);
+    assert(temp && temp->align == 2 && temp->x + temp->w == 775);
     char text[256];
     assert(ui_resource_text(temp, 0, text, sizeof(text)));
     assert(text[0] == 1 && text[1] == UI_TOKEN_TEMPERATURE);

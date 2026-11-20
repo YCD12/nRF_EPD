@@ -9,6 +9,7 @@ const todoSync = require('../html/js/todo_sync.js');
 const todo = require('../html/js/todo_calendar.js');
 const store = require('../html/js/resource_store.js');
 const builder = require('../html/js/resource_builder.js');
+const uiModel = require('../html/js/ui_tools/ui_model.js');
 const fontSync = require('../html/js/font_sync.js');
 const glyphs = require('../html/js/font_builder.js');
 const ROOT = path.resolve(__dirname, '..');
@@ -301,6 +302,67 @@ function actualFontPackage() {
 }
 const rasterize = async () => ({ width: 3, height: 3, x: 0, y: -1, advance: 4,
   pixels: Uint8Array.of(1, 0, 1, 0, 1, 0, 1, 0, 1) });
+
+function installedOptions(f) {
+  return { todo, validate, assertCurrent: guard(f),
+    ensureFonts: (requests, validateFonts) => fontSync.ensure(f.client, requests, {
+      validateFonts, rasterize, assertCurrent: guard(f), deferApply: true,
+    }) };
+}
+
+test('the installed layout limits the new list and supplies its ellipsis without invalidating an old payload', async () => {
+  const f = fixture({ fontPackage: actualFontPackage() });
+  const ui = uiModel.defaults();
+  const pane = ui.components.find(component => component.id === 20);
+  pane.height = 160;
+  pane.text[2] = '※';
+  f.packages.set(6, builder.wrap(6, builder.encodeUI(ui), 3));
+  const original = todo.pack({ ...config(), fontSize: 32, limit: 6 });
+  f.packages.set(9, builder.wrap(9, original, 7));
+  assert.equal(validate(await todoSync.read(f.client, { validate })).limit, 6);
+
+  await assert.rejects(todoSync.save(f.client, original, [], installedOptions(f)), /设备当前布局和字库最多显示 2/);
+  assert.deepEqual(f.uploaded, []);
+  assert.equal(f.client.entered, false);
+  assert.deepEqual(store.parsePackage(f.packages.get(9)).payload, original);
+
+  const corrected = todo.pack({ ...config(), fontSize: 32, limit: 2 });
+  assert.equal(await todoSync.save(f.client, corrected, [], installedOptions(f)), true);
+  assert.equal(validate(await todoSync.read(f.client, { validate })).limit, 2);
+  const savedFonts = builder.decodeFonts(store.parsePackage(f.packages.get(7)).payload);
+  assert.equal(builder.validateFont(savedFonts[3], 3).has('※'.codePointAt(0)), true);
+});
+
+test('installed base font metrics are checked before even an empty list can be written', async () => {
+  const fonts = builder.decodeFonts(store.parsePackage(actualFontPackage()).payload);
+  fonts[1][10] = 40;
+  const f = fixture({ fontPackage: builder.wrap(7, builder.encodeFonts(fonts), 5) });
+  const ui = uiModel.defaults();
+  ui.components.find(component => component.id === 20).height = 100;
+  f.packages.set(6, builder.wrap(6, builder.encodeUI(ui), 3));
+  const empty = todo.pack({ items: [], limit: 3, fontSize: 12 });
+  await assert.rejects(todoSync.save(f.client, empty, [], installedOptions(f)), /最多显示 2/);
+  assert.equal(f.calls.filter(call => call === 'read:7').length, 1);
+  assert.deepEqual(f.uploaded, []);
+});
+
+test('a changed device layout or font package invalidates the preflight before writing TODO', async () => {
+  for (const [id, error] of [[6, /设备布局已变化/], [7, /设备字库已变化/]]) {
+    const f = fixture({ fontPackage: actualFontPackage() });
+    f.packages.set(6, builder.wrap(6, builder.encodeUI(uiModel.defaults()), 3));
+    const options = installedOptions(f), ensureFonts = options.ensureFonts;
+    options.ensureFonts = async (...args) => {
+      const result = await ensureFonts(...args);
+      const { payload, revision } = store.parsePackage(f.packages.get(id));
+      f.packages.set(id, builder.wrap(id, payload, revision + 1));
+      return result;
+    };
+    const empty = todo.pack({ items: [], limit: 1, fontSize: 12 });
+    await assert.rejects(todoSync.save(f.client, empty, [], options), error);
+    assert.deepEqual(f.uploaded, []);
+    assert.equal(f.client.entered, false);
+  }
+});
 
 test('real fonts.ers and font_sync commit glyphs and TODO v4 custom timing then reload once in a shared session', async () => {
   const f = fixture({ legacy: true, fontPackage: actualFontPackage() });

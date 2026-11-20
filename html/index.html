@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261118b">
+	<link rel="stylesheet" href="css/main.css?v=20261120a">
 </head>
 
 <body class="workspace-shell">
@@ -367,61 +367,89 @@
 			</div>
 		</section>
 		<section id="todoWorkspace" class="section" data-workspace-panel="todoWorkspace" aria-labelledby="todoCalendarHeading" tabindex="-1" hidden>
-			<div class="section-heading"><div><p class="section-kicker">03 / TODO</p><h2 id="todoCalendarHeading">待办事项</h2></div><span id="todoCalendarCount" class="device-badge">0 / 32</span></div>
-			<p class="section-note">选择待办+日历或全屏待办。设置触发和截止时间，保存后设备离线也会自动更新；两种布局共用这份清单。</p>
+			<div class="section-heading"><h2 id="todoCalendarHeading">待办事项</h2></div>
 			<div class="todo-device-bar">
-				<div class="todo-calendar-device-actions"><button id="todoCalendarRead" type="button" class="secondary" data-device-operation disabled>读取设备待办</button><button id="todoCalendarSave" type="button" class="primary" data-device-operation disabled>保存到设备</button><button id="todoCalendarActivate" type="button" class="secondary" data-device-operation disabled>启用待办+日历</button></div>
-				<p class="field-hint todo-device-hint">先保存清单，再启用所选布局。布局选择只改变预览，启用后才切换设备。</p>
-				<p id="todoCalendarStatus" class="field-hint" role="status" aria-live="polite">草稿自动保存在此浏览器。读取设备或导入备份将替换当前草稿，保存到设备后生效。</p>
+				<div class="todo-calendar-device-actions"><button id="todoCalendarSave" type="button" class="primary" data-device-operation disabled>保存到设备</button><button id="todoCalendarRead" type="button" class="secondary" data-device-operation disabled>读取设备待办</button><button id="todoCalendarActivate" type="button" class="secondary" data-device-operation aria-describedby="todoCalendarLayoutHint" disabled>启用待办+日历</button></div>
+				<div class="todo-device-status">
+					<p id="todoCalendarStatus" class="field-hint" role="status">草稿存于本机，连接设备后可同步。</p>
+					<span id="todoUnsavedBadge" class="todo-unsaved-badge" role="status" hidden>清单未同步</span>
+				</div>
 			</div>
 			<div class="todo-calendar-workbench">
 				<div class="todo-calendar-editor">
 					<form id="todoCalendarForm" class="todo-calendar-form">
-						<div class="field todo-calendar-text-field"><label for="todoCalendarText">事项内容</label><input id="todoCalendarText" type="text" placeholder="例如：完成本周报告" aria-describedby="todoCalendarTextHint"><span id="todoCalendarTextHint" class="field-hint" aria-live="polite">已用 0 / 64 字节 · 中文通常最多 21 字</span></div>
-						<div class="field"><label for="todoCalendarStart">触发时间</label><input id="todoCalendarStart" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59:59" step="1"></div>
-						<div class="field"><label for="todoCalendarEnd">截止时间</label><input id="todoCalendarEnd" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59:59" step="1"></div>
+						<h3 id="todoCalendarEditorHeading">新增事项</h3>
+						<div class="field"><label for="todoCalendarText">事项内容</label><input id="todoCalendarText" type="text" placeholder="例如：完成本周报告" aria-describedby="todoCalendarTextHint"><span id="todoCalendarTextHint" class="field-hint" aria-live="polite">已用 0 / 64 字节 · 中文通常最多 21 字</span></div>
 						<div class="todo-calendar-flags"><label><input id="todoCalendarResident" type="checkbox"> 常驻显示</label><label><input id="todoCalendarCompleted" type="checkbox"> 已完成</label></div>
-						<div class="todo-calendar-edit-actions"><button id="todoCalendarSubmit" type="submit" class="primary">添加事项</button><button id="todoCalendarCancel" type="button" class="secondary" hidden>取消编辑</button></div>
-						<p class="field-hint todo-calendar-text-field">先添加或更新事项，再保存到设备。完成、删除和显示设置也需要保存后才会在屏幕上生效。</p>
+						<div id="todoCalendarSchedule" class="todo-calendar-schedule">
+							<div class="field"><label for="todoCalendarStart">触发时间</label><input id="todoCalendarStart" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59:59" step="1"></div>
+							<div class="field"><label for="todoCalendarEnd">截止时间</label><input id="todoCalendarEnd" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59:59" step="1"></div>
+							<button id="todoCalendarNextHour" type="button" class="secondary">从现在起 1 小时</button>
+						</div>
+						<div class="todo-calendar-edit-actions"><button id="todoCalendarSubmit" type="submit" class="primary">添加事项</button><button id="todoCalendarCancel" type="button" class="secondary" hidden>取消编辑</button><span id="todoCalendarPendingEditor" class="field-hint" hidden>表单有改动，提交后才会加入清单。</span></div>
 					</form>
-					<div class="todo-calendar-options">
-						<div class="field todo-calendar-layout-field"><label for="todoCalendarLayout">屏幕布局</label><select id="todoCalendarLayout" aria-describedby="todoCalendarLayoutHint"><option value="4" selected>待办+日历</option><option value="5">全屏待办</option></select><span id="todoCalendarLayoutHint" class="field-hint">连接新版设备后可启用所选布局。</span></div>
-						<div class="field"><label for="todoCalendarLimit">屏幕显示数量</label><input id="todoCalendarLimit" type="number" min="1" max="8" step="1" value="5"></div>
-						<div class="field"><label for="todoCalendarLeadMinutes">显示提前时间（分钟）</label><input id="todoCalendarLeadMinutes" type="number" min="0" max="1440" step="1" value="10" aria-describedby="todoCalendarTimingHint"></div>
-						<div class="field"><label for="todoCalendarRetainMinutes">过期保留时间（分钟）</label><input id="todoCalendarRetainMinutes" type="number" min="0" max="1440" step="1" value="5" aria-describedby="todoCalendarTimingHint"></div>
-						<span id="todoCalendarTimingHint" class="field-hint todo-calendar-size-hint">事项默认提前 10 分钟出现，触发后方框变红；截止后保留 5 分钟并加删除线，再自动隐藏。</span>
-						<div class="field"><label for="todoCalendarFontSize">待办字号</label><select id="todoCalendarFontSize" aria-describedby="todoCalendarFontSizeHint"><option value="9">9</option><option value="12" selected>12</option><option value="16">16</option><option value="20">20</option><option value="24">24</option><option value="32">32</option></select></div>
-						<fieldset class="todo-calendar-font-style"><legend>待办字形</legend><label><input id="todoCalendarFontBold" type="checkbox"> 加粗</label><label><input id="todoCalendarFontItalic" type="checkbox"> 斜体</label></fieldset>
-						<span id="todoCalendarFontSizeHint" class="field-hint todo-calendar-size-hint">当前字号最多显示 8 项。支持大字号、加粗及斜体。</span>
-						<div class="field todo-calendar-font-field"><label for="todoCalendarFontFamily">待办字体类型</label><select id="todoCalendarFontFamily" aria-describedby="todoCalendarFontHint"><option value="">设备默认</option></select><span id="todoCalendarFontHint" class="field-hint">字体列表复用图片文字工具。缺失字形由网页生成并保存到设备，离线也能显示。支持自定义字体、大字号、加粗及斜体。</span></div>
+					<div class="todo-list-heading">
+						<div><h3>待办清单 <span id="todoCalendarCount" class="device-badge">0 / 32</span></h3><p id="todoCalendarListSummary" class="field-hint"></p></div>
+						<div class="todo-list-tools">
+							<select id="todoCalendarFilter" aria-label="筛选待办清单"><option value="all">全部</option><option value="pending">未完成</option><option value="completed">已完成</option></select>
+							<button id="todoCalendarBatchToggle" type="button" class="secondary" aria-pressed="false" aria-controls="todoCalendarBatchBar">批量操作</button>
+						</div>
 					</div>
-					<p class="field-hint">常驻事项优先；定时事项按触发时间排序。超过显示数量的事项等待空位，前面的事项完成或过期后自动递补。已完成和已过期事项会保留在编辑列表，屏幕上隐藏。每项显示截止时间或常驻标记，长标题会换行或省略。</p>
-					<div class="todo-calendar-local-actions"><button id="todoCalendarImportPaint" type="button" class="secondary">导入旧版待办</button><button id="todoCalendarExport" type="button" class="secondary">导出备份</button><label class="todo-calendar-import-label" for="todoCalendarImport">导入备份<input id="todoCalendarImport" type="file" accept=".json,application/json"></label></div>
-					<p class="field-hint">旧版图片待办草稿仍保留。点击导入会追加到当前清单，长内容按字数限制拆分；容量不足时整批保留，不覆盖当前事项。</p>
+					<div id="todoCalendarBatchBar" class="todo-batch-bar" role="group" aria-label="批量操作" hidden>
+						<label class="todo-batch-select"><input id="todoCalendarSelectAll" type="checkbox"> 全选当前列表</label>
+						<span id="todoCalendarSelectedCount" class="todo-batch-count" aria-live="polite">已选 0 项</span>
+						<div class="todo-batch-actions">
+							<button id="todoCalendarBatchComplete" type="button" class="secondary" disabled>完成</button>
+							<button id="todoCalendarBatchRestore" type="button" class="secondary" disabled>恢复</button>
+							<button id="todoCalendarBatchDelete" type="button" class="danger" disabled>删除</button>
+						</div>
+					</div>
+					<div id="todoCalendarList" class="todo-calendar-list" aria-label="待办清单"></div>
 				</div>
 				<aside class="todo-calendar-preview" aria-labelledby="todoCalendarPreviewHeading">
-					<div class="annotation-preview-heading"><h3 id="todoCalendarPreviewHeading">显示预览</h3><span id="todoCalendarPreviewLayout">左待办 · 右日历</span></div>
-					<canvas id="todoCalendarResourceCanvas" width="800" height="480" class="todo-resource-canvas" aria-label="按当前显示资源绘制的设备预览"></canvas><div id="todoCalendarPreviewScreen" hidden class="todo-calendar-screen" data-layout="split"><div class="todo-calendar-preview-left"><div class="todo-calendar-preview-header"><strong id="todoCalendarPreviewTitle" class="todo-calendar-preview-title">TODO 0/0</strong><span id="todoCalendarPreviewTemperature" class="todo-calendar-preview-temperature" aria-label="设备温度未知"><span class="todo-calendar-temperature-value">—</span><span class="todo-calendar-temperature-unit">℃</span></span></div><div id="todoCalendarPreviewItems" class="todo-calendar-preview-items" data-font="12"></div></div><div id="todoCalendarPreviewCalendar" class="todo-calendar-preview-calendar" aria-label="日历预览"></div></div>
-					<p id="todoCalendarPreviewSummary" class="field-hint" aria-live="polite"></p>
+					<div class="annotation-preview-heading"><h3 id="todoCalendarPreviewHeading">屏幕预览</h3><span id="todoCalendarPreviewLayout">左待办 · 右日历</span></div>
+					<div class="todo-preview-settings">
+						<div class="field"><label for="todoCalendarLayout">屏幕布局</label><select id="todoCalendarLayout" aria-describedby="todoCalendarLayoutHint"><option value="4" selected>待办+日历</option><option value="5">全屏待办</option></select></div>
+						<div class="field"><label for="todoCalendarFontSize">正文字号</label><select id="todoCalendarFontSize" aria-describedby="todoCalendarFontSizeHint"><option value="9">9</option><option value="12" selected>12</option><option value="16">16</option><option value="20">20</option><option value="24">24</option><option value="32">32</option></select></div>
+					</div>
+					<canvas id="todoCalendarResourceCanvas" width="800" height="480" class="todo-resource-canvas" aria-label="按当前显示资源绘制的设备预览" hidden></canvas>
+					<div id="todoCalendarPreviewScreen" class="todo-calendar-screen" data-layout="split">
+						<div class="todo-calendar-preview-header">
+							<span id="todoCalendarPreviewTitle" class="sr-only">TODO 0/0</span>
+							<div class="todo-calendar-preview-identity" aria-hidden="true">
+								<strong class="todo-calendar-preview-title">TODO</strong>
+								<span class="todo-calendar-preview-stat"><b id="todoCalendarPreviewShown">0</b><span>SHOWN</span></span>
+								<span class="todo-calendar-preview-stat"><b id="todoCalendarPreviewDaily">0</b><span>TODAY</span></span>
+							</div>
+							<span id="todoCalendarPreviewTemperature" class="todo-calendar-preview-temperature" aria-label="设备温度未知"><span class="todo-calendar-temperature-value">—</span><span class="todo-calendar-temperature-unit">℃</span></span>
+						</div>
+						<div class="todo-calendar-preview-left"><div id="todoCalendarPreviewItems" class="todo-calendar-preview-items" data-font="12"></div></div>
+						<div id="todoCalendarPreviewCalendar" class="todo-calendar-preview-calendar" aria-label="日历预览"></div>
+					</div>
+					<p id="todoCalendarPreviewSummary" class="field-hint"></p>
+					<p id="todoCalendarPreviewError" class="field-hint error" role="status" hidden></p>
 					<div class="todo-calendar-preview-controls"><label for="todoCalendarPreviewTime">模拟时间</label><input id="todoCalendarPreviewTime" type="datetime-local" step="1" min="2000-01-01T00:00" max="2099-12-31T23:59:59"><button id="todoCalendarPreviewNow" type="button" class="secondary">现在</button></div>
-					<p class="field-hint">留空使用当前时间。时间按网页所在时区设置；切换模式会同步设备时间。预览使用当前 UIR2 布局和设备字模，连接新版设备并发送布局资源后生效。缺失字模随待办保存到设备；温度未知时使用 25℃、电压使用 3.1V 示例。</p>
+					<p class="field-hint">预览电压为示例值，未收到设备温度时以 25℃ 模拟。</p>
+					<p id="todoCalendarLayoutHint" class="field-hint">启用后会校时，并使用设备已保存的清单。</p>
+					<details class="todo-calendar-details">
+						<summary>显示设置</summary>
+						<div class="todo-calendar-options">
+							<div class="field"><label for="todoCalendarLimit">屏幕显示数量</label><input id="todoCalendarLimit" type="number" min="1" max="8" step="1" value="5"></div>
+							<div class="field"><label for="todoCalendarLeadMinutes">显示提前时间（分钟）</label><input id="todoCalendarLeadMinutes" type="number" min="0" max="1440" step="1" value="10" aria-describedby="todoCalendarTimingHint"></div>
+							<div class="field"><label for="todoCalendarRetainMinutes">过期保留时间（分钟）</label><input id="todoCalendarRetainMinutes" type="number" min="0" max="1440" step="1" value="5" aria-describedby="todoCalendarTimingHint"></div>
+							<span id="todoCalendarTimingHint" class="field-hint todo-calendar-size-hint">事项默认提前 10 分钟出现，触发后状态标记加重，截止后加删除线并保留 5 分钟，再自动隐藏。</span>
+							<fieldset class="todo-calendar-font-style"><legend>待办字形</legend><label><input id="todoCalendarFontBold" type="checkbox"> 加粗</label><label><input id="todoCalendarFontItalic" type="checkbox"> 斜体</label></fieldset>
+							<span id="todoCalendarFontSizeHint" class="field-hint todo-calendar-size-hint">当前字号最多显示 8 项。支持大字号、加粗及斜体。</span>
+							<div class="field todo-calendar-font-field"><label for="todoCalendarFontFamily">待办字体</label><select id="todoCalendarFontFamily" aria-describedby="todoCalendarFontHint"><option value="">设备默认</option></select><span id="todoCalendarFontHint" class="field-hint">缺失字形会随待办写入设备。</span></div>
+						</div>
+					</details>
+					<details class="todo-calendar-details">
+						<summary>备份与迁移</summary>
+						<div class="todo-calendar-local-actions"><button id="todoCalendarExport" type="button" class="secondary">导出备份</button><label class="todo-calendar-import-label" for="todoCalendarImport">导入备份<input id="todoCalendarImport" type="file" accept=".json,application/json"></label><button id="todoCalendarImportPaint" type="button" class="secondary">导入旧版待办</button></div>
+						<p class="field-hint">导入备份会替换清单。旧版待办会追加为常驻事项。</p>
+					</details>
 				</aside>
 			</div>
-			<div class="todo-list-heading">
-				<div><h3>待办清单</h3><p id="todoCalendarListSummary" class="field-hint">设备端按常驻优先、触发时间排序。</p></div>
-				<div class="todo-list-tools"><button id="todoCalendarBatchToggle" type="button" class="secondary" aria-pressed="false" aria-controls="todoCalendarBatchBar">批量操作</button></div>
-			</div>
-			<div id="todoCalendarBatchBar" class="todo-batch-bar" role="group" aria-label="批量操作" hidden>
-				<label class="todo-batch-select"><input id="todoCalendarSelectAll" type="checkbox"> 全选</label>
-				<span id="todoCalendarSelectedCount" class="todo-batch-count" aria-live="polite">已选 0 项</span>
-				<div class="todo-batch-actions">
-					<button id="todoCalendarBatchComplete" type="button" class="secondary" disabled>完成</button>
-					<button id="todoCalendarBatchRestore" type="button" class="secondary" disabled>恢复</button>
-					<button id="todoCalendarBatchDelete" type="button" class="danger" disabled>删除</button>
-
-				</div>
-			</div>
-			<div id="todoCalendarList" class="todo-calendar-list" aria-label="编辑定时待办事项"></div>
 		</section>
 		<section id="calendarWorkspace" class="section" data-workspace-panel="calendarWorkspace" aria-labelledby="calendarHeading" tabindex="-1" hidden>
 			<div class="section-heading"><div><p class="section-kicker">04 / CALENDAR</p><h2 id="calendarHeading">日期标注</h2></div><span id="calendarAnnotationCount" class="device-badge">0 / 64</span></div>
@@ -668,24 +696,24 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261118b"></script>
-	<script defer src="js/china_holidays.js?v=20261118b"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261118b"></script>
-	<script defer src="js/dithering.js?v=20261118b"></script>
-	<script defer src="js/paint.js?v=20261118b"></script>
-	<script defer src="js/paint_schedule.js?v=20261118b"></script>
-	<script defer src="js/crop.js?v=20261118b"></script>
-	<script defer src="js/rle.js?v=20261118b"></script>
-	<script defer src="js/ble_transfer.js?v=20261118b"></script>
-	<script defer src="js/calendar_annotations.js?v=20261118b"></script>
-	<script defer src="js/resource_store.js?v=20261118b"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261118b"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261118b"></script>
-	<script defer src="js/resource_builder.js?v=20261118b"></script>
-	<script defer src="js/todo_sync.js?v=20261118b"></script>
-	<script defer src="js/todo_calendar.js?v=20261118b"></script>
-	<script defer src="js/console_ui.js?v=20261118b"></script>
-	<script defer src="js/site_statistics.js?v=20261118b"></script>
+	<script defer src="js/main.js?v=20261120a"></script>
+	<script defer src="js/china_holidays.js?v=20261120a"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261120a"></script>
+	<script defer src="js/dithering.js?v=20261120a"></script>
+	<script defer src="js/paint.js?v=20261120a"></script>
+	<script defer src="js/paint_schedule.js?v=20261120a"></script>
+	<script defer src="js/crop.js?v=20261120a"></script>
+	<script defer src="js/rle.js?v=20261120a"></script>
+	<script defer src="js/ble_transfer.js?v=20261120a"></script>
+	<script defer src="js/calendar_annotations.js?v=20261120a"></script>
+	<script defer src="js/resource_store.js?v=20261120a"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261120a"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261120a"></script>
+	<script defer src="js/resource_builder.js?v=20261120a"></script>
+	<script defer src="js/todo_sync.js?v=20261120a"></script>
+	<script defer src="js/todo_calendar.js?v=20261120a"></script>
+	<script defer src="js/console_ui.js?v=20261120a"></script>
+	<script defer src="js/site_statistics.js?v=20261120a"></script>
 </body>
 
 </html>

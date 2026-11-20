@@ -365,8 +365,9 @@
       return await action(session, {
         assertCurrent, onWrite: markResourcesChanged,
         validate: bytes => root.TodoCalendar.unpack(bytes),
-        ensureFonts: requests => root.EPDFontSync.ensure(session, requests, {
-          assertCurrent, progress: action.progress || (() => {}), onWrite: markResourcesChanged, deferApply: true
+        ensureFonts: (requests, validateFonts) => root.EPDFontSync.ensure(session, requests, {
+          assertCurrent, progress: action.progress || (() => {}), onWrite: markResourcesChanged, deferApply: true,
+          validateFonts
         })
       });
     } finally {
@@ -376,8 +377,10 @@
     }
   }
 
-  async function saveTodo(bytes, requests, parent = null, progress = () => {}) {
-    const action = (session, options) => root.EPDTodoSync.save(session, bytes, requests, { ...options, progress });
+  async function saveTodo(bytes, parent = null, progress = () => {}) {
+    const action = (session, options) => root.EPDTodoSync.save(session, bytes, [], {
+      ...options, progress, todo: root.TodoCalendar
+    });
     action.progress = progress;
     return todoOperation(action, parent);
   }

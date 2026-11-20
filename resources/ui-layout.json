@@ -718,11 +718,11 @@
       "style": {
         "text_inset": 14,
         "baseline": 15,
-        "line_step": 18,
-        "marker_size": 7,
+        "line_step": 20,
+        "marker_size": 9,
         "marker_y": 4,
         "active_color": 2,
-        "expired_color": 2,
+        "expired_color": 0,
         "text_color": 0,
         "resident_fill": 1,
         "strike": 1,
@@ -765,11 +765,11 @@
       "style": {
         "text_inset": 14,
         "baseline": 15,
-        "line_step": 18,
-        "marker_size": 7,
+        "line_step": 20,
+        "marker_size": 9,
         "marker_y": 4,
         "active_color": 2,
-        "expired_color": 2,
+        "expired_color": 0,
         "text_color": 0,
         "resident_fill": 1,
         "strike": 1,
@@ -790,6 +790,90 @@
       ]
     },
     {
+      "id": 47,
+      "modes": 24,
+      "kind": 2,
+      "flags": 0,
+      "fonts": [
+        255,
+        255,
+        255
+      ],
+      "align": 0,
+      "x": 23,
+      "y": 10,
+      "width": 80,
+      "height": 28,
+      "value0": 0,
+      "value1": 0,
+      "foreground": 0,
+      "background": 1,
+      "accent": 0,
+      "style": {
+        "radius": 5,
+        "border": 0
+      },
+      "text": []
+    },
+    {
+      "id": 48,
+      "modes": 24,
+      "kind": 1,
+      "flags": 0,
+      "fonts": [
+        0,
+        255,
+        255
+      ],
+      "align": 1,
+      "x": 23,
+      "y": 10,
+      "width": 80,
+      "height": 28,
+      "value0": 0,
+      "value1": 0,
+      "foreground": 1,
+      "background": 0,
+      "accent": 0,
+      "style": {
+        "baseline": 18,
+        "name_tail": 4,
+        "voltage_decimals": 1
+      },
+      "text": [
+        "T O D O"
+      ]
+    },
+    {
+      "id": 49,
+      "modes": 24,
+      "kind": 1,
+      "flags": 0,
+      "fonts": [
+        0,
+        255,
+        255
+      ],
+      "align": 0,
+      "x": 158,
+      "y": 10,
+      "width": 58,
+      "height": 28,
+      "value0": 0,
+      "value1": 0,
+      "foreground": 0,
+      "background": 1,
+      "accent": 0,
+      "style": {
+        "baseline": 18,
+        "name_tail": 4,
+        "voltage_decimals": 1
+      },
+      "text": [
+        "SHOWN"
+      ]
+    },
+    {
       "id": 22,
       "modes": 24,
       "kind": 1,
@@ -797,25 +881,83 @@
       "fonts": [
         0,
         1,
-        0
+        2
       ],
-      "align": 0,
-      "x": 23,
-      "y": 12,
-      "width": 340,
-      "height": 30,
+      "align": 2,
+      "x": 120,
+      "y": 10,
+      "width": 28,
+      "height": 28,
       "value0": 0,
       "value1": 0,
-      "foreground": 0,
+      "foreground": 2,
       "background": 1,
       "accent": 2,
       "style": {
-        "baseline": 24,
+        "baseline": 23,
         "name_tail": 4,
         "voltage_decimals": 1
       },
       "text": [
-        "TODO {todo_count}/{todo_daily}"
+        "{f2}{todo_count}"
+      ]
+    },
+    {
+      "id": 50,
+      "modes": 24,
+      "kind": 1,
+      "flags": 0,
+      "fonts": [
+        2,
+        255,
+        255
+      ],
+      "align": 2,
+      "x": 217,
+      "y": 10,
+      "width": 30,
+      "height": 28,
+      "value0": 0,
+      "value1": 0,
+      "foreground": 0,
+      "background": 1,
+      "accent": 0,
+      "style": {
+        "baseline": 23,
+        "name_tail": 4,
+        "voltage_decimals": 1
+      },
+      "text": [
+        "{todo_daily}"
+      ]
+    },
+    {
+      "id": 51,
+      "modes": 24,
+      "kind": 1,
+      "flags": 0,
+      "fonts": [
+        0,
+        255,
+        255
+      ],
+      "align": 0,
+      "x": 257,
+      "y": 10,
+      "width": 58,
+      "height": 28,
+      "value0": 0,
+      "value1": 0,
+      "foreground": 0,
+      "background": 1,
+      "accent": 0,
+      "style": {
+        "baseline": 18,
+        "name_tail": 4,
+        "voltage_decimals": 1
+      },
+      "text": [
+        "TODAY"
       ]
     },
     {
@@ -829,9 +971,9 @@
         255
       ],
       "align": 2,
-      "x": 640,
+      "x": 665,
       "y": 8,
-      "width": 135,
+      "width": 110,
       "height": 32,
       "value0": 0,
       "value1": 0,
@@ -839,7 +981,7 @@
       "background": 1,
       "accent": 2,
       "style": {
-        "baseline": 28,
+        "baseline": 25,
         "name_tail": 4,
         "voltage_decimals": 1
       },

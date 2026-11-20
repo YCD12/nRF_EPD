@@ -8,7 +8,8 @@ const firmwarePolicy = require('../html/js/main.js');
 const newWebMinVersion = firmwarePolicy.newWebMinVersion;
 const minimumFirmwarePattern = new RegExp(`0x${newWebMinVersion.toString(16)}`, 'i');
 
-function fixture({ dom = false, storage = new Map(), installer = {}, connected = true, version = newWebMinVersion, fonts = [], timing = { leadMinutes: 0, retainMinutes: 0 } } = {}) {
+function fixture({ dom = false, storage = new Map(), installer = {}, connected = true, deviceId = 'epd-fixture',
+  version = newWebMinVersion, fonts = [], timing = { leadMinutes: 0, retainMinutes: 0 } } = {}) {
   const nodes = new Map(), calls = [], logs = [], events = new Map();
   class Element {
     constructor(tag = 'div') {
@@ -37,9 +38,12 @@ function fixture({ dom = false, storage = new Map(), installer = {}, connected =
     Uint8Array, DataView, TextEncoder, TextDecoder, Date, Set, Map,
     EpdFirmwarePolicy: firmwarePolicy,
     EPDUIModel: require('../html/js/ui_tools/ui_model.js'), EPDUIRenderer: require('../html/js/ui_tools/ui_preview.js'), EPDResourceBuilder: require('../html/js/resource_builder.js'),
+    EPDResourceStore: require('../html/js/resource_store.js'),
     epdCharacteristic: connected ? {} : null,
+    bleDevice: connected ? { id: deviceId } : null,
     appVersion: version,
     addLog: message => logs.push(message),
+    addEventListener: (name, callback) => events.set(name, callback),
     localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
     DeviceOperations: { current: null, assert(actual) { assert.equal(actual, owner); assert.equal(this.current, owner); } },
     ExternalResourceInstaller: {
@@ -66,7 +70,7 @@ function fixture({ dom = false, storage = new Map(), installer = {}, connected =
   const api = context.TodoCalendar;
   if (timing) Object.assign(api, timing);
   if (dom) api.init();
-  return { api, context, nodes, element, storage, calls, logs, owner,
+  return { api, context, nodes, element, storage, calls, logs, owner, events,
     field(id, value, event = 'input') { const node = element(id); node.value = value; node.dispatch(event); } };
 }
 
@@ -359,10 +363,14 @@ test('preview heading tracks the simulated day and completion, without using the
   api.limit = 1;
   field('todoCalendarPreviewTime', '2026-10-05T12:00');
   assert.equal(element('todoCalendarPreviewTitle').textContent, 'TODO 1/3');
+  assert.equal(element('todoCalendarPreviewShown').textContent, '1');
+  assert.equal(element('todoCalendarPreviewDaily').textContent, '3');
   assert.equal(element('todoCalendarPreviewTitle').getAttribute('aria-label'), '当前显示 1 项，当天未完成待办总数 3');
   assert.match(element('todoCalendarPreviewItems').textContent, /事项 1/);
   api.toggleComplete(2);
   assert.equal(element('todoCalendarPreviewTitle').textContent, 'TODO 1/2');
+  assert.equal(element('todoCalendarPreviewShown').textContent, '1');
+  assert.equal(element('todoCalendarPreviewDaily').textContent, '2');
   field('todoCalendarPreviewTime', '2026-10-06T12:00');
   assert.equal(element('todoCalendarPreviewTitle').textContent, 'TODO 1/2');
   field('todoCalendarPreviewTime', '2026-10-07T12:00');
@@ -387,14 +395,13 @@ test('preview temperature starts unknown, supports signed readings and clears un
   }
 });
 
-test('successful device saves pass the same operation owner with the snapshot and fonts', async () => {
+test('successful device saves pass the same operation owner with the encoded snapshot', async () => {
   const { api, calls, owner, logs, context } = fixture();
   api.items = [item(1)];
   assert.equal(await api.save(), true);
   const saved = calls.find(call => call[0] === 'save');
-  assert.equal(saved[3], owner); assert.equal(typeof saved[4], 'function');
+  assert.equal(saved[2], owner); assert.equal(typeof saved[3], 'function');
   assert.deepEqual(plain(api.unpack(saved[1]).items), [item(1)]);
-  assert.deepEqual(plain(saved[2]), [{ slot: 1, text: '...事项 1' }]);
   assert.match(logs.at(-1), /已保存 1 条/); assert.equal(context.DeviceOperations.current, null);
 });
 
@@ -452,6 +459,128 @@ test('save distinguishes its confirmed snapshot from changes made during the ope
   const pending = api.save();
   api.items.push(item(2)); api.changed(); resolve(true);
   assert.equal(await pending, true); assert.match(logs.at(-1), /本地还有新修改/);
+});
+
+test('list sync status survives reload and ignores editor navigation and canceled edits', async () => {
+  const storage = new Map(), first = fixture({ dom: true, storage });
+  first.api.items = [item(1)];
+  first.api.changed();
+  const second = fixture({ dom: true, storage });
+  assert.equal(second.element('todoUnsavedBadge').hidden, false);
+  assert.equal(await second.api.save(), true);
+
+  const third = fixture({ dom: true, storage });
+  assert.equal(third.element('todoUnsavedBadge').hidden, true);
+  third.api.edit(1);
+  third.field('todoCalendarText', '正在编辑');
+  assert.equal(third.element('todoCalendarPendingEditor').hidden, false);
+  assert.equal(third.element('todoUnsavedBadge').hidden, true);
+  third.element('todoCalendarCancel').dispatch('click');
+  assert.equal(third.element('todoCalendarPendingEditor').hidden, true);
+  assert.equal(third.element('todoUnsavedBadge').hidden, true);
+});
+
+test('a delayed save confirmation keeps a newer draft and editor from another tab', async () => {
+  const storage = new Map();
+  let confirmSave;
+  const first = fixture({ dom: true, storage, installer: {
+    saveTodo: () => new Promise(resolve => { confirmSave = resolve; }),
+  } });
+  first.api.items = [item(1)];
+  first.api.changed();
+  const second = fixture({ dom: true, storage });
+  const pending = first.api.save();
+  second.api.items.push(item(2));
+  second.api.changed();
+  second.field('todoCalendarText', '另一页的表单');
+  const latestDraft = storage.get(first.api.STORAGE_KEY);
+  confirmSave(true);
+  assert.equal(await pending, true);
+  assert.equal(storage.get(first.api.STORAGE_KEY), latestDraft);
+  const reopened = fixture({ dom: true, storage });
+  assert.deepEqual(plain(reopened.api.items), [item(1), item(2)]);
+  assert.equal(reopened.element('todoCalendarText').value, '另一页的表单');
+  assert.equal(reopened.element('todoUnsavedBadge').hidden, false);
+});
+
+test('device readback does not replace a draft edited in another tab while reading', async () => {
+  const storage = new Map();
+  let finishRead;
+  const first = fixture({ dom: true, storage, installer: {
+    readTodo: () => new Promise(resolve => { finishRead = resolve; }),
+  } });
+  first.api.items = [item(1)];
+  first.api.changed();
+  const second = fixture({ dom: true, storage });
+  const pending = first.api.loadFromDevice();
+  second.api.items.push(item(2));
+  second.api.changed();
+  const latestDraft = storage.get(first.api.STORAGE_KEY);
+  finishRead(null);
+  assert.equal(await pending, false);
+  assert.equal(storage.get(first.api.STORAGE_KEY), latestDraft);
+  assert.deepEqual(plain(first.api.items), [item(1)]);
+});
+
+test('sync confirmations apply only to the same device and the same list contents', async () => {
+  const storage = new Map(), a = fixture({ dom: true, storage, deviceId: 'A' });
+  a.api.items = [item(1)];
+  a.api.changed();
+  assert.equal(await a.api.save(), true);
+  assert.equal(a.element('todoUnsavedBadge').hidden, true);
+  const b = fixture({ dom: true, storage, deviceId: 'B' });
+  assert.equal(b.element('todoUnsavedBadge').hidden, false);
+  b.context.bleDevice = { id: 'A' };
+  b.api.controls();
+  assert.equal(b.element('todoUnsavedBadge').hidden, true);
+  a.api.items.push(item(2));
+  a.api.changed();
+  assert.equal(await a.api.save(), true);
+  const syncKey = [...storage.keys()].find(key => key !== a.api.STORAGE_KEY);
+  b.events.get('storage')({ key: syncKey });
+  assert.equal(b.element('todoUnsavedBadge').hidden, false);
+});
+
+test('an old sync flag without device identity restores the list as awaiting confirmation', () => {
+  const first = fixture({ dom: true });
+  first.api.items = [item(1)];
+  first.api.changed();
+  const draft = JSON.parse(first.storage.get(first.api.STORAGE_KEY));
+  delete draft.hasListDraft;
+  draft.unsynced = false;
+  first.storage.set(first.api.STORAGE_KEY, JSON.stringify(draft));
+  const restored = fixture({ dom: true, storage: first.storage });
+  assert.deepEqual(plain(restored.api.items), [item(1)]);
+  assert.equal(restored.element('todoUnsavedBadge').hidden, false);
+});
+
+test('batch selection applies only to rows in the current filter', () => {
+  const { api, element, field } = fixture({ dom: true });
+  api.items = [item(1), item(2, { completed: true }), item(3)];
+  api.setBatchMode(true);
+  api.selectAllSelected(true);
+  field('todoCalendarFilter', 'pending', 'change');
+  assert.equal(api.selectedItems().length, 0);
+  api.selectAllSelected(true);
+  assert.deepEqual(Array.from(api.selectedItems(), entry => entry.id), [1, 3]);
+  api.batchSetCompleted(true);
+  assert.equal(element('todoCalendarSelectAll').disabled, true);
+  assert.equal(api.selectedItems().length, 0);
+  field('todoCalendarFilter', 'completed', 'change');
+  assert.equal(element('todoCalendarList').children.length, 3);
+});
+
+test('canceling replace protects the local draft and the unsubmitted editor', async () => {
+  const { api, context, field, calls } = fixture({ dom: true });
+  api.items = [item(1)];
+  await api.save();
+  field('todoCalendarText', '正在输入');
+  context.confirm = () => false;
+  assert.equal(await api.loadFromDevice(), false);
+  assert.equal(calls.some(call => call[0] === 'read'), false);
+  assert.equal(api.importJSON(JSON.stringify({ version: 1, items: [], limit: 5, fontSize: 12 }), true), false);
+  assert.equal(api.value('todoCalendarText'), '正在输入');
+  assert.deepEqual(plain(api.items), [item(1)]);
 });
 
 test('device controls respect version, connection and the global operation lock', () => {
@@ -549,7 +678,7 @@ test('JSON-file loading preserves edits made after selecting the file', async ()
 test('late device progress and failures preserve the newer operation status and owner', async () => {
   let reject, progress;
   const { api, context, element } = fixture({ dom: true, installer: {
-    saveTodo: (bytes, requests, owner, notify) => {
+    saveTodo: (bytes, owner, notify) => {
       progress = notify; return new Promise((resolve, fail) => { reject = fail; });
     },
   } });
@@ -754,13 +883,13 @@ test('all larger sizes, styles and families round-trip through the new TODO v4 t
   }
 });
 
-test('TODO v4 validates styles, typography keys, lengths and font-specific visible limits before applying data', () => {
+test('TODO v4 checks wire fields and validates the display limit against an explicit layout', () => {
   const { api } = fixture(), builder = require('../html/js/resource_builder.js');
   api.items = [item(1)]; api.fontSize = 32; api.fontBold = true; api.fontItalic = true; api.fontFamily = 'SimSun'; api.limit = 6;
   const bytes = api.pack();
   for (const mutate of [
     copy => { copy[96] |= 4; }, copy => { copy[96] ^= 1; }, copy => { copy[9] = 30; },
-    copy => { copy[8] = 7; }, copy => { copy[10] = 1; }, copy => { copy[11] = 65; },
+    copy => { copy[8] = 9; }, copy => { copy[10] = 1; }, copy => { copy[11] = 65; },
     copy => { copy[101] = 0xff; }, copy => { copy[101] = 32; },
     copy => new DataView(copy.buffer).setUint16(97, 1441, true),
     copy => new DataView(copy.buffer).setUint16(99, 1441, true),
@@ -769,8 +898,15 @@ test('TODO v4 validates styles, typography keys, lengths and font-specific visib
   ]) { const copy = bytes.slice(); mutate(copy); assert.throws(() => api.unpack(copy)); }
   assert.throws(() => api.unpack(bytes.subarray(0, bytes.length - 1)));
   const extra = new Uint8Array(bytes.length + 1); extra.set(bytes); assert.throws(() => api.unpack(extra));
-  assert.throws(() => api.pack({ items: [], limit: 8, fontSize: 24 }), /最多显示 7/);
-  assert.throws(() => api.pack({ items: [], limit: 7, fontSize: 32 }), /最多显示 6/);
+  assert.throws(() => api.assertCapacity(api.unpack(api.pack({ items: [], limit: 8, fontSize: 24 }))), /最多显示 7/);
+  const larger = api.unpack(api.pack({ items: [], limit: 7, fontSize: 32 }));
+  assert.throws(() => api.assertCapacity(larger), /最多显示 6/);
+  const taller = require('../html/js/ui_tools/ui_model.js').defaults();
+  for (const pane of taller.components.filter(component => component.kind === 6)) {
+    pane.y = 32;
+    pane.height = 448;
+  }
+  assert.doesNotThrow(() => api.assertCapacity(larger, { ui: taller }));
   for (const value of ['true', 1, null]) assert.throws(() => api.pack({ items: [], limit: 1, fontSize: 12, fontBold: value }), /字形/);
   const nonCanonical = legacyPack(api, { items: [], limit: 5, fontSize: 12, fontBold: true, fontFamily: '' });
   nonCanonical[16] = 0;
@@ -796,7 +932,8 @@ test('font size and style controls cap visible rows and keep the heading and cal
   api.items = Array.from({ length: 12 }, (_, index) => item(index + 1, { resident: true, start: 0, end: 0 }));
   field('todoCalendarLimit', '8', 'change'); field('todoCalendarFontSize', '32', 'change');
   assert.equal(api.fontSize, 32); assert.equal(api.limit, 6); assert.equal(element('todoCalendarLimit').value, '6');
-  assert.equal(element('todoCalendarLimit').max, '6'); assert.match(element('todoCalendarStatus').textContent, /显示数量已调整为 6/);
+  assert.match(element('todoCalendarFontSizeHint').textContent, /默认布局下当前字号最多显示 6/);
+  assert.match(element('todoCalendarStatus').textContent, /显示数量已调整为 6/);
   element('todoCalendarFontBold').checked = true; element('todoCalendarFontBold').dispatch('change');
   element('todoCalendarFontItalic').checked = true; element('todoCalendarFontItalic').dispatch('change');
   assert.equal(api.fontBold, true); assert.equal(api.fontItalic, true);
@@ -821,8 +958,42 @@ test('responsive typography preview follows device font geometry, line capacity 
   assert.equal(preview.children[0].children[1].children.length, 1);
   field('todoCalendarLimit', '2', 'change');
   assert.equal(preview.dataset.lines, '2'); assert.equal(preview.children[0].children[1].children.length, 1);
-  assert.equal(preview.style['--todo-row-height'], '96px');
+  assert.equal(preview.style['--todo-row-height'], '66px');
   screen.clientWidth = 200; api.previewGeometry(); assert.equal(preview.style.fontSize, '10.75px');
+});
+
+test('an unfinished resource draft uses schematic preview and still permits normal todo edits and saves', async () => {
+  const view = fixture({ dom: true });
+  const { api, context, element, field } = view;
+  element('todoCalendarResourceCanvas').getContext = () => ({});
+  context.ExternalResourceEditor = { previewModel: () => { throw new SyntaxError('布局 JSON 未完成'); } };
+
+  await api.renderResourcePreview();
+  assert.equal(element('todoCalendarResourceCanvas').hidden, true);
+  assert.equal(element('todoCalendarPreviewScreen').hidden, false);
+  assert.match(element('todoCalendarPreviewError').textContent, /示意预览/);
+  field('todoCalendarText', '可以继续添加');
+  element('todoCalendarResident').checked = true;
+  assert.equal(api.addOrUpdate(), true);
+  assert.match(element('todoCalendarList').textContent, /可以继续添加/);
+  assert.equal(element('todoCalendarStatus').classList.contains('error'), false);
+  assert.equal(await api.save(), true);
+});
+
+test('valid device records retain their settings despite a smaller uninstalled preview layout', async () => {
+  const original = fixture();
+  const bytes = original.api.pack({ items: [item(1)], limit: 6, fontSize: 32 });
+  const { api, context, field } = fixture({ dom: true, installer: { readTodo: async () => bytes } });
+  const draftLayout = context.EPDUIModel.defaults();
+  draftLayout.components.find(component => component.id === 20).height = 160;
+  context.ExternalResourceEditor = { previewModel: () => ({ ui: draftLayout }) };
+  assert.equal(api.maxVisible({ fontSize: 32, ui: draftLayout }), 2);
+  assert.equal(await api.loadFromDevice(), true);
+  assert.equal(api.limit, 6);
+  field('todoCalendarRetainMinutes', '4', 'change');
+  assert.equal(api.limit, 6);
+  assert.equal(api.unpack(api.pack()).retainMinutes, 4);
+  assert.equal(await api.save(), true);
 });
 
 test('styled typography persists in drafts and backups, and old backups reset styles to plain', () => {

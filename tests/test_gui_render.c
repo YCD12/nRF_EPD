@@ -386,11 +386,17 @@ static void test_todo_custom_pane_bounds(void)
     puts("PASS: resource-owned TODO rectangle, exact-fit text, clipping and insufficient-height rejection");
 }
 
+static void draw_centered_header_text(Adafruit_GFX *gfx, int left, int width, int baseline, const char *text)
+{
+    int advance = GFX_drawUTF8(gfx, 0, -32, text);
+    GFX_drawUTF8(gfx, left + (width - advance) / 2, baseline, text);
+}
+
 static void test_todo_header(void)
 {
-    static uint8_t actual[48000], expected[48000];
-    static const int8_t temperatures[] = {-128, 25};
-    static const char *labels[] = {"-128", "25"};
+    static uint8_t actual[2][48000];
+    static const int8_t temperatures[] = {-128, 25, 127};
+    static const char *labels[] = {"-128", "25", "127"};
     const uint32_t now = 1789347600U;
     ui_component_t saved_top = *ui_resource_component(UI_COMP_SPLIT_FRAME_TOP);
     for (unsigned full = 0; full < 2; ++full) {
@@ -399,52 +405,51 @@ static void test_todo_header(void)
         install_todos(8U, 1U, 12U, now);
         todo_selection_t selected;
         assert(todo_items_select(now, &selected) && selected.count == 1U && selected.daily_count == 8U);
-        int right = 775;
-        for (unsigned t = 0; t < 2; ++t) {
-            data.temperature = temperatures[t];
-            memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
-            assert(GUI_TodoRenderValid()); memcpy(actual, frame[0], sizeof(actual));
-            /* Measure independently rasterized temperature pixels at zero. */
-            Adafruit_GFX gfx; GFX_begin(&gfx, 800, 480, 0);
-            GFX_setFontMode(&gfx, 1U); GFX_setTextColor(&gfx, GFX_BLACK, GFX_WHITE);
-            memset(frame, 255, sizeof(frame)); GFX_firstPage(&gfx);
-            int advance = 0,unit_advance=0;
-            do {
-                GFX_fillScreen(&gfx, GFX_WHITE);
-                GFX_setExternalFont(&gfx, &sources[GUI_FONT_HELVB18]);
-                advance = GFX_drawUTF8(&gfx, 0, 36, labels[t]);
-                GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY12]);
-                unit_advance=GFX_drawUTF8(&gfx, advance, 36, "℃");
+        for (unsigned color = 1; color <= 2; ++color) {
+            data.color = color;
+            for (unsigned t = 0; t < sizeof(temperatures); ++t) {
+                data.temperature = temperatures[t];
+                memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
+                assert(GUI_TodoRenderValid()); memcpy(actual, frame, sizeof(actual));
+
+                Adafruit_GFX gfx;
+                if (color == 2) GFX_begin_3c(&gfx, 800, 480, 0);
+                else GFX_begin(&gfx, 800, 480, 0);
+                GFX_setFontMode(&gfx, 1U);
+                memset(frame, 255, sizeof(frame)); GFX_firstPage(&gfx);
+                do {
+                    GFX_fillScreen(&gfx, GFX_WHITE);
+                    GFX_fillRoundRect(&gfx, 23, 10, 80, 28, 5, GFX_BLACK);
+                    GFX_fillRect(&gfx, saved_top.x, saved_top.y, saved_top.w, saved_top.h, GFX_BLACK);
+
+                    GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY9]);
+                    GFX_setTextColor(&gfx, GFX_WHITE, GFX_BLACK);
+                    draw_centered_header_text(&gfx, 23, 80, 28, "T O D O");
+                    GFX_setTextColor(&gfx, GFX_BLACK, GFX_WHITE);
+                    GFX_drawUTF8(&gfx, 158, 28, "SHOWN");
+                    GFX_drawUTF8(&gfx, 257, 28, "TODAY");
+
+                    GFX_setExternalFont(&gfx, &sources[GUI_FONT_HELVB18]);
+                    GFX_setTextColor(&gfx, GFX_RED, GFX_WHITE);
+                    int shown_width = GFX_drawUTF8(&gfx, 0, -32, "1");
+                    GFX_drawUTF8(&gfx, 148 - shown_width, 33, "1");
+                    GFX_setTextColor(&gfx, GFX_BLACK, GFX_WHITE);
+                    int daily_width = GFX_drawUTF8(&gfx, 0, -32, "8");
+                    GFX_drawUTF8(&gfx, 247 - daily_width, 33, "8");
+                    int number_width = GFX_drawUTF8(&gfx, 0, -32, labels[t]);
+                    GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY12]);
+                    int unit_width = GFX_drawUTF8(&gfx, 0, -32, "℃");
+                    int x = 775 - number_width - unit_width;
+                    GFX_setExternalFont(&gfx, &sources[GUI_FONT_HELVB18]);
+                    GFX_drawUTF8(&gfx, x, 33, labels[t]);
+                    GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY12]);
+                    GFX_drawUTF8(&gfx, x + number_width, 33, "℃");
+                } while (GFX_nextPage(&gfx, capture, NULL));
+                GFX_end(&gfx);
+                /* Exact header pixels include signed extremes and both palettes. */
+                for (unsigned plane = 0; plane < 2; ++plane)
+                    assert(memcmp(frame[plane], actual[plane], 50U * 100U) == 0);
             }
-            while (GFX_nextPage(&gfx, capture, NULL));
-            int width = 0;
-            for (int y = 12; y < 45; ++y)
-                for (int x = 0; x < 100; ++x)
-                    if (!frame_pixel(frame[0], x, y) && x + 1 > width) width = x + 1;
-            assert(width > 0);
-            memset(frame, 255, sizeof(frame)); GFX_firstPage(&gfx);
-            do {
-                GFX_fillScreen(&gfx, GFX_WHITE);
-                GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY9]);
-                GFX_drawUTF8(&gfx, 23, 36, "TODO 1/8");
-                GFX_setExternalFont(&gfx, &sources[GUI_FONT_HELVB18]);
-                GFX_drawUTF8(&gfx, right - advance - unit_advance, 36, labels[t]);
-                GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY12]);
-                GFX_drawUTF8(&gfx, right - unit_advance, 36, "℃");
-            } while (GFX_nextPage(&gfx, capture, NULL));
-            GFX_end(&gfx); memcpy(expected, frame[0], sizeof(expected));
-            for (int y = 12; y < 45; ++y)
-                for (int x = 23; x < right; ++x) {
-                    if (frame_pixel(actual, x, y) != frame_pixel(expected, x, y))
-                        fprintf(stderr, "TODO header mode=%u temp=%d x=%d y=%d width=%d actual=%d expected=%d\n",
-                                data.mode, data.temperature, x, y, width,
-                                frame_pixel(actual, x, y), frame_pixel(expected, x, y));
-                    assert(frame_pixel(actual, x, y) == frame_pixel(expected, x, y));
-                }
-            for (int y = saved_top.y; y < saved_top.y + saved_top.h; ++y)
-                for (int x = saved_top.x; x < saved_top.x + saved_top.w; ++x)
-                    assert(!frame_pixel(actual, x, y));
-            for (int x = 23; x < 367; ++x) assert(frame_pixel(actual, x, 50));
         }
         ui_component_t moved_top = saved_top;
         moved_top.y = 48; moved_top.h = 3;
@@ -455,7 +460,7 @@ static void test_todo_header(void)
                 assert(!frame_pixel(frame[0], x, y));
         ui_resources_stub_set_component(UI_COMP_SPLIT_FRAME_TOP, &saved_top);
     }
-    puts("PASS: TODO visible/daily total independent of limit, calendar-sized signed temperature and connected frame");
+    puts("PASS: TODO header tile, inline counters and borderless right-aligned temperature in both palettes");
 }
 
 static void test_todo_font_io_failure_does_not_commit_frame(void)
@@ -493,6 +498,13 @@ static void test_todo_font_io_failure_does_not_commit_frame(void)
         assert(!todo_items_selection_changed(data.timestamp + 1U));
     }
     puts("PASS: TODO frame rejects early and persistent font I/O faults, recovers next frame, and accepts missing glyphs");
+}
+
+static int todo_default_row_height(unsigned font_size, unsigned limit)
+{
+    int height = 384 / limit;
+    int preferred = font_size == 12U ? 63 : 62;
+    return height < preferred ? height : preferred;
 }
 
 static void test_todo_calendar_render(void)
@@ -544,7 +556,7 @@ static void test_todo_calendar_render(void)
                     assert(selection.queued_count == counts[variant] - selection.count);
                     /* Every visible item contributes its own checkbox inside
                      * the former clock region, including all eight rows. */
-                    int row_height = 384 / limits[variant];
+                    int row_height = todo_default_row_height(font ? 12 : 9, limits[variant]);
                     for (unsigned row = 0; row < selection.count; ++row) {
                         int y = 62 + row * row_height;
                         unsigned marker_plane = color > 1 && selection.phase[row] == TODO_PHASE_ACTIVE ? 1U : 0U;
@@ -680,42 +692,60 @@ static void test_fullscreen_todo_render(void)
                     assert(GUI_TodoRenderValid());
                     todo_selection_t selection;
                     assert(todo_items_select(now, &selection));
-                    /* TODO owns both halves, with only active boxes on the red plane. */
-                    unsigned right_title = 0;
+                    /* TODO owns both halves, with bold active boxes on the red plane. */
+                    unsigned right_title = 0, empty_pixels = 0;
+                    bool two_columns = selection.count >= 4U;
+                    int row_height = two_columns ? 96 : todo_default_row_height(font ? 12 : 9, limits[variant]);
+                    int text_top = two_columns ? 28 : 0;
                     for (int y = 0; y < 480; ++y) {
                         for (int x = 0; x < 800; ++x) {
                             bool red_box = false;
                             for (unsigned row = 0; row < selection.count; ++row) {
-                                int marker_y = 66 + row * (384 / limits[variant]);
+                                int marker_x = two_columns && (row & 1U) ? 423 : 23;
+                                int marker_y = 66 + text_top + (two_columns ? row / 2 : row) * row_height;
                                 if (color > 1 && selection.phase[row] == TODO_PHASE_ACTIVE &&
-                                    x >= 23 && x < 30 && y >= marker_y && y < marker_y + 7 &&
-                                    (x == 23 || x == 29 || y == marker_y || y == marker_y + 6)) red_box = true;
+                                    x >= marker_x && x < marker_x + 9 && y >= marker_y && y < marker_y + 9 &&
+                                    (x <= marker_x + 1 || x >= marker_x + 7 ||
+                                     y <= marker_y + 1 || y >= marker_y + 7))
+                                    red_box = true;
                             }
-                            assert(frame_pixel(frame[1], x, y) == !red_box);
+                            if (y >= 45) assert(frame_pixel(frame[1], x, y) == !red_box);
                             const ui_component_t *line = ui_resource_component(UI_COMP_SPLIT_FRAME_TOP);
                             bool frame_line = y >= line->y && y < line->y + line->h && x >= line->x && x < line->x + line->w;
-                            if (!frame_line && (y < 12 || y >= 450 || x < 23 || x >= 775))
+                            if (!frame_line && (y < 5 || y >= 450 || x < 23 || x >= 775))
+                                assert(frame_pixel(frame[0], x, y));
+                            if (two_columns && y >= 62 && x >= 375 && x < 423)
                                 assert(frame_pixel(frame[0], x, y));
                             if (y > 110 && x > 400) right_title += !frame_pixel(frame[0], x, y);
-                            if (variant == 0 && y > 110) assert(frame_pixel(frame[0], x, y));
+                            if (variant == 0 && y > 110 && !frame_pixel(frame[0], x, y)) {
+                                assert(x >= 280 && x <= 520 && y >= 240 && y <= 268);
+                                ++empty_pixels;
+                            }
                         }
                     }
                     assert(selection.count == (counts[variant] < limits[variant] ? counts[variant] : limits[variant]));
                     assert(selection.queued_count == counts[variant] - selection.count);
-                    int row_height = 384 / limits[variant];
                     for (unsigned row = 0; row < selection.count; ++row) {
-                        int y = 62 + row * row_height;
+                        int x = two_columns && (row & 1U) ? 423 : 23;
+                        int y = 62 + text_top + (two_columns ? row / 2 : row) * row_height;
                         unsigned marker_plane = color > 1 && selection.phase[row] == TODO_PHASE_ACTIVE ? 1U : 0U;
-                        assert(!frame_pixel(frame[marker_plane], 23, y + 4));
+                        assert(!frame_pixel(frame[marker_plane], x, y + 4));
                         /* No deadline or PIN text remains below the title. */
                         assert(row_height >= 35);
                         unsigned metadata = 0;
                         int baseline = y + (row_height >= (font ? 57 : 56) ? 53 : 35);
                         for (int py = baseline - 10; py < baseline + 5; ++py)
-                            for (int px = 37; px < 160; ++px) metadata += !frame_pixel(frame[0], px, py);
+                            for (int px = x + 14; px < x + 137; ++px) metadata += !frame_pixel(frame[0], px, py);
                         assert(metadata == 0);
                     }
-                    if (counts[variant] == 8 && limits[variant] == 8) assert(right_title > 20);
+                    if (two_columns) {
+                        assert(right_title > 20);
+                        assert(frame_pixel(frame[0], 23, 156));
+                        assert(!frame_pixel(frame[0], 23, 157));
+                        assert(!frame_pixel(frame[0], 374, 157));
+                        assert(!frame_pixel(frame[0], 423, 157));
+                    }
+                    if (variant == 0) assert(empty_pixels > 20);
 #ifdef GUI_LAYOUT_REFERENCE
                     memcpy(actual, frame, sizeof(frame));
                     memset(frame, 255, sizeof(frame)); DrawGUI_Unclipped(&data, capture, NULL);
@@ -935,16 +965,21 @@ static void test_todo_extended_fonts(void)
                 extended_fixture_tasks(count, count, sizes[s]);
                 memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
                 assert(GUI_TodoRenderValid()); memcpy(actual, frame, sizeof(frame));
-                int row_height = 384 / count;
+                bool two_columns = mode == MODE_TODO && count >= 4U && h <= 36;
+                int row_height = 384 / (two_columns ? (count + 1U) / 2U : count);
+                if (two_columns && row_height > 136) row_height = 136;
+                int offset = two_columns ? (row_height - (2 * h + 7)) / 2 : 0;
                 for (unsigned row = 0; row < count; ++row) {
-                    int top = 65 + row * row_height;
+                    int left = two_columns && (row & 1U) ? 437 : 37;
+                    int y = 62 + (two_columns ? row / 2 : row) * row_height;
+                    int top = y + 3 + offset;
                     for (int y = top; y < top + h; ++y)
-                        for (int x = 37; x < 37 + w; ++x)
+                        for (int x = left; x < left + w; ++x)
                             assert(!frame_pixel(actual[0], x, y));
-                    for (int y = top + h; y < 62 + (row + 1) * row_height; ++y)
-                        for (int x = 37; x < 37 + w; ++x) {
+                    for (int bottom = top + h; bottom < y + row_height; ++bottom)
+                        for (int x = left; x < left + w; ++x) {
                             /* Auxiliary text is allowed only when its own line fits. */
-                            if (row_height < h + 19) assert(frame_pixel(actual[0], x, y));
+                            if (row_height < h + 19) assert(frame_pixel(actual[0], x, bottom));
                         }
                 }
                 for (int y = 62; y < 450; ++y) {
@@ -992,17 +1027,26 @@ static void test_todo_phase_render(void)
                 memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
                 assert(GUI_TodoRenderValid() && todo_items_phase(0U, times[t]) == phases[t]);
                 bool visible = phases[t] != TODO_PHASE_HIDDEN;
-                bool red = color == 2U && (phases[t] == TODO_PHASE_ACTIVE || phases[t] == TODO_PHASE_EXPIRED);
+                bool active_phase = phases[t] == TODO_PHASE_ACTIVE;
+                int border = active_phase ? 2 : 1;
+                bool red = active_phase && color == 2U;
                 assert(frame_pixel(frame[0], 23, 66) == (!visible || red));
-                assert(frame_pixel(frame[1], 23, 66) == !red);
-                assert(frame_pixel(frame[0], 24, 67) && frame_pixel(frame[1], 24, 67)); /* empty box */
+                for (int my = 0; visible && my < 9; ++my) {
+                    for (int mx = 0; mx < 9; ++mx) {
+                        bool rim = mx < border || my < border || mx >= 9 - border || my >= 9 - border;
+                        bool dash = phases[t] == TODO_PHASE_EXPIRED &&
+                                    mx >= 3 && mx < 6 && (my == 3 || my == 4);
+                        assert(frame_pixel(frame[0], 23 + mx, 66 + my) == !(dash || (rim && !red)));
+                        assert(frame_pixel(frame[1], 23 + mx, 66 + my) == !(rim && red));
+                    }
+                }
                 if (t == 2U) memcpy(active, frame, sizeof(active));
                 if (t == 3U) {
                     memcpy(expired, frame, sizeof(expired));
                     int right = mode == MODE_TODO ? 775 : 367;
                     /* Each wrapped line is crossed at half the base-font ascent. */
                     for (unsigned line = 0; line < (mode == MODE_TODO_CALENDAR ? 2U : 1U); ++line) {
-                        int baseline = line == 0U ? 77 : 95, edge = 37;
+                        int baseline = line == 0U ? 77 : 97, edge = 37;
                         for (int y = baseline - 10; y < baseline + 5; ++y)
                             for (int x = 37; x < right; ++x)
                                 if (!frame_pixel(active[0], x, y) && x + 1 > edge) edge = x + 1;
@@ -1018,7 +1062,7 @@ static void test_todo_phase_render(void)
                         for (int x = 37; x < right; ++x) {
                             assert(frame_pixel(expired[1], x, y));
                             if (frame_pixel(active[0], x, y) && !frame_pixel(expired[0], x, y)) {
-                                assert(y == 73 || y == 91); ++added;
+                                assert(y == 73 || y == 93); ++added;
                             }
                         }
                     assert(added > 0U);
@@ -1033,7 +1077,7 @@ static void test_todo_phase_render(void)
             }
         }
     }
-    puts("PASS: exact upcoming/active/retained-expired render, red/BW boxes and both strike lines without deadline text");
+    puts("PASS: exact red/BW phase markers, expired dash and both strike lines without deadline text");
 }
 
 static void test_annotation_dots_preserve_holiday_and_lunar_pixels(void)

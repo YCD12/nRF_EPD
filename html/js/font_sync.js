@@ -40,7 +40,7 @@
   async function ensure(client, requests, options = {}) {
     const check = options.assertCurrent || noop, progress = options.progress || noop;
     const pending = requests.filter(request => request.text);
-    if (!pending.length) return { changed: false, added: [] };
+    if (!pending.length && !options.validateFonts) return { changed: false, added: [] };
     check(); progress('正在检查设备字库…');
     const status = store.parseStatus(await client.status()); check();
     if (status.code !== 0) throw new Error('请先安装有效的设备资源，再保存含文字的标注');
@@ -53,8 +53,18 @@
     catch (error) { throw new Error(`设备字库读取失败，请先修复字体资源：${error.message}`); }
     check();
     const currentFonts = builder.decodeFonts(original.payload);
-    const missing = fonts.gatherMissing(currentFonts, pending);
-    if (!missing.length) return { changed: false, added: [] };
+    options.validateFonts?.(currentFonts);
+    const assertFontPackageCurrent = async expected => {
+      const header = store.parseHeader(await client.readRange(partition.offset, 32), partition); check();
+      if (header.revision !== expected.revision || header.crc !== expected.crc || header.length !== expected.payload.length)
+        throw new Error('设备字库已变化，请重新保存');
+    };
+    const missing = pending.length ? fonts.gatherMissing(currentFonts, pending) : [];
+    if (!missing.length) {
+      const result = { changed: false, added: [] };
+      if (options.validateFonts) result.assertFontPackageCurrent = () => assertFontPackageCurrent(original);
+      return result;
+    }
     if (!status.hotReload) throw new Error('当前固件不支持字体即时加载，请升级固件后重试');
     progress(`正在生成 ${missing.length} 个缺失字模…`);
     const extended = await fonts.extendFonts(currentFonts, pending, options); check();
@@ -62,9 +72,7 @@
     const next = store.parsePackage(bytes);
     // Rendering may wait for browser fonts. Verify the source is still current
     // before the first destructive Flash write.
-    const header = store.parseHeader(await client.readRange(partition.offset, 32), partition); check();
-    if (header.revision !== original.revision || header.crc !== original.crc || header.length !== original.payload.length)
-      throw new Error('生成期间设备字库已变化，请重新保存');
+    await assertFontPackageCurrent(original);
     let entered = false, wrote = false;
     // A deferred update belongs to the following TODO transaction. Keep its
     // prior package until that transaction either applies or restores both.
@@ -104,7 +112,9 @@
       }
       if (options.deferApply) {
         progress('字模已提交，继续保存待办…');
-        return { changed: true, added: extended.added, deferred: true, rollback };
+        const result = { changed: true, added: extended.added, deferred: true, rollback };
+        if (options.validateFonts) result.assertFontPackageCurrent = () => assertFontPackageCurrent(next);
+        return result;
       }
       progress('字模已提交，正在加载…');
       await client.leave(); check();

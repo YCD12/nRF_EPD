@@ -347,6 +347,7 @@
         }
         function todoPane(c) {
             const s = c.style;
+            const full = runtime.mode === 5;
             slot = todo.fontSlot ?? (todo.fontSize > 12 || todo.fontBold || todo.fontItalic ? 3 : todo.fontSize === 9 ? 0 : 1);
             if (!fonts[slot])
                 slot = todo.fontSize === 9 ? 0 : 1;
@@ -354,33 +355,58 @@
             bg = c.background;
             transparent = true;
             const m = metrics(), extended = todo.fontSize > 12 || todo.fontBold || todo.fontItalic || m.height > 16;
-            if (!chosen.items.length) {
-                slot = c.fonts[0];
-                text(c.text[0], c.x, c.y + s.empty_baseline);
-                return;
-            }
-            const height = trunc(c.height / (todo.limit || 5)), first = extended ? m.ascent + s.text_top : s.baseline, step = extended ? m.height + s.line_gap : s.line_step, desc = Math.max(m.height - m.ascent, -m.y), two = s.max_lines > 1 && height >= (extended ? 2 * m.height + s.two_line_padding : s.legacy_two_line + desc), x = c.x + s.text_inset + (extended ? Math.max(0, -m.x) : 0), available = c.x + c.width - x;
-            function line(str, last) { if (width(str, true).right <= available)
+            function line(str, available, last) { if (width(str, true).right <= available)
                 return [str, '']; let dots = last ? c.text[2] : ''; while (dots && width(dots, true).right > available)
                 dots = [...dots].slice(1).join(''); let part = ''; for (const char of str) {
                 if (width(part + char + dots, true).right > available)
                     break;
                 part += char;
             } return [part + dots, str.slice(part.length)]; }
-            chosen.items.forEach((item, row) => { const y = c.y + row * height; clip = [c.x, y, c.x + c.width, y + height]; const markerY = y + (extended ? s.text_top + trunc((m.height - s.marker_size) / 2) : s.marker_y), color = item.phase === 'active' ? s.active_color : item.phase === 'expired' ? s.expired_color : c.foreground; if (item.resident && s.resident_fill)
-                rect(c.x, markerY, s.marker_size, s.marker_size, color);
-            else
-                outline(c.x, markerY, s.marker_size, s.marker_size, color); let str = item.text; for (let n = 0; n < (two ? 2 : 1); n++) {
-                const [shown, rest] = line(str, !two || n === 1), baseline = y + first + n * step;
-                text(shown, x, baseline);
-                if (item.phase === 'expired' && s.strike) {
-                    const e = width(shown, true);
-                    rect(Math.max(c.x, x + e.left), baseline - trunc(m.ascent / s.strike_divisor), Math.min(c.x + c.width, x + e.right) - Math.max(c.x, x + e.left), s.strike_width, s.text_color);
+            if (!chosen.items.length) {
+                slot = c.fonts[0];
+                const centered = full && c.height >= 80;
+                const inset = centered ? Math.max(0, trunc((c.width - width(c.text[0], true).right) / 2)) : 0;
+                const [shown] = line(c.text[0], c.width - inset, true);
+                text(shown, c.x + inset, c.y + (centered ? trunc(c.height / 2) : s.empty_baseline));
+                return;
+            }
+            const { columns, columnWidth, gutter, height, first, step, markerY, twoLines } =
+                model.todoRowGeometry(c, m, extended, todo.limit || 5, full, chosen.items.length);
+            const inset = s.text_inset + (extended ? Math.max(0, -m.x) : 0), available = columnWidth - inset;
+            chosen.items.forEach((item, index) => {
+                const left = c.x + (index % columns) * (columnWidth + gutter);
+                const y = c.y + trunc(index / columns) * height, mark = y + markerY, size = s.marker_size;
+                const right = left + columnWidth, x = left + inset;
+                clip = [left, y, right, y + height];
+                const active = item.phase === 'active', expired = item.phase === 'expired';
+                const ink = c.foreground, color = active ? s.active_color : expired ? s.expired_color : ink;
+                if (item.resident && s.resident_fill) {
+                    rect(left, mark, size, size, ink);
+                } else {
+                    outline(left, mark, size, size, color);
+                    if (active && size > 3) {
+                        outline(left + 1, mark + 1, size - 2, size - 2, color);
+                    } else if (expired && size >= 7) {
+                        const inset = trunc(size / 3);
+                        rect(left + inset, mark + trunc(size / 2) - 1, size - 2 * inset, 2, color);
+                    }
                 }
-                str = rest;
-                if (!str)
-                    break;
-            } });
+                let str = item.text;
+                for (let n = 0; n < (twoLines ? 2 : 1); n++) {
+                    const [shown, rest] = line(str, available, !twoLines || n === 1), baseline = y + first + n * step;
+                    text(shown, x, baseline);
+                    if (expired && s.strike) {
+                        const e = width(shown, true);
+                        const start = Math.max(left, x + e.left), end = Math.min(right, x + e.right);
+                        rect(start, baseline - trunc(m.ascent / s.strike_divisor), end - start, s.strike_width, s.text_color);
+                    }
+                    str = rest;
+                    if (!str)
+                        break;
+                }
+                if (columns === 2 && index + 2 < chosen.items.length)
+                    rect(left, y + height - 1, columnWidth, 1, ink);
+            });
         }
         for (const c of ui.components) {
             if (!(c.modes & (1 << ((runtime.mode ?? 4) - 1))) || (c.flags & 1) || (c.flags & 2) && !(year === 2025 && month === 1) || (c.flags & 4) && !jq.days || (c.flags & 8) && jq.days)

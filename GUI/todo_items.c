@@ -8,12 +8,13 @@
 #include "resource_store.h"
 #include "font_geometry.h"
 
-/* No text buffer in persistent RAM: 416 bytes of scheduling metadata for the
- * maximum list. An individual 80-byte record lives on the main-loop stack.
+/* No text buffer in persistent RAM. Keep one byte per record for display order
+ * so the timer and paged renderer can walk the list without sorting.
  */
 typedef struct { uint32_t id, start, end; } todo_metadata_t;
 static todo_metadata_t m_items[TODO_ITEMS_MAX_RECORDS];
 static uint8_t m_flags[TODO_ITEMS_MAX_RECORDS];
+static uint8_t m_order[TODO_ITEMS_MAX_RECORDS];
 static uint8_t m_count;
 static uint8_t m_limit = TODO_ITEMS_DEFAULT_LIMIT;
 static uint8_t m_font_size = TODO_ITEMS_DEFAULT_FONT_SIZE;
@@ -112,6 +113,16 @@ static bool record_valid(const uint8_t *raw)
     return bytes_zero(raw + 14U + length, TODO_ITEMS_RECORD_SIZE - 14U - length);
 }
 
+static bool item_before(uint8_t a, uint8_t b)
+{
+    bool a_permanent = (m_flags[a] & TODO_ITEM_PERMANENT) != 0U;
+    bool b_permanent = (m_flags[b] & TODO_ITEM_PERMANENT) != 0U;
+    if (a_permanent != b_permanent) return a_permanent;
+    if (m_items[a].start != m_items[b].start) return m_items[a].start < m_items[b].start;
+    if (m_items[a].end != m_items[b].end) return m_items[a].end < m_items[b].end;
+    return m_items[a].id < m_items[b].id;
+}
+
 void todo_items_invalidate(void) { m_snapshot_valid = false; }
 
 void todo_items_reset(void)
@@ -197,6 +208,12 @@ bool todo_items_init(void)
         m_items[i].start = get_u32(raw + 4U);
         m_items[i].end = get_u32(raw + 8U);
         m_flags[i] = raw[12];
+        uint8_t at = (uint8_t)i;
+        while (at > 0U && item_before((uint8_t)i, m_order[at - 1U])) {
+            m_order[at] = m_order[at - 1U];
+            at--;
+        }
+        m_order[at] = (uint8_t)i;
     }
     m_limit = header[8];
     m_font_size = header[9];
@@ -243,16 +260,6 @@ bool todo_items_read(uint8_t index, todo_item_t *item)
     return true;
 }
 
-static bool item_before(uint8_t a, uint8_t b)
-{
-    bool a_permanent = (m_flags[a] & TODO_ITEM_PERMANENT) != 0U;
-    bool b_permanent = (m_flags[b] & TODO_ITEM_PERMANENT) != 0U;
-    if (a_permanent != b_permanent) return a_permanent;
-    if (m_items[a].start != m_items[b].start) return m_items[a].start < m_items[b].start;
-    if (m_items[a].end != m_items[b].end) return m_items[a].end < m_items[b].end;
-    return m_items[a].id < m_items[b].id;
-}
-
 todo_phase_t todo_items_phase(uint8_t index, uint32_t now)
 {
     if (!m_ready || index >= m_count || (m_flags[index] & TODO_ITEM_COMPLETED) != 0U)
@@ -296,22 +303,15 @@ bool todo_items_select(uint32_t now, todo_selection_t *selection)
     if (!m_ready) return false;
     selection->daily_count = todo_items_daily_count(now);
     for (uint8_t i = 0U; i < m_count; i++) {
-        uint8_t insert;
-        todo_phase_t phase = todo_items_phase(i, now);
+        uint8_t index = m_order[i];
+        todo_phase_t phase = todo_items_phase(index, now);
         if (phase == TODO_PHASE_HIDDEN) continue;
         selection->active_count++;
-        insert = selection->count;
-        while (insert > 0U && item_before(i, selection->index[insert - 1U])) insert--;
-        if (insert >= m_limit) continue;
-        if (selection->count < m_limit) selection->count++;
-        for (uint8_t j = (uint8_t)(selection->count - 1U); j > insert; j--) {
-            selection->index[j] = selection->index[j - 1U];
-            selection->id[j] = selection->id[j - 1U];
-            selection->phase[j] = selection->phase[j - 1U];
-        }
-        selection->index[insert] = i;
-        selection->id[insert] = m_items[i].id;
-        selection->phase[insert] = (uint8_t)phase;
+        if (selection->count >= m_limit) continue;
+        uint8_t row = selection->count++;
+        selection->index[row] = index;
+        selection->id[row] = m_items[index].id;
+        selection->phase[row] = (uint8_t)phase;
     }
     selection->queued_count = (uint8_t)(selection->active_count - selection->count);
     return true;
