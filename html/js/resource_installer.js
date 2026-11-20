@@ -221,6 +221,8 @@
   }
 
   function requireNewFirmware() {
+    if (typeof root.deviceSupports === 'function' && !root.deviceSupports(5))
+      throw new Error('当前设备不支持外置资源读写。');
     const version = typeof appVersion !== 'undefined' ? appVersion : undefined;
     if (!root.EpdFirmwarePolicy?.isNewFirmware?.(version))
       throw new Error('设备固件不支持新版网页，或版本尚未确认，请重新连接或使用旧版网页。');
@@ -235,7 +237,7 @@
   }
 
   function controls() {
-    const connected = !!client;
+    const connected = !!client && (typeof root.deviceSupports !== 'function' || root.deviceSupports(5));
     const busy = running || !!root.DeviceOperations?.current || !!root.ExternalResourceEditor?.busy();
     $('externalResourceInstall').disabled = busy || !connected || !bundle;
     $('externalResourceRefresh').disabled = busy || !connected;
@@ -327,7 +329,6 @@
     if (readbackData) { readbackData.stale = true; renderReadback(); }
     if (deviceSnapshot) { deviceSnapshot.stale = true; renderUsage(); renderVersions(); }
   }
-
   function markCalendarChanged(id) {
     if (id === 0 || id === 1 || id === 5) root.ChinaHolidayUI?.invalidateDeviceTable?.();
   }

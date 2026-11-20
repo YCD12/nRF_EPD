@@ -1,10 +1,13 @@
 #include <stdint.h>
+#include <stdbool.h>
 
 uint32_t app_uptime_seconds(void);
 uint32_t timestamp(void);
 void set_timestamp(uint32_t timestamp);
 void sleep_mode_enter(void);
 void app_feed_wdt(void);
+/* Lite only; stops accepting new writes while persistent state drains. */
+bool app_shutdown_pending(void);
 #ifndef BLE_LOG_REDIRECT_ALL_NRF_LOG
 #define BLE_LOG_REDIRECT_ALL_NRF_LOG 0
 #endif

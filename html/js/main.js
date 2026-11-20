@@ -51,6 +51,7 @@ function rebindResourceInstaller() {
   if (!window.ExternalResourceInstaller || typeof window.ExternalResourceInstaller.bind !== 'function') return false;
   if (!gattServer || !gattServer.connected || !epdCharacteristic) return false;
   if (!EpdFirmwarePolicy.isNewFirmware(appVersion)) return false;
+  if (!deviceSupports(5)) return false;
   try {
     window.ExternalResourceInstaller.bind(epdCharacteristic);
     return true;
@@ -119,8 +120,282 @@ let modeToken = 0;
 let displayWaiter = null;
 let displayToken = 0;
 let lastDeviceConfig = null;
+let deviceCapabilities = 0;
+let deviceCapabilitiesKnown = false;
+let deviceTimeStatus = null;
 let legacyConfigDirty = false;
 let configReadWaiter = null;
+let broadcastWaiter = null;
+let broadcastToken = 0;
+let holidayWaiter = null;
+let holidayToken = 0;
+
+function holidayCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function holidayCrc16(bytes) {
+  let crc = 0xffff;
+  for (const byte of bytes) {
+    crc ^= byte << 8;
+    for (let i = 0; i < 8; i++) crc = ((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0)) & 65535;
+  }
+  return crc;
+}
+function encodeHolidayTable(value, minimum, maximum) {
+  const year = value?.year;
+  if (!Number.isInteger(year) || year < minimum || year > maximum || !Array.isArray(value.days) || value.days.length > 366)
+    throw new Error(`年度表须为 ${minimum}–${maximum} 年，最多 366 条`);
+  const start = Date.UTC(year, 0, 1);
+  const entries = value.days.map(item => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date) || typeof item.work !== 'boolean') throw new Error('日期须为 YYYY-MM-DD，work 须为布尔值');
+    const date = new Date(item.date + 'T00:00:00Z');
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== item.date || date.getUTCFullYear() !== year)
+      throw new Error('年度表包含无效或跨年日期');
+    return { day: 1 + (date.getTime() - start) / 86400000, work: item.work };
+  }).sort((a, b) => a.day - b.day);
+  if (entries.some((entry, i) => i && entry.day === entries[i - 1].day)) throw new Error('年度表包含重复日期');
+  const bytes = new Uint8Array(16 + 2 * entries.length), view = new DataView(bytes.buffer);
+  bytes.set([72, 79, 76, 49, 1, 0]);
+  view.setUint16(6, year, true); view.setUint16(8, entries.length, true); view.setUint16(10, bytes.length, true);
+  entries.forEach((entry, i) => view.setUint16(16 + 2 * i, entry.day | (entry.work ? 512 : 0), true));
+  view.setUint32(12, holidayCrc32(bytes.subarray(16)), true);
+  return bytes;
+}
+async function holidayRequest(op, payload, token, owner, timeoutMs = op === 4 ? 30000 : 5000) {
+  const generation = connectionGeneration;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (generation !== connectionGeneration) throw new Error('连接已更换，请重新读取年度表');
+    const waiter = { generation, op, token,
+      offset: op === 0 && payload.length === 2 ? payload[0] | payload[1] << 8 : null,
+      received: op === 3 ? (payload[0] | payload[1] << 8) + payload[2] : null };
+    waiter.promise = new Promise(resolve => { waiter.resolve = resolve; });
+    holidayWaiter = waiter;
+    try {
+      if (!await write(0x27, [op, 3, 1, token, ...payload], true, true, true, owner)) throw new Error('年度表请求发送失败');
+      const response = await withTimeout(waiter.promise, timeoutMs, '年度表回复超时');
+      if (!response) throw new Error('年度表连接已断开');
+      if (response[4] === 2 && attempt < 2) { await new Promise(resolve => setTimeout(resolve, 250)); continue; }
+      if (response[4]) throw new Error(`年度表请求失败（状态 ${response[4]}）`);
+      return response;
+    } catch (error) {
+      if (attempt === 2 || !String(error.message).includes('超时')) throw error;
+    } finally {
+      if (holidayWaiter === waiter) holidayWaiter = null;
+    }
+  }
+  throw new Error('年度表请求失败');
+}
+function nextHolidayToken() { return (holidayToken = holidayToken % 255 + 1); }
+async function loadHolidayStatus(owner, timeoutMs) {
+  const response = await holidayRequest(0, [], nextHolidayToken(), owner, timeoutMs);
+  if (response.length !== 20) throw new Error('年度表状态长度错误');
+  const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
+  const state = { min: view.getUint16(5, true), max: view.getUint16(7, true), year: view.getUint16(9, true),
+    length: view.getUint16(11, true), crc: view.getUint32(13, true) };
+  const element = document.getElementById('liteHolidayState');
+  if (element) element.textContent = `可更新 ${state.min}–${state.max} 年；${state.length ? `已保存 ${state.year} 年覆盖表` : '使用内置年度表'}。`;
+  return state;
+}
+async function readHolidayTable(state, owner) {
+  if (!state.length) return null;
+  if (state.length < 16 || state.length > 748) throw new Error('年度表长度超出设备协议上限');
+  const bytes = new Uint8Array(state.length), token = nextHolidayToken();
+  for (let offset = 0; offset < bytes.length;) {
+    const response = await holidayRequest(0, [offset & 255, offset >> 8], token, owner);
+    if (response.length <= 9 || response.length > 20 || (response[5] | response[6] << 8) !== offset ||
+        (response[7] | response[8] << 8) !== bytes.length || offset + response.length - 9 > bytes.length)
+      throw new Error('年度表回读分块不一致');
+    bytes.set(response.subarray(9), offset); offset += response.length - 9;
+  }
+  if (holidayCrc32(bytes) !== state.crc) throw new Error('年度表回读 CRC 不一致');
+  return bytes;
+}
+function decodeHolidayTable(bytes, minimum, maximum) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const year = view.getUint16(6, true), days = [];
+  if (bytes.length < 16 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'HOL1' || bytes[4] !== 1 || bytes[5] ||
+      view.getUint16(10, true) !== bytes.length || 16 + view.getUint16(8, true) * 2 !== bytes.length ||
+      view.getUint32(12, true) !== holidayCrc32(bytes.subarray(16))) throw new Error('年度表格式错误');
+  for (let i = 16; i < bytes.length; i += 2) {
+    const entry = view.getUint16(i, true);
+    days.push({ date: new Date(Date.UTC(year, 0, entry & 511)).toISOString().slice(0, 10), work: !!(entry & 512) });
+  }
+  const value = { year, days }, encoded = encodeHolidayTable(value, minimum, maximum);
+  if (encoded.some((byte, i) => byte !== bytes[i])) throw new Error('年度表条目或顺序错误');
+  return value;
+}
+async function downloadHolidayTable() {
+  return runDeviceOperation('holiday', async owner => {
+    const state = await loadHolidayStatus(owner), bytes = await readHolidayTable(state, owner);
+    if (!bytes) throw new Error('尚未保存覆盖表；当前使用内置年度数据');
+    const value = decodeHolidayTable(bytes, state.min, state.max);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
+    const link = document.createElement('a'); link.href = url; link.download = `holidays-${value.year}.json`;
+    link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  });
+}
+async function uploadHolidayTable() {
+  return runDeviceOperation('holiday', async owner => {
+    const file = document.getElementById('liteHolidayFile').files[0];
+    if (!file || file.size > 65536) throw new Error('请选择不超过 64 KiB 的年度表 JSON');
+    return uploadHolidayTableValue(JSON.parse(await file.text()), owner);
+  });
+}
+async function uploadHolidayTableValue(value, owner) {
+    const state = await loadHolidayStatus(owner);
+    const bytes = encodeHolidayTable(value, state.min, state.max);
+    if (state.length === bytes.length && state.crc === holidayCrc32(bytes)) {
+      const existing = await readHolidayTable(state, owner);
+      if (existing && existing.every((byte, i) => byte === bytes[i])) return { changed: false };
+    }
+    const token = nextHolidayToken(), begin = new Uint8Array(10), fields = new DataView(begin.buffer);
+    fields.setUint16(0, bytes[6] | bytes[7] << 8, true);
+    fields.setUint16(2, (bytes.length - 16) / 2, true); fields.setUint16(4, bytes.length, true);
+    fields.setUint32(6, holidayCrc32(bytes), true);
+    let committed = false;
+    try {
+      await holidayRequest(2, begin, token, owner);
+      const chunkSize = Math.max(10, Math.min(244, currentMtuValue() || 20) - 10);
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        const chunk = bytes.slice(offset, offset + chunkSize), crc = holidayCrc16(chunk);
+        const response = await holidayRequest(3, [offset & 255, offset >> 8, chunk.length, crc & 255, crc >> 8, ...chunk], token, owner);
+        if (response.length !== 7 || (response[5] | response[6] << 8) !== offset + chunk.length) throw new Error('年度表接收偏移不一致');
+      }
+      DeviceOperations.assert(owner);
+      window.ChinaHolidayUI?.invalidateDeviceTable?.();
+      const response = await holidayRequest(4, [], token, owner);
+      if (response.length !== 13 || new DataView(response.buffer, response.byteOffset).getUint32(9, true) !== holidayCrc32(bytes))
+        throw new Error('年度表提交确认不匹配');
+      committed = true;
+      // COMMIT can schedule a synchronous UC8179 full refresh (BUSY <=30 s).
+      // Main cannot handle the next GET until it returns. Wait for that known
+      // transition without sleeping or slowing ordinary GET/chunk requests.
+      addLog('年度表已提交，正在回读核验；设备全刷时会等待刷新结束。');
+      const saved = await loadHolidayStatus(owner, 45000);
+      if (saved.length !== bytes.length || saved.crc !== holidayCrc32(bytes)) throw new Error('年度表回读不一致');
+      const readback = await readHolidayTable(saved, owner);
+      if (!readback || readback.some((byte, i) => byte !== bytes[i])) throw new Error('年度表回读内容不一致');
+      showToast('年度表已保存；图片模式保持当前画面');
+      return true;
+    } finally {
+      if (!committed) { try { await holidayRequest(5, [], token, owner); } catch (_) {} }
+    }
+}
+
+// One-byte firmware predates capability negotiation. Preserve its existing
+// full-client fallback; an explicitly reported zero mask means no features.
+function deviceSupports(bit) {
+  return !(deviceCapabilitiesKnown || deviceCapabilities) || !!(deviceCapabilities & (1 << bit));
+}
+
+function applyDeviceIdentity(data) {
+  if (data.byteLength !== 1 && data.byteLength < 4) throw new Error('固件版本信息长度不兼容');
+  if (data.byteLength >= 4 && data.getUint8(1) !== 1) throw new Error('固件协议代次不兼容，请更新网页');
+  appVersion = data.getUint8(0);
+  deviceCapabilitiesKnown = data.byteLength >= 4;
+  deviceCapabilities = deviceCapabilitiesKnown ? data.getUint16(2, true) : 0;
+}
+
+function deviceProfileLabel() {
+  if (!(deviceCapabilitiesKnown || deviceCapabilities)) return '旧版固件（类型未上报）';
+  return ['Full 完整版', 'Lite 精简版', '未知产品类型', '类型 3'][deviceCapabilities >>> 14];
+}
+
+function deviceOnDemandWakeSupported() {
+  return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 3 && deviceSupports(10);
+}
+
+function deviceModeSupported(mode) {
+  const bit = [1, 0, 2, 2, 3, 3][mode];
+  return Number.isInteger(mode) && mode >= 0 && mode <= 5 && deviceSupports(bit);
+}
+
+function deviceWorkspaceAvailable(id) {
+  if (!gattServer?.connected) return true; // Keep all offline editors and drafts.
+  const bit = {imageWorkspace: 1, todoWorkspace: 3, calendarWorkspace: 4, externalResources: 5}[id];
+  return bit === undefined || deviceSupports(bit);
+}
+
+function devicePacketSupported(packet) {
+  if (!packet.length) return false;
+  switch (packet[0]) {
+    case 0x22: return deviceModeSupported(packet[1]);
+    case 0x20: return packet.length < 7 || deviceModeSupported(packet[6]);
+    case 0x90: return packet.length < 13 || deviceModeSupported(packet[12]);
+    case 0x24: return deviceSupports(4);
+    case 0x26: return deviceSupports(5);
+    case 0x27: {
+      if (packet[2] === 2 && packet[1] === 1 && packet[5] === 1 && !deviceOnDemandWakeSupported()) return false;
+      const bit = {1: 11, 2: 10, 3: 9}[packet[2]];
+      return bit !== undefined && deviceSupports(bit);
+    }
+    case 0x02: case 0x03: case 0x30: case 0x31: case 0x32: return deviceSupports(1);
+    default: return true;
+  }
+}
+
+async function broadcastRequest(op, payload, owner) {
+  const waiter = { token: (broadcastToken = broadcastToken % 255 + 1), generation: connectionGeneration, op };
+  waiter.promise = new Promise(resolve => { waiter.resolve = resolve; });
+  broadcastWaiter = waiter;
+  try {
+    if (!await write(0x27, [op, 2, 1, waiter.token, ...payload], true, true, true, owner))
+      throw new Error('广播设置请求发送失败');
+    const response = await withTimeout(waiter.promise, 30000, '广播设置确认超时');
+    if (!response || response[4]) throw new Error(`广播设置失败（状态 ${response ? response[4] : '断连'}）`);
+    return response;
+  } finally {
+    if (broadcastWaiter === waiter) broadcastWaiter = null;
+  }
+}
+
+async function loadBroadcastSettings(owner) {
+  const response = await broadcastRequest(0, [], owner);
+  if (response.length !== 16) throw new Error('广播设置回读长度错误');
+  const demandSupported = deviceOnDemandWakeSupported();
+  document.getElementById('liteBroadcastMode').value = demandSupported ? String(response[5]) : '0';
+  document.getElementById('liteBroadcastInterval').value = String((response[6] | response[7] << 8) * 0.625);
+  document.getElementById('liteWakeupPin').value = demandSupported && lastDeviceConfig?.[8] < 32 ? String(lastDeviceConfig[8]) : '';
+  document.getElementById('liteBroadcastState').textContent = !demandSupported && (response[5] || response[10])
+    ? '此产品不支持按需唤醒，请保存常驻广播设置并断开连接以应用。'
+    : response[15] ? '已保存，下一次广播时生效。' : '当前广播参数已生效。';
+}
+
+async function saveBroadcastSettings() {
+  return runDeviceOperation('broadcast', async owner => {
+    const mode = Number(document.getElementById('liteBroadcastMode').value);
+    if (!Number.isInteger(mode) || mode < 0 || mode > 1) throw new Error('广播模式无效');
+    if (mode === 1 && !deviceOnDemandWakeSupported()) throw new Error('按需唤醒仅支持产品类型 3');
+    const ms = Number(document.getElementById('liteBroadcastInterval').value);
+    const interval = Math.round(ms / 0.625);
+    if (!Number.isFinite(ms) || interval < 32 || interval > 16384) throw new Error('广播间隔须为 20–10240 毫秒');
+    if (mode === 1) {
+      const text = document.getElementById('liteWakeupPin').value.trim();
+      const pin = Number(text);
+      if (!text || !Number.isInteger(pin) || pin < 0 || pin > 31 || (pin >= 12 && pin <= 15))
+        throw new Error('请填写有效唤醒 GPIO，避开 P0.12–P0.15');
+      const config = await readMigrationConfig(owner);
+      if ([...config.slice(0, 7), config[9], config[10]].includes(pin)) throw new Error('唤醒 GPIO 与屏幕或 LED 引脚冲突');
+      if (config[8] !== pin) {
+        config[8] = pin;
+        if (!await write(EpdCmd.SET_CONFIG, config, true, true, true, owner)) throw new Error('唤醒 GPIO 保存失败');
+        const saved = await readMigrationConfig(owner);
+        if (saved[8] !== pin) throw new Error('唤醒 GPIO 回读不一致');
+      }
+    }
+    const response = await broadcastRequest(1, [mode, interval & 255, interval >> 8, 1, 0], owner);
+    if (response.length !== 14) throw new Error('广播提交确认长度错误');
+    await loadBroadcastSettings(owner);
+    showToast('广播设置已保存，断开连接后应用');
+    return true;
+  });
+}
 let configReadToken = 0;
 let migrationExport = null;
 let imageLoadToken = 0;
@@ -165,8 +440,8 @@ async function runDeviceOperation(kind, action, parent = null) {
 }
 
 // APP版本号 (便于调试)
-const APP_VERSION = '2.3.10';
-const APP_BUILD_DATE = '2026-11-17';
+const APP_VERSION = '2.3.12';
+const APP_BUILD_DATE = '2026-11-18';
 const EPD_DEVICE_NAME_PREFIX = 'NRF_EPD';
 const SCAN_DURATION_MS = 5000;
 const LOG_CONSOLE_STORAGE_KEY = 'epd_log_to_console';
@@ -287,10 +562,13 @@ async function exportMigrationOperation(owner) {
     checkConnection();
     const config = await readMigrationConfig(owner);
     checkConnection();
-    if (!window.CalendarAnnotations || !await window.CalendarAnnotations.loadFromDevice(owner))
-      throw new Error('标注读取失败，未生成迁移备份');
-    checkConnection();
-    const annotations = window.CalendarAnnotations.pack();
+    let annotations = Uint8Array.from([65,78,78,79,1,16,0,0,0,0,0,0,0,0,0,0]);
+    if (deviceSupports(4)) {
+      if (!window.CalendarAnnotations || !await window.CalendarAnnotations.loadFromDevice(owner))
+        throw new Error('标注读取失败，未生成迁移备份');
+      checkConnection();
+      annotations = window.CalendarAnnotations.pack();
+    }
     const bundle = {
       format: 'EPD-MIG1',
       exported_at: new Date().toISOString(),
@@ -337,6 +615,10 @@ function resetVariables() {
   if (window.ExternalResourceInstaller) window.ExternalResourceInstaller.disconnect();
   if (configReadWaiter) configReadWaiter.resolve(null);
   configReadWaiter = null;
+  if (broadcastWaiter) broadcastWaiter.resolve(null);
+  broadcastWaiter = null;
+  if (holidayWaiter) holidayWaiter.resolve(null);
+  holidayWaiter = null;
   if (initWaiter) initWaiter.resolve(false);
   initWaiter = null;
   if (modeWaiter) modeWaiter.resolve(false);
@@ -353,6 +635,9 @@ function resetVariables() {
   epdService = null;
   epdCharacteristic = null;
   appVersion = null;
+  deviceCapabilities = 0;
+  deviceCapabilitiesKnown = false;
+  deviceTimeStatus = null;
   lastDeviceConfig = null;
   legacyConfigDirty = false;
   const status = document.getElementById('status');
@@ -366,8 +651,9 @@ function formatVoltageDisplay(voltageMv) {
 
 function updateFirmwareVersionDisplay(version = null) {
   const firmwareVersion = document.getElementById('firmwareVersion');
-  if (!firmwareVersion) return;
-  firmwareVersion.innerText = typeof version === 'number' ? `0x${version.toString(16)}` : '—';
+  if (firmwareVersion) firmwareVersion.innerText = typeof version === 'number' ? `0x${version.toString(16)}` : '—';
+  const profile = document.getElementById('firmwareProfile');
+  if (profile) profile.innerText = typeof version === 'number' ? deviceProfileLabel() : '—';
 }
 
 function updateBatteryVoltageDisplay(voltageMv = null, fallbackText = '—') {
@@ -447,6 +733,10 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
       return false;
     }
     if (payload === null) payload = makePayload(data());
+    if (!devicePacketSupported(payload)) {
+      addLog('当前设备不支持此功能，命令未发送。');
+      return false;
+    }
     let waiter = null;
     let modeReply = null;
     let displayReply = null;
@@ -576,6 +866,10 @@ async function sendTimeCommand(mode, modeName) {
 }
 
 async function sendModeOperation(mode, modeName, owner) {
+  if (!deviceModeSupported(mode)) {
+    addLog(`当前设备不支持${modeName}，命令未发送。`);
+    return false;
+  }
   if (!EpdFirmwarePolicy.isNewFirmware(appVersion)) {
     addLog(`${modeName}需要固件 0x${NEW_WEB_MIN_FIRMWARE_VERSION.toString(16).toUpperCase()} 或更高，请使用对应网页`);
     return false;
@@ -986,6 +1280,18 @@ function downloadDataArray() {
   URL.revokeObjectURL(link.href);
 }
 
+function updateModeButtons(disabled = false) {
+  for (const [id, mode] of [['calendarmodebutton', 1], ['clockmodebutton', 2],
+       ['legacyclockbutton', 3], ['todocalendarmodebutton', 4], ['todofullmodebutton', 5]]) {
+    const button = document.getElementById(id);
+    if (!button) continue;
+    const modelOk = mode !== 3 || ['06', '07'].includes(document.getElementById('epddriver')?.value);
+    const supported = deviceModeSupported(mode) && modelOk;
+    button.disabled = !!disabled || !supported || (mode >= 4 && !EpdFirmwarePolicy.isNewFirmware(appVersion));
+    button.style.display = supported ? (mode === 3 ? 'inline-block' : '') : 'none';
+  }
+}
+
 function updateButtonStatus(forceDisabled = false) {
   const connected = !!(gattServer != null && gattServer.connected);
   window.ChinaHolidayUI?.updateConnection({
@@ -1011,11 +1317,49 @@ function updateButtonStatus(forceDisabled = false) {
   const dfu = document.getElementById('openDfuPageButton');
   if (dfu) dfu.disabled = !WEB_DFU_ENABLED || !!(forceDisabled || isConnecting || DeviceOperations.current);
   for (const button of document.querySelectorAll('[data-device-operation]')) button.disabled = !!status;
-  for (const id of ['todocalendarmodebutton', 'todofullmodebutton']) {
-    const todo = document.getElementById(id);
-    if (todo) todo.disabled = !!status || !EpdFirmwarePolicy.isNewFirmware(appVersion);
-  }
+  for (const button of document.querySelectorAll('[data-device-capability]'))
+    button.disabled = !!status || !deviceSupports(Number(button.dataset.deviceCapability));
   if (window.TodoCalendar?.controls) window.TodoCalendar.controls(forceDisabled);
+  updateModeButtons(!!status);
+  updateFirmwareVersionDisplay(appVersion);
+  const lite = gattServer?.connected && (deviceCapabilities >>> 14) === 1;
+  const modeHint = document.getElementById('quickStartModeHint');
+  if (modeHint) modeHint.textContent = lite
+    ? '精简版支持日历和图片：选择日历模式，或在图片工作台创作后发送。'
+    : '在「设备控制」选择日历、时钟或待办布局，设备会按所选模式刷新屏幕。';
+  const storageHint = document.getElementById('quickStartStorageHint');
+  if (storageHint) storageHint.textContent = lite
+    ? '精简版使用内置字体与固定布局；年度节假日表和蓝牙广播可在「设备连接」设置。'
+    : '设备离线时仍会按已同步的内容刷新；外置 Flash 中的日历、布局和字模可在「设备资源」工作区更新。';
+  const broadcast = document.getElementById('liteBroadcastSettings');
+  if (broadcast) broadcast.hidden = !(deviceCapabilities & (1 << 10));
+  const demandSupported = deviceOnDemandWakeSupported();
+  const demandOption = document.getElementById('liteOnDemandOption');
+  if (demandOption) demandOption.hidden = demandOption.disabled = !demandSupported;
+  const broadcastMode = document.getElementById('liteBroadcastMode');
+  if (broadcastMode) {
+    if (!demandSupported) broadcastMode.value = '0';
+    broadcastMode.disabled = !!status || !demandSupported;
+  }
+  const wakeupLabel = document.getElementById('liteWakeupPinLabel');
+  if (wakeupLabel) wakeupLabel.hidden = !demandSupported;
+  const wakeupPin = document.getElementById('liteWakeupPin');
+  if (wakeupPin) {
+    wakeupPin.hidden = !demandSupported;
+    wakeupPin.disabled = !!status || !demandSupported;
+  }
+  const broadcastHint = document.getElementById('liteBroadcastHint');
+  if (broadcastHint) broadcastHint.textContent = demandSupported
+    ? '间隔越长，发现设备通常越慢。按需模式需要已接好的唤醒按键，GPIO 高电平唤醒；窗口结束后须按键才能再次连接。设置在下一次广播时生效。'
+    : '间隔越长，发现设备通常越慢。设置在下一次广播时生效。';
+  const saveBroadcast = document.getElementById('saveBroadcastButton');
+  if (saveBroadcast) saveBroadcast.disabled = !!status;
+  const holiday = document.getElementById('liteHolidaySettings');
+  if (holiday) holiday.hidden = !(deviceCapabilities & (1 << 9));
+  for (const id of ['uploadHolidayButton', 'downloadHolidayButton']) {
+    const button = document.getElementById(id);
+    if (button) button.disabled = !!status;
+  }
   if (window.ConsoleUI && typeof window.ConsoleUI.updateConnection === 'function') {
     window.ConsoleUI.updateConnection({
       connected,
@@ -1029,6 +1373,7 @@ function updateButtonStatus(forceDisabled = false) {
 
 function disconnect() {
   const isInternalRetryDisconnect = internalDisconnectInProgress || Date.now() < internalDisconnectSuppressUntil;
+  const supportsIdleDisconnect = !!(deviceCapabilities & (1 << 13));
   resetVariables();
   updateButtonStatus();
   updateBatteryVoltageDisplay(null);
@@ -1036,7 +1381,10 @@ function disconnect() {
   if (!isInternalRetryDisconnect) {
     clearLogOnNextSuccessfulConnect = true;
     lastWeekStartSent = null;
-    addLog('已断开连接.');
+    addLog(supportsIdleDisconnect
+      ? '设备已断开；支持空闲省电断连，继续操作请点击“重新连接”。'
+      : '已断开连接.');
+    if (supportsIdleDisconnect) setStatus('设备已断开，请点击“重新连接”继续操作。');
   }
   document.getElementById("connectbutton").innerHTML = '连接';
 
@@ -1522,6 +1870,23 @@ async function reConnect() {
 
 function handleNotify(value) {
   const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (data[0] === 0xad) {
+    if (data.length >= 5 && data[2] === 2 && broadcastWaiter &&
+        broadcastWaiter.generation === connectionGeneration && broadcastWaiter.token === data[3] &&
+        broadcastWaiter.op === data[1]) broadcastWaiter.resolve(Uint8Array.from(data));
+    if (data.length >= 5 && data[2] === 3 && holidayWaiter &&
+        holidayWaiter.generation === connectionGeneration && holidayWaiter.token === data[3] &&
+        holidayWaiter.op === data[1]) {
+      /* A delayed retry ACK may share a session token with the next DATA/GET.
+       * Its offset must match before it can resolve that next request. */
+      if (!data[4] && holidayWaiter.offset != null &&
+          (data.length < 9 || (data[5] | data[6] << 8) !== holidayWaiter.offset)) return;
+      if (!data[4] && holidayWaiter.received != null &&
+          (data.length !== 7 || (data[5] | data[6] << 8) < holidayWaiter.received)) return;
+      holidayWaiter.resolve(Uint8Array.from(data));
+    }
+    return;
+  }
 
   if (window.ExternalResourceInstaller && window.ExternalResourceInstaller.notification(data)) return;
 
@@ -1530,7 +1895,7 @@ function handleNotify(value) {
         configReadWaiter.token === data[1]) {
       const config = data[2] === 0 ? Uint8Array.from(data.slice(3)) : null;
       if (config) lastDeviceConfig = Uint8Array.from(config);
-      if (config) applyDriverCodeFromConfig(config);
+      if (config) { applyDriverCodeFromConfig(config); updateButtonStatus(); }
       configReadWaiter.resolve(config);
     }
     return;
@@ -1578,8 +1943,8 @@ function handleNotify(value) {
       window.CalendarAnnotations.handleNotification(value);
     } else if (data[1] === 2) {
       const revision = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(4, true);
-      addLog(data[2] === 0 ? `配置已写入外置 Flash（revision ${revision}）` :
-             `配置写入外置 Flash 失败（状态 ${data[2]}）`);
+      addLog(data[2] === 0 ? `配置已写入设备存储（revision ${revision}）` :
+             `配置写入设备存储失败（状态 ${data[2]}）`);
     }
     return;
   }
@@ -1614,6 +1979,23 @@ function handleNotify(value) {
     const t = parseInt(msg.substring(2), 10) + new Date().getTimezoneOffset() * 60;
     addLog(`远端时间: ${new Date(t * 1000).toLocaleString()}`);
     addLog(`本地时间: ${new Date().toLocaleString()}`);
+    return;
+  }
+
+  // 显式 opcode 优先于 14 B 配置兜底；未知版本不能污染配置缓存。
+  if (data[0] === 0xac) {
+    if (data.length !== 20 || data[1] > 2 || data[8] !== 1) return;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const generation = view.getUint16(10, true);
+    if (deviceTimeStatus && ((generation - deviceTimeStatus.generation) & 0xffff) > 0x7fff) return;
+    deviceTimeStatus = { state: data[1], needsSync: !!data[2], hasDate: !!data[3],
+      lastDate: view.getUint32(4, true), generation, token: data[12] };
+    if (deviceTimeStatus.needsSync) {
+      addLog('设备需要校时：最后日期不代表当前日期；图片画面保持不变。');
+      showToast('设备需要校时，校时后恢复日历自动跨日', 4500);
+    } else {
+      addLog('设备时间有效，日历可自动跨日。');
+    }
     return;
   }
 
@@ -1663,17 +2045,8 @@ function handleNotify(value) {
       addLog(`📐 屏幕尺寸: ${sizeInfo}`);
       addLog(`🎨 颜色模式: ${colorModeText}`);
 
-      // 检测是否为UC8179 7.5寸屏幕 (驱动码06或07)，显示全屏时钟按钮
-      const legacyClockBtn = document.getElementById('legacyclockbutton');
-      if (legacyClockBtn) {
-        if (driverCode === '06' || driverCode === '07') {
-          legacyClockBtn.style.display = 'inline-block';
-          addLog('🕐 检测到UC8179，已启用全屏时钟按钮');
-        } else {
-          legacyClockBtn.style.display = 'none';
-        }
-      }
     }
+    updateButtonStatus();
   } else {
     addLog(msg, '⇓');
   }
@@ -1819,8 +2192,9 @@ async function connect() {
     try {
       const versionCharacteristic = await epdService.getCharacteristic('62750003-d828-918d-fb46-b6c11c675aec');
       const versionData = await versionCharacteristic.readValue();
-      appVersion = versionData.getUint8(0);
+      applyDeviceIdentity(versionData);
       updateFirmwareVersionDisplay(appVersion);
+      updateButtonStatus();
       addLog(`固件版本: 0x${appVersion.toString(16)}`);
       addLog(`APP版本: v${APP_VERSION} (${APP_BUILD_DATE})`);
     } catch (e) {
@@ -1857,8 +2231,10 @@ async function connect() {
       // binds now when available and can be called again after late loading.
       rebindResourceInstaller();
 
-      // INIT 后固件会上报电压，并遵循协议连接初始化顺序。
-      if (!await write(EpdCmd.INIT, null, true, true, true, setupOperation)) {
+      // Lite reports config/MTU/voltage without powering the panel. Images
+      // still issue their explicit INIT; full and one-byte legacy keep theirs.
+      if ((deviceCapabilities >>> 14) !== 1 &&
+          !await write(EpdCmd.INIT, null, true, true, true, setupOperation)) {
         throw new Error('连接后初始化失败：INIT 命令未完成');
       }
     } catch (e) {
@@ -1868,6 +2244,10 @@ async function connect() {
 
     ensureConnected();
     const timeSynced = await syncTimeOnConnect(setupOperation);
+    if (deviceCapabilities & (1 << 11)) {
+      await write(0x27, [0, 1, 1, 1], true, true, true, setupOperation);
+      ensureConnected();
+    }
     ensureConnected();
     if (EpdFirmwarePolicy.isNewFirmware(appVersion) && !timeSynced) throw new Error('连接后自动时间同步失败');
     if (await waitForNegotiatedMtu()) {
@@ -1877,12 +2257,20 @@ async function connect() {
     }
     ensureConnected();
 
-    if (window.CalendarAnnotations && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
+    if (window.CalendarAnnotations && deviceSupports(4) && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
       await window.CalendarAnnotations.loadFromDevice(setupOperation);
       ensureConnected();
     }
-    if (window.ExternalResourceInstaller && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
+    if (window.ExternalResourceInstaller && deviceSupports(5) && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
       await window.ExternalResourceInstaller.refresh(setupOperation);
+      ensureConnected();
+    }
+    if (deviceCapabilities & (1 << 10)) {
+      await loadBroadcastSettings(setupOperation);
+      ensureConnected();
+    }
+    if (deviceCapabilities & (1 << 9)) {
+      await loadHolidayStatus(setupOperation);
       ensureConnected();
     }
 
@@ -1897,6 +2285,10 @@ async function connect() {
     }
 
     document.getElementById("connectbutton").innerHTML = '断开';
+    if (deviceCapabilities & (1 << 13)) {
+      addLog('业务空闲约 120 秒后设备会自动断开以省电；继续操作请点击“重新连接”，网页不会自动重连。');
+      setStatus('已连接；业务空闲约 120 秒后自动断开，可点击“重新连接”继续操作。');
+    }
     updateButtonStatus();
   } catch (e) {
     addLog(`连接初始化失败: ${e.message || e}`);
@@ -2230,6 +2622,7 @@ function updateDitcherOptions() {
   if (canvasSize) document.getElementById('canvasSize').value = canvasSize;
 
   updateCanvasSize(); // always update image
+  updateModeButtons(!gattServer?.connected || !!DeviceOperations.current);
 }
 
 function applyCanvasTransform(transformType) {

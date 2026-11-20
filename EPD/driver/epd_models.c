@@ -5,12 +5,20 @@
  * 新增面板时在此表登记型号；未登记的型号不会被链接，便于按产品裁剪 Flash。
  */
 #include "epd_panel.h"
+#include "epd_features.h"
 
-/* 面板实现（driver/ 目录）；新增面板时在此追加 extern 与表项。 */
+/* 面板实现（driver/ 目录）；新增面板时在此追加 extern 与表项。
+ * lite 只链接 full-refresh-only 虚表，不保留 partial 函数与 LUT。 */
+#if EPD_FEATURE_PARTIAL_REFRESH
 extern const epd_model_t epd_uc8179_750_Partial_bwr;
+#define EPD_DEFAULT_MODEL (&epd_uc8179_750_Partial_bwr)
+#else
+extern const epd_model_t epd_uc8179_750_bwr_full;
+#define EPD_DEFAULT_MODEL (&epd_uc8179_750_bwr_full)
+#endif
 
 static const epd_model_t* const epd_models[] = {
-    &epd_uc8179_750_Partial_bwr,
+    EPD_DEFAULT_MODEL,
 };
 
 #define EPD_MODEL_COUNT (sizeof(epd_models) / sizeof(epd_models[0]))

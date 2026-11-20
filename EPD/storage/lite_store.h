@@ -1,0 +1,34 @@
+#ifndef LITE_STORE_H
+#define LITE_STORE_H
+#include <stdbool.h>
+#include <stdint.h>
+#define LITE_STORE_PAGE 4096U
+#define LITE_STORE_MAX 748U
+#define LITE_STORE_TYPES 5U
+/* Aligned records: config, broadcast, date anchor, annual HOL1, format metadata.
+ * Compaction must leave room for the complete latest snapshot and slack. */
+#define LITE_STORE_SNAPSHOT_BYTES (36U + 28U + 32U + 768U + 28U)
+#define LITE_STORE_COMPACTION_SLACK 512U
+typedef char lite_store_snapshot_fits_page[
+    (16U + LITE_STORE_SNAPSHOT_BYTES + LITE_STORE_COMPACTION_SLACK <= LITE_STORE_PAGE) ? 1 : -1];
+/* main-context API. I/O returns 0=accepted, 1=busy, 2=failed. Accepted I/O
+ * completes only through lite_store_event(); source bytes stay immutable. */
+typedef struct {
+    const uint8_t *memory;
+    unsigned (*write)(uint32_t offset, const uint32_t *data, uint32_t words);
+    unsigned (*erase)(uint32_t page);
+} lite_store_io_t;
+void lite_store_init(const lite_store_io_t *io);
+bool lite_store_read(uint8_t type, void *data, uint16_t capacity,
+                     uint16_t *length, uint32_t *revision, uint32_t *crc);
+bool lite_store_write(uint8_t type, const void *data, uint16_t length);
+/* Main-only upload lease. No other write may reuse staging until release or
+ * write(type, leased_pointer, length). Never retain a view across process(). */
+uint8_t *lite_store_stage_acquire(void);
+void lite_store_stage_release(void);
+const uint8_t *lite_store_view(uint8_t type, uint16_t *length, uint32_t *revision, uint32_t *crc);
+void lite_store_process(void);
+void lite_store_event(bool success);
+bool lite_store_busy(void);
+bool lite_store_take_result(uint8_t *type, bool *success, uint32_t *revision, uint32_t *crc);
+#endif

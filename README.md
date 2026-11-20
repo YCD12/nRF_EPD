@@ -280,9 +280,35 @@ nRF_EPD/
 
 ## 固件编译与刷机
 
-当前保留原有 8 KiB 内置应用数据区域（`0x27000–0x29000`），应用区为 56 KiB（`0x19000–0x27000`）。配置、日期标注、待办及字体继续使用外置 Flash，应用已停用内部 FDS。需要更新修复后的 Bootloader 时，通过 SWD 安装配套完整 HEX；应用 OTA 仅更新应用。具体构建与升级说明见 [8 KiB 保留区说明](docs/internal-flash-8k-20261008.md)。
+Full / Lite 共用 56 KiB 应用区（`0x19000–0x27000`）和 8 KiB 内置应用数据区域（`0x27000–0x29000`），均停用 SDK FDS。Full 的配置、日期标注、待办及字体使用外置 Flash；Lite 仅保留日历 / 传图，配置、时间锚点、广播设置和年度节假日覆盖表使用内部 Flash，固定日历资源及字库随应用编译。需要更新修复后的 Bootloader 时，通过 SWD 安装配套完整 HEX；应用 OTA 仅更新应用。布局背景见 [8 KiB 保留区说明](docs/internal-flash-8k-20261008.md)，Lite 范围与验收状态见 [实施计划](docs/lite-implementation-plan-20261111.md) 和 [最新进度](docs/lite-p1-progress-20261111.md)。
 
 当前待办日期刷新修正、验证结果及 Bootloader 源码目录缺失问题见 [2026-10-10 代码复核](docs/current-code-review-20261010.md)。
+
+### Full / Lite 构建入口
+
+两种固件共用源码，通过独立脚本选择 profile，无需切换分支或手工改宏。在项目根目录的 PowerShell 中运行：
+
+Full（产品类型 0）和 Lite（1）均保持常驻可发现；Lite 可通过网页调整广播间隔。按需唤醒仅为产品类型 3 开放网页入口，当前没有类型 3 固件构建；网页暂显示“类型 3”。已有 Lite 按需配置在新固件启动时恢复常驻，Full 也不会因旧唤醒脚配置在广播超时后停播。
+
+```powershell
+# Full：清理、主机测试、编译、外置资源打包及生成合并完整 HEX
+.\build.bat build
+
+# Lite：主机测试、编译及容量报告；保留可复用的编译缓存
+.\build_lite.bat build
+```
+
+| 项目 | Full | Lite |
+| --- | --- | --- |
+| profile | `config/profiles/full.mk` | `config/profiles/lite.mk` |
+| GCC 输出目录 | `_build/` | `_build_lite/` |
+| 应用文件 | `nrf52811_xxaa.hex` / `.bin` / `.map` | `nrf52811_xxaa.hex` / `.bin` / `.map` |
+| 其他产物 | 合并完整 HEX、外置 Flash 资源包 | 应用镜像，不生成合并完整 HEX 或外置资源包 |
+| Keil 独立工程 | `Keil/EPD-nRF52.uvprojx` | `Keil/EPD-nRF52-lite.uvprojx` |
+
+日常增量编译使用 `build.bat incremental` 或 `build_lite.bat build`；需要清理时分别运行 `build.bat clean` / `build_lite.bat clean`，然后重新编译。仅运行主机测试使用 `build.bat test` 或 `build_lite.bat test`。以上编译 / 测试命令不会自动烧录。
+
+Linux / macOS / Bash 环境下使用 `./build.sh build` 或 `./build_lite.sh build`，对应的 `clean` / `test` 动作相同。`build.bat` / `build.sh` 是 Full 入口，Lite 使用独立脚本；两者输出目录互相隔离。当前已验证 GCC 双 profile 构建；Lite Keil 工程已通过生成及配置一致性检查，尚待实际编译验收。
 
 ### 方式一：Keil 编译（推荐）
 
@@ -294,7 +320,8 @@ nRF_EPD/
 
 工程文件：
 
-- `Keil/EPD-nRF52.uvprojx`：应用固件（**单 Target** `nRF52811_xxAA`）
+- `Keil/EPD-nRF52.uvprojx`：Full 应用固件（**单 Target** `nRF52811_xxAA`）
+- `Keil/EPD-nRF52-lite.uvprojx`：Lite 应用固件（**单 Target** `nRF52811_xxAA_lite`），输出至 `Keil/_build_nRF52/lite/`，不运行 Full 的打包后处理
 - `Keil/flash_softdevice.uvprojx`：SoftDevice 中转/烧录（**单 Target** `flash_softdevice`，
   可选；没有该工程时用 `build.bat flash_softdevice` 刷写）
 - `Keil/DFU-nRF52.uvprojx`：Secure DFU Bootloader
@@ -326,7 +353,7 @@ Keil 工程配套说明：
     别名到链接器 `Image$$<region>$$Base/Limit`，保证 section 迭代边界精确。
   - 因此请勿删除或重命名这两个文件；如果增加/删除 `NRF_SDH_*_OBSERVER`、
     `NRF_PWR_MGMT_HANDLER_REGISTER` 注册，需要重新验证 section 区域。
-- 应用工程 **Build/Rebuild 成功后会自动运行** `tools/keil-postbuild.bat`
+- Full 应用工程 **Build/Rebuild 成功后会自动运行** `tools/keil-postbuild.bat`
   （After Make），直接生成完整刷机与 OTA 文件，不需要再手动运行
   `build.bat ota`：
   - `_build/nrf52811_xxaa-v0x21-full.hex`（SoftDevice + Bootloader + App + Settings）
@@ -397,8 +424,7 @@ Windows 下 `build.bat build` 会先清理，再执行完整测试和编译；�
 `build.bat incremental` 保留已有目标文件，只重编译发生变化的文件。两者默认都按
 单任务编译；如需调整并行数，请设置 `BUILD_JOBS`。批处理会在最后指定并行数，
 因此命令行上的 `-jN` 不改变它（例如 `build.bat build -j8` 仍按单任务编译）。
-如果清理 `_build` 失败，`build.bat` 会先清空并复用该目录继续构建；目录本身被其他
-工具的 ACL 锁定时会打印管理员清理命令（见 FAQ 第 8 条）。
+清理会保留输出目录及日志，只移除对应 profile 的构建产物；真正的产物被占用时会报告具体路径并停止，详见 FAQ 第 8 条。
 
 主机测试需要 Python >= 3.10。Cygwin 自带的 `python3` 可能较旧，`tests/run_host_tests.sh`
 会自动选用更高版本的 Python（包括 Windows 的 `py -3`）；也可用 `HOST_PYTHON`
@@ -679,20 +705,16 @@ BLE 连接、真实墨水屏刷新、电源与低电量行为，仍然需要在�
 
 ### 8. `build.bat` 报 `_build could not be removed` / `_build` 删不掉怎么办？
 
-这是目录 ACL 问题，不是编译配置问题：`_build` 曾被其他工具（例如离线沙箱）改写过所有者
-和权限，导致当前用户能读写其中内容、却没有删除目录本身的权限。当前 `build.bat` 会自动
-清空并复用这个目录继续构建，并打印警告；构建产物不受影响。
+先看具体占用文件，不能仅凭删不掉目录就认定是 ACL 问题。例如本地网页服务持续打开的
+`.log` / `.err` 文件也会阻止删除；不需要为此修改整个目录的权限。
 
-要彻底移除这个受保护的目录，请在**管理员终端**（cmd 或 PowerShell）中于项目根目录执行：
+`build.bat clean` 和 Makefile 的 `clean` 共用 `tools/clean_build_output.py`：只删除
+`nrf52811_xxaa` 对象目录、对应镜像 / 版本化升级文件 / 构建参数戳，以及当前输出目录内的
+`host_tests` 和临时大小报告。保留输出目录本身及日志、缓存、备份等其他文件；Full 和 Lite
+输出分别清理，网页服务可以继续运行。该工具使用项目已有的 Python 环境。
 
-```bat
-takeown /f "_build" /r /d y
-icacls "_build" /grant "%USERNAME%":F
-rmdir /s /q "_build"
-```
-
-如果清空旧内容也失败，`build.bat` 会直接报错并再次打印上述命令；执行后重新运行
-`build.bat` 即可。
+如果真正的构建产物被占用，清理会短暂重试后报出具体路径并返回失败；关闭使用该产物的
+工具后重试。不会将未清除的对象文件视为清理成功，也不会自动修改 ACL 或取得所有权。
 
 ## 文档导航
 

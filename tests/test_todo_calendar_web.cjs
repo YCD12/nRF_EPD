@@ -71,6 +71,16 @@ function fixture({ dom = false, storage = new Map(), installer = {}, connected =
 }
 
 const start = 1791187200;
+test('lite capability disables TODO device controls and rejects direct saves', async () => {
+  const state=fixture({dom:true});
+  state.context.deviceSupports=bit=>bit!==3;
+  state.api.controls();
+  for(const id of ['todoCalendarSave','todoCalendarRead','todoCalendarActivate'])
+    assert.equal(state.element(id).disabled,true);
+  assert.equal(state.api.requireDevice(),false);
+  assert.equal(await state.api.save(),false);
+  assert.equal(state.calls.length,0);
+});
 function item(id, overrides = {}) {
   return { id, start, end: start + 3600, resident: false, completed: false, text: `事项 ${id}`, ...overrides };
 }

@@ -1,0 +1,238 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function fixture() {
+  const context = vm.createContext({
+    console, setTimeout, clearTimeout, TextEncoder, TextDecoder,
+    Uint8Array, DataView, window: {},
+    document: { readyState: 'test', addEventListener() {}, getElementById() { return null; } },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../html/js/main.js'), 'utf8'), context);
+  vm.runInContext('addLog = () => {}; showToast = () => {};', context);
+  return context;
+}
+
+test('broadcast ACK is routed before the 14-byte configuration fallback', () => {
+  const context = fixture();
+  const bytes = new Uint8Array(20);
+  bytes.set([0xad, 1, 2, 9, 0], 3);
+  context.packet = new DataView(bytes.buffer, 3, 14);
+  vm.runInContext(`lastDeviceConfig = new Uint8Array([42]);
+    globalThis.received = null;
+    broadcastWaiter = { generation: connectionGeneration, token: 9, op: 1,
+      resolve: value => { received = value; } };
+    handleNotify(packet);`, context);
+  assert.equal(vm.runInContext('received.length', context), 14);
+  assert.equal(vm.runInContext('lastDeviceConfig[0]', context), 42);
+});
+
+test('broadcast replies must match connection, token and operation', () => {
+  for (const mismatch of ['generation: connectionGeneration - 1, token: 9, op: 1',
+    'generation: connectionGeneration, token: 8, op: 1',
+    'generation: connectionGeneration, token: 9, op: 0']) {
+    const context = fixture();
+    context.packet = new DataView(Uint8Array.from([0xad, 1, 2, 9, 0]).buffer);
+    vm.runInContext(`globalThis.received = null;
+      broadcastWaiter = { ${mismatch}, resolve: value => { received = value; } };
+      handleNotify(packet);`, context);
+    assert.equal(vm.runInContext('received', context), null);
+  }
+});
+
+test('TIME_STATUS uses the notification view offset and preserves config', () => {
+  const context = fixture();
+  const bytes = new Uint8Array(30);
+  const packet = new DataView(bytes.buffer, 5, 20);
+  packet.setUint8(0, 0xac);
+  packet.setUint8(1, 1);
+  packet.setUint8(2, 1);
+  packet.setUint8(3, 1);
+  packet.setUint32(4, 1794355200, true);
+  packet.setUint8(8, 1);
+  packet.setUint8(12, 17);
+  context.packet = packet;
+  vm.runInContext('lastDeviceConfig = new Uint8Array([42]); handleNotify(packet);', context);
+  assert.equal(vm.runInContext('deviceTimeStatus.lastDate', context), 1794355200);
+  assert.equal(vm.runInContext('deviceTimeStatus.needsSync', context), true);
+  assert.equal(vm.runInContext('deviceTimeStatus.token', context), 17);
+  assert.equal(vm.runInContext('lastDeviceConfig[0]', context), 42);
+});
+
+test('malformed AC packets never enter the 14-byte config fallback', () => {
+  for (const length of [14, 19, 21]) {
+    const context = fixture();
+    const bytes = new Uint8Array(length);
+    bytes[0] = 0xac;
+    context.packet = new DataView(bytes.buffer);
+    vm.runInContext('lastDeviceConfig = new Uint8Array([42]); handleNotify(packet);', context);
+    assert.equal(vm.runInContext('lastDeviceConfig[0]', context), 42);
+    assert.equal(vm.runInContext('deviceTimeStatus', context), null);
+  }
+});
+
+test('TIME_STATUS rejects stale generations and accepts 16-bit rollover', () => {
+  const context = fixture();
+  const packet = new DataView(new ArrayBuffer(20));
+  packet.setUint8(0, 0xac);
+  packet.setUint8(8, 1);
+  context.packet = packet;
+  for (const [generation, expected] of [[65534, 65534], [65533, 65534], [0, 0], [65535, 0]]) {
+    packet.setUint16(10, generation, true);
+    vm.runInContext('handleNotify(packet)', context);
+    assert.equal(vm.runInContext('deviceTimeStatus.generation', context), expected);
+  }
+});
+
+test('holiday JSON validates dates, bounds, duplicates and HOL1 roundtrip', () => {
+  const context = fixture();
+  vm.runInContext(`globalThis.value = {year:2027,days:[{date:'2027-12-31',work:false},{date:'2027-01-01',work:true}]};
+    globalThis.encoded = encodeHolidayTable(value,2026,2027);
+    globalThis.decoded = decodeHolidayTable(encoded,2026,2027);`, context);
+  assert.equal(context.encoded.length, 20);
+  assert.equal(context.encoded[16], 1);
+  assert.equal(context.encoded[17], 2);
+  assert.equal(context.decoded.days[0].date, '2027-01-01');
+  for (const bad of [
+    {year:2028,days:[]}, {year:2027,days:[{date:'2027-02-29',work:false}]},
+    {year:2027,days:[{date:'2026-01-01',work:false}]},
+    {year:2027,days:[{date:'2027-01-01',work:1}]},
+    {year:2027,days:[{date:'2027-01-01',work:false},{date:'2027-01-01',work:true}]},
+  ]) {
+    context.bad = bad;
+    assert.throws(() => vm.runInContext('encodeHolidayTable(bad,2026,2027)', context));
+  }
+  vm.runInContext('encoded[18] ^= 1', context);
+  assert.throws(() => vm.runInContext('decodeHolidayTable(encoded,2026,2027)', context));
+});
+
+test('holiday replies match record, token, operation and connection before config fallback', () => {
+  for (const [record, token, op, gen, expected] of [[3,9,4,0,true], [2,9,4,0,false],
+    [3,8,4,0,false], [3,9,3,0,false], [3,9,4,-1,false]]) {
+    const context = fixture();
+    const bytes = new Uint8Array(14);bytes.set([0xad,op,record,token,0]);
+    context.packet = new DataView(bytes.buffer);
+    vm.runInContext(`lastDeviceConfig = new Uint8Array([42]);globalThis.received = null;
+      holidayWaiter = {generation:connectionGeneration+${gen},token:9,op:4,resolve:value=>{received=value;}};
+      handleNotify(packet);`, context);
+    assert.equal(!!context.received, expected);
+    assert.equal(vm.runInContext('lastDeviceConfig[0]', context),42);
+  }
+});
+
+function holidayUploadFixture() {
+  const context = fixture();
+  vm.runInContext(`
+      globalThis.packets=[];globalThis.saved=null;globalThis.staged=null;globalThis.calendarInvalidations=0;
+      window.ChinaHolidayUI={invalidateDeviceTable(){calendarInvalidations++;}};
+    globalThis.elements = {
+      mtusize:{value:20}, liteHolidayState:{textContent:''},
+      liteHolidayFile:{files:[{size:100,text:async()=>JSON.stringify({year:2027,days:[{date:'2027-01-01',work:false}]})}]}
+    };
+    document.getElementById = id => elements[id] || null;
+      runDeviceOperation = async (kind,action) => {
+        const owner={generation:connectionGeneration,characteristic:epdCharacteristic};
+        DeviceOperations.current=owner;
+        try{return await action(owner);}finally{DeviceOperations.current=null;}
+      };
+    write = async (cmd,payload) => {
+      const q=Uint8Array.from([cmd,...payload]);packets.push(q);
+      if(q.length>20) throw new Error('MTU20 exceeded');
+      let r=Uint8Array.from([0xad,q[1],3,q[4],0]);
+      if(q[1]===0 && q.length===5) {
+        r=new Uint8Array(20);r.set([0xad,0,3,q[4],0]);const v=new DataView(r.buffer);
+        v.setUint16(5,2026,true);v.setUint16(7,2027,true);
+        if(saved) {v.setUint16(9,2027,true);v.setUint16(11,saved.length,true);v.setUint32(13,holidayCrc32(saved),true);}
+      } else if(q[1]===0) {
+        const offset=q[5]|q[6]<<8, chunk=saved.slice(offset,offset+11);
+        r=new Uint8Array(9+chunk.length);r.set([0xad,0,3,q[4],0,offset&255,offset>>8,saved.length&255,saved.length>>8]);r.set(chunk,9);
+      } else if(q[1]===2) {
+        staged=new Uint8Array(q[9]|q[10]<<8);r=Uint8Array.from([...r,0,0]);
+      } else if(q[1]===3) {
+        const offset=q[5]|q[6]<<8, chunk=q.slice(10);
+        if(holidayCrc16(chunk)!==(q[8]|q[9]<<8)) throw new Error('chunk CRC');
+        staged.set(chunk,offset);const end=offset+chunk.length;r=Uint8Array.from([...r,end&255,end>>8]);
+      } else if(q[1]===4) {
+        saved=staged;r=new Uint8Array(13);r.set([0xad,4,3,q[4],0]);new DataView(r.buffer).setUint32(9,holidayCrc32(saved),true);
+      }
+      handleNotify(new DataView(r.buffer));return true;
+    };
+  `, context);
+  return context;
+}
+test('holiday upload at MTU20 verifies committed data by complete readback', async () => {
+  const context=holidayUploadFixture();
+  assert.equal(await vm.runInContext('uploadHolidayTable()',context),true);
+  assert.equal(context.saved.length,18);
+  assert.equal(context.packets.filter(q=>q[1]===3).length,2);
+  assert.equal(context.packets.filter(q=>q[1]===0 && q.length===7).length,2);
+  assert.match(context.elements.liteHolidayState.textContent,/2027/);
+  assert.equal(context.calendarInvalidations,1);
+  assert.equal((await vm.runInContext('uploadHolidayTable()',context)).changed,false);
+  assert.equal(context.calendarInvalidations,1); // A read-only no-op keeps the verified state.
+});
+
+test('post-commit readback tolerates a 31-second display queue while ordinary replies keep short deadlines',async()=>{
+  const context=holidayUploadFixture();
+  vm.runInContext(`
+    globalThis.replyDeadlines=[];globalThis.displayReleased=false;globalThis.queuedHolidayReply=null;
+    globalThis.immediateHolidayWrite=write;
+    write=async(cmd,payload,...args)=>{
+      if(saved && payload[0]===0 && payload.length===4 && !displayReleased){
+        queuedHolidayReply=()=>immediateHolidayWrite(cmd,payload,...args);return true;
+      }
+      return immediateHolidayWrite(cmd,payload,...args);
+    };
+    withTimeout=async(promise,ms)=>{
+      replyDeadlines.push(ms);
+      if(queuedHolidayReply){
+        if(ms<31000)throw new Error('年度表回复超时');
+        const deliver=queuedHolidayReply;queuedHolidayReply=null;displayReleased=true;await deliver();
+      }
+      return promise;
+    };
+  `,context);
+  assert.equal(await vm.runInContext('uploadHolidayTable()',context),true);
+  assert.equal(context.displayReleased,true);
+  assert.equal(context.replyDeadlines.filter(ms=>ms===45000).length,1);
+  assert.equal(context.replyDeadlines[0],5000);
+  assert.equal(context.replyDeadlines.at(-1),5000);
+  assert.ok(context.replyDeadlines.includes(30000));
+});
+
+test('holiday INVALID fails immediately; BUSY retries the same token', async () => {
+  for (const result of [1,2]) {
+    const context=fixture();context.result=result;
+    vm.runInContext(`globalThis.calls=0;
+      write=async(cmd,payload)=>{calls++;const r=Uint8Array.from([0xad,payload[0],3,payload[3],calls===1?result:0]);
+        handleNotify(new DataView(r.buffer));return true;};`,context);
+    if(result===1) await assert.rejects(vm.runInContext('holidayRequest(0,[],8,{})',context));
+    else assert.equal((await vm.runInContext('holidayRequest(0,[],8,{})',context))[4],0);
+    assert.equal(context.calls,result===1?1:2);
+  }
+});
+
+test('lite never binds the external resource client; legacy full keeps fallback', () => {
+  const context=fixture();
+  vm.runInContext(`globalThis.binds=0;window.ExternalResourceInstaller={bind:()=>{++binds;}};
+    gattServer={connected:true};epdCharacteristic={};appVersion=0x21;deviceCapabilities=0x5e03;
+    globalThis.liteBound=rebindResourceInstaller();deviceCapabilities=0;
+    globalThis.fullBound=rebindResourceInstaller();`,context);
+  assert.equal(context.liteBound,false);assert.equal(context.fullBound,true);assert.equal(context.binds,1);
+});
+
+test('delayed holiday DATA/GET retry replies cannot resolve the next offset', () => {
+  const context=fixture();
+  vm.runInContext(`globalThis.received=null;
+    holidayWaiter={generation:connectionGeneration,token:9,op:3,received:20,resolve:value=>{received=value;}};
+    handleNotify(new DataView(Uint8Array.from([0xad,3,3,9,0,10,0]).buffer));`,context);
+  assert.equal(context.received,null);
+  vm.runInContext('handleNotify(new DataView(Uint8Array.from([0xad,3,3,9,0,20,0]).buffer))',context);
+  assert.equal(context.received[5],20);
+  vm.runInContext(`received=null;holidayWaiter={generation:connectionGeneration,token:9,op:0,offset:11,resolve:value=>{received=value;}};
+    handleNotify(new DataView(Uint8Array.from([0xad,0,3,9,0,0,0,20,0,1]).buffer));`,context);
+  assert.equal(context.received,null);
+});

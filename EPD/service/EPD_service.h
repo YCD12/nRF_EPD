@@ -31,6 +31,7 @@
 #include "nrf_sdh_ble.h"
 #include "EPD_config.h"
 #include "EPD_driver.h"
+#include "epd_features.h"
 #include "GUI.h"
 #include "sdk_config.h"
 #include "epd_protocol.h"
@@ -128,7 +129,7 @@ typedef struct {
     bool low_battery_screen_active; /**< 低电量保持：暂停周期刷新，仍显示月历/时钟 */
     volatile bool battery_poll_pending; /**< Timer requests; main owns ADC/GPIO. */
     volatile bool battery_blink_pending;
-    volatile bool gpio_connection_ref;
+    volatile bool gpio_connection_ref; /**< full: connection; lite: main-owned panel operation lease */
     volatile bool disconnect_pending;
     volatile uint32_t connection_generation;
     volatile bool init_pending;
@@ -151,6 +152,18 @@ typedef struct {
     uint8_t record_ack[12];
     volatile bool config_read_pending;
     uint8_t config_read_token;
+#if EPD_IS_LITE
+    volatile uint32_t connection_last_activity;
+    bool idle_disconnect_requested;
+    bool connection_was_busy;
+    uint8_t time_status_token;
+    bool time_status_pending;
+    bool time_status_subscribed;
+    uint16_t time_status_generation;
+    bool annotations_incompatible_pending;
+    uint16_t lite_annotations_offset, lite_annotations_total;
+    uint32_t lite_annotations_crc, annotations_incompatible_crc;
+#endif
 
     // 刷新消抖与校时保护
     uint32_t last_refresh_start; /**< 上一次物理刷新开始时间戳（秒），用于消抖 */
@@ -164,10 +177,18 @@ typedef struct {
 
 } ble_epd_t;
 
+#if EPD_IS_LITE
+/* Main only, excluded during DFU/shutdown by the application. No new timer;
+ * existing maintenance events drive the 120-second idle check. */
+#define EPD_CONNECTION_IDLE_TIMEOUT_S 120U
+void ble_epd_idle_process(ble_epd_t *p_epd);
+#endif
+
 /**@brief GUI 更新事件（经 app_scheduler 传递实例和时间戳） */
 #define EPD_GUI_SCHD_EVENT_DATA_SIZE sizeof(void *)
 
-/**@brief 进入睡眠前准备：关 LED、配置唤醒脚
+/**@brief 进入睡眠前准备：关 LED、配置唤醒脚；lite 在主循环最终收尾时
+ * 休眠已有面板并释放 GPIO 引用，须等待当前面板操作和已受理 Flash 完成。
  *
  * @param[in] p_epd  EPD 服务结构
  */

@@ -68,7 +68,7 @@ function fixture(version = 0x20, choice = 'legacy', options = {}) {
           return { async readValue() {
             events.push({ type: 'version' });
             if (options.versionError) throw new Error('version unavailable');
-            return new DataView(Uint8Array.of(version).buffer);
+            return new DataView(Uint8Array.from(options.identityBytes || [version]).buffer);
           } };
         } };
       },
@@ -122,6 +122,38 @@ function assertNoInitialization(state) {
   assert.equal(state.run('isConnecting'), false);
   assert.equal(state.run('DeviceOperations.current'), null);
 }
+
+test('incompatible capability generation or truncated identity never starts notifications or INIT', async () => {
+  for (const identityBytes of [[0x21,2,3,0x7e],[0x21,1],[0x21,1,3]]) {
+    const state=fixture(0x21,'cancel',{identityBytes});
+    await state.run('connect()');
+    assertNoInitialization(state);
+    assert.equal(state.device.gatt.connected,false);
+    assert(state.logs.some(line=>line.includes('不兼容')));
+  }
+});
+
+test('4-byte full identity retains resource initialization on the shared page', async () => {
+  const state=fixture(0x21,'cancel',{identityBytes:[0x21,1,0xff,0x10],installer:true});
+  await state.run('connect()');
+  assert.equal(state.device.gatt.connected,true);
+  assert.equal(state.elements.get('firmwareProfile').innerText,'Full 完整版');
+  assert(state.events.some(event=>event.type==='resource-bind'));
+  assert(state.events.some(event=>event.type==='resource-refresh'));
+});
+
+test('4-byte lite identity skips panel INIT/full queries and loads its own settings after time sync', async () => {
+  const state=fixture(0x21,'cancel',{identityBytes:[0x21,1,3,0x7e],installer:true});
+  state.run(`globalThis.liteLoads=[];
+    loadBroadcastSettings=async()=>{liteLoads.push('broadcast');};
+    loadHolidayStatus=async()=>{liteLoads.push('holiday');};`);
+  await state.run('connect()');
+  assert.equal(state.device.gatt.connected,true);
+  assert.equal(state.elements.get('firmwareProfile').innerText,'Lite 精简版');
+  assert.deepEqual(Array.from(state.run('liteLoads')),['broadcast','holiday']);
+  assert(!state.events.some(event=>event.type==='resource-bind'||event.type==='resource-refresh'));
+  assert.deepEqual(state.writes.map(packet=>packet[0]),[0x23,0x27]);
+});
 
 for (const version of [0x00, 0x19, 0x20]) {
   test(`firmware 0x${version.toString(16)} opens the old page without explicitly disconnecting`, async () => {

@@ -1,0 +1,157 @@
+#include "lite_broadcast.h"
+#include "lite_nvm.h"
+#include "epd_features.h"
+#include "epd_ext_protocol.h"
+#include "resource_store.h"
+#include "app_util_platform.h"
+#include <string.h>
+
+/* interval is in 0.625 ms units; schema/flags complete the five-byte record. */
+static uint8_t saved[5], applied[5], candidate[5], request[10], reply[20];
+static volatile uint8_t request_length;
+static uint8_t reply_length, operation, token;
+static uint32_t request_generation, reply_generation, revision, crc;
+static bool writing, reply_allowed;
+
+static bool valid(const uint8_t *data)
+{
+    uint16_t interval = (uint16_t)data[1] | ((uint16_t)data[2] << 8);
+    return data[0] <= 1U && interval >= 32U && interval <= 16384U &&
+           data[3] == 1U && data[4] == 0U;
+}
+
+bool lite_broadcast_wakeup_valid(const epd_config_t *config)
+{
+    uint8_t pin = config->wakeup_pin;
+    if (pin > 31U || (pin >= 12U && pin <= 15U)) return false;
+    const uint8_t *pins = (const uint8_t *)config;
+    for (unsigned i = 0; i < 11U; ++i) {
+        if (i != 7U && i != 8U && pins[i] == pin) return false;
+    }
+    return true;
+}
+
+void lite_broadcast_init(void)
+{
+    const uint8_t defaults[5] = {0, 0x40, 0x06, 1, 0}; /* 1 second */
+    uint16_t length;
+    if (!lite_store_read(2, saved, sizeof(saved), &length, &revision, &crc) ||
+        length != sizeof(saved) || !valid(saved)) {
+        memcpy(saved, defaults, sizeof(saved));
+        revision = crc = 0U;
+    }
+    if (!EPD_FEATURE_ON_DEMAND_WAKEUP && saved[0] != 0U) {
+        /* Retire a legacy demand-mode setting without erasing Flash at boot.
+         * Keep its interval; the next explicit save must persist mode=0. */
+        saved[0] = 0U;
+        revision = crc = 0U;
+    }
+    memcpy(applied, saved, sizeof(saved));
+    request_length = reply_length = 0U;
+    writing = reply_allowed = false;
+}
+
+bool lite_broadcast_on_demand(void) { return EPD_FEATURE_ON_DEMAND_WAKEUP && saved[0] == 1U; }
+uint16_t lite_broadcast_interval(void) { return (uint16_t)saved[1] | ((uint16_t)saved[2] << 8); }
+void lite_broadcast_applied(bool on_demand)
+{
+    memcpy(applied, saved, sizeof(saved));
+    applied[0] = EPD_FEATURE_ON_DEMAND_WAKEUP && on_demand ? 1U : 0U;
+}
+
+void lite_broadcast_request(const uint8_t *data, uint16_t length, uint32_t generation)
+{
+    /* The pending frame does not own candidate/NVM. A new connection may
+     * queue one GET/SET while the previous connection's write drains. */
+    if (length < 5U || length > sizeof(request) || request_length || reply_length) return;
+    memcpy(request, data, length);
+    request_generation = generation;
+    request_length = (uint8_t)length;
+}
+
+void lite_broadcast_disconnect(void)
+{
+    request_length = reply_length = 0U;
+    reply_allowed = false;
+}
+
+static void respond(uint8_t result)
+{
+    /* Disconnect runs in the BLE observer: publish atomically with its reset. */
+    CRITICAL_REGION_ENTER();
+    if (reply_allowed) {
+        reply[0] = EPD_RSP_EXT;
+        reply[1] = operation;
+        reply[2] = EPD_EXT_RECORD_BROADCAST;
+        reply[3] = token;
+        reply[4] = result;
+        reply_length = 5U;
+        if (result == RS_OK && operation == EPD_EXT_OP_GET) {
+            memcpy(reply + 5, saved, 5);
+            memcpy(reply + 10, applied, 5);
+            reply[15] = memcmp(saved, applied, 5) != 0;
+            reply_length = 16U;
+        } else if (result == RS_OK) {
+            resource_put_u32(reply + 5, revision);
+            resource_put_u32(reply + 9, crc);
+            reply[13] = memcmp(saved, applied, 5) != 0;
+            reply_length = 14U;
+        }
+    }
+    CRITICAL_REGION_EXIT();
+}
+
+void lite_broadcast_process(const epd_config_t *config)
+{
+    if (writing) {
+        bool ok;
+        uint32_t completed_revision, completed_crc;
+        if (!lite_nvm_take(2, &ok, &completed_revision, &completed_crc)) return;
+        writing = false;
+        if (ok) {
+            memcpy(saved, candidate, sizeof(saved));
+            revision=completed_revision; crc=completed_crc;
+        }
+        respond(ok ? RS_OK : RS_IO);
+    }
+    uint8_t data[10], length = 0U;
+    CRITICAL_REGION_ENTER();
+    if (request_length && !reply_length) {
+        length = request_length;
+        memcpy(data, request, length);
+        reply_generation = request_generation;
+        request_length = 0U;
+        reply_allowed = true;
+    }
+    CRITICAL_REGION_EXIT();
+    if (!length) return;
+    operation = data[1];
+    token = data[4];
+    if (data[3] != 1U || token == 0U) { respond(RS_INVALID); return; }
+    if (operation == EPD_EXT_OP_GET && length == 5U) { respond(RS_OK); return; }
+    if (operation != EPD_EXT_OP_SET || length != 10U || !valid(data + 5)) {
+        respond(RS_INVALID);
+        return;
+    }
+    if (data[5] && !EPD_FEATURE_ON_DEMAND_WAKEUP) {
+        respond(RS_INCOMPATIBLE);
+        return;
+    }
+    if (data[5] && (!lite_broadcast_wakeup_valid(config) || !epd_config_is_saved(config))) {
+        respond(RS_INVALID);
+        return;
+    }
+    memcpy(candidate, data + 5, sizeof(candidate));
+    if (revision && memcmp(saved, candidate, sizeof(saved)) == 0) { respond(RS_OK); return; }
+    if (!lite_nvm_submit(2, candidate, sizeof(candidate))) { respond(RS_BUSY); return; }
+    writing = true;
+}
+
+const uint8_t *lite_broadcast_response(uint16_t *length, uint32_t *generation)
+{
+    *length = reply_length;
+    *generation = reply_generation;
+    return reply;
+}
+void lite_broadcast_response_sent(void) { reply_length = 0U; }
+bool lite_broadcast_busy(void) { return request_length || writing || reply_length; }

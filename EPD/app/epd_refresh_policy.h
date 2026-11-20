@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "GUI.h"
+#include "epd_features.h"
 
 /* 是否安排一次物理刷新（周期/强制/换日）。 */
 typedef struct {
@@ -42,12 +43,12 @@ typedef enum {
 /* 全屏时钟或分屏时钟+日历 */
 static inline bool epd_is_clock_mode(display_mode_t mode)
 {
-    return mode == MODE_CLOCK || mode == MODE_CLOCK_CALENDAR;
+    return EPD_FEATURE_CLOCK_MODES && (mode == MODE_CLOCK || mode == MODE_CLOCK_CALENDAR);
 }
 
 static inline bool epd_is_todo_mode(display_mode_t mode)
 {
-    return mode == MODE_TODO_CALENDAR || mode == MODE_TODO;
+    return EPD_FEATURE_TODO && (mode == MODE_TODO_CALENDAR || mode == MODE_TODO);
 }
 
 /* 传图须中止/跳过进行中的时钟刷新，避免刷新结束时在 WRITE_BLOCK 中途睡眠或释放 GPIO。 */

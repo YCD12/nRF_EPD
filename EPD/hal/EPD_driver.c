@@ -12,6 +12,10 @@
 #include "nrf_log.h"
 #include "nrf_soc.h"
 #include "main.h"
+#include "epd_features.h"
+#if EPD_IS_LITE
+#include "nrf_pwr_mgmt.h"
+#endif
 
 #define BUFFER_SIZE 128  // 缓冲区大小(用于填充显存)
 
@@ -83,6 +87,9 @@ static uint16_t m_driver_refs = 0;  // 驱动引用计数(用于支持多次初�
  */
 void EPD_GPIO_Load(epd_config_t* cfg) {
     if (cfg == NULL) return;
+#if EPD_IS_LITE
+    if (EPD_EN_PIN != cfg->en_pin) pinMode(EPD_EN_PIN, DEFAULT);
+#endif
 
     EPD_MOSI_PIN = cfg->mosi_pin;
     EPD_SCLK_PIN = cfg->sclk_pin;
@@ -93,6 +100,12 @@ void EPD_GPIO_Load(epd_config_t* cfg) {
     EPD_BS_PIN = cfg->bs_pin;
     EPD_EN_PIN = cfg->en_pin;
     EPD_LED_PIN = cfg->led_pin;
+#if EPD_IS_LITE
+    if (!m_driver_refs && EPD_EN_PIN != 0xFFU) {
+        digitalWrite(EPD_EN_PIN, LOW);
+        pinMode(EPD_EN_PIN, OUTPUT);
+    }
+#endif
 }
 
 /**
@@ -182,6 +195,14 @@ void EPD_GPIO_Uninit(void) {
     pinMode(EPD_BS_PIN, DEFAULT);
     pinMode(EPD_EN_PIN, DEFAULT);
     pinMode(EPD_LED_PIN, DEFAULT);
+#if EPD_IS_LITE
+    /* EN has active-high semantics in Init. Hold it off instead of leaving
+     * an enabled power rail dependent on a floating high-impedance pin. */
+    if (EPD_EN_PIN != 0xFFU) {
+        digitalWrite(EPD_EN_PIN, LOW);
+        pinMode(EPD_EN_PIN, OUTPUT);
+    }
+#endif
 }
 
 // SPI通信函数
@@ -331,13 +352,13 @@ void EPD_Reset(uint32_t value, uint16_t duration) {
 }
 
 /**
- * 等待EPD忙状态结束（低功耗版，P4）
+ * 等待EPD忙状态结束
  *
  * @param value 忙状态时 BUSY 引脚的电平（本板 BUSY 低电平=忙）
  * @param timeout 超时时间(毫秒)
  *
- * 刷新波形期间 UC8179 可能持续数秒。循环内 delay(1) 每 1ms 轮询一次，
- * 并每 500ms 喂狗一次。
+ * lite 主上下文用短周期 RTC 唤醒，并在两次检查之间睡眠；full 或不能
+ * 安全睡眠的上下文保留 1 ms 轮询。两条路径均每 500 ms 喂狗。
  */
 static volatile bool m_busy_abort;
 
@@ -377,6 +398,42 @@ bool EPD_PanelBusyError(void)
     return m_panel_busy_error;
 }
 
+#if EPD_IS_LITE
+APP_TIMER_DEF(m_busy_poll_timer);
+static bool m_busy_poll_created;
+static bool m_busy_poll_unavailable;
+
+static void epd_busy_poll_timeout(void *context)
+{
+    (void)context; /* IRQ wakeup only: never run panel/scheduler work here. */
+}
+
+static bool epd_busy_sleep_start(void)
+{
+#ifdef USE_SYSVIEW
+    /* Match main's profiling mode: sleep stops DWT's cycle counter. */
+    return false;
+#endif
+    /* Do not sleep inside an ISR/critical region, or with deferred timer
+     * callbacks. Arm before the next BUSY check; a periodic wake also bounds
+     * the check-to-sleep race, timeout and cancellation latency to 10 ms. */
+    if (m_busy_poll_unavailable || __get_IPSR() || __get_PRIMASK() ||
+        __get_BASEPRI() || __get_FAULTMASK() || APP_TIMER_CONFIG_USE_SCHEDULER) return false;
+    if (!m_busy_poll_created) {
+        if (app_timer_create(&m_busy_poll_timer, APP_TIMER_MODE_REPEATED,
+                             epd_busy_poll_timeout) != NRF_SUCCESS) return false;
+        m_busy_poll_created = true;
+    }
+    if (app_timer_start(m_busy_poll_timer, APP_TIMER_TICKS(10), NULL) == NRF_SUCCESS) return true;
+    /* app_timer2 can set end_val before failing to enqueue START. Retire it
+     * and latch polling fallback, rather than trusting a later false-success
+     * START or reusing a timer whose queue membership is uncertain. */
+    (void)app_timer_stop(m_busy_poll_timer);
+    m_busy_poll_unavailable = true;
+    return false;
+}
+#endif
+
 bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
     /* Multiply before dividing: APP_TIMER_CLOCK_FREQ/(prescaler+1) is 16384
      * ticks/s, so 16 ticks/ms would truncate 16.384 and shorten every timeout
@@ -397,13 +454,27 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
     uint32_t last_wdt_ticks = start_ticks;
     uint32_t timeout_ticks  = ((uint32_t)timeout * ticks_per_second) / 1000UL;
     const uint32_t wdt_feed_ticks = (500UL * ticks_per_second) / 1000UL;
+#if EPD_IS_LITE
+    bool sleeping = epd_busy_sleep_start();
+    bool released = true;
+#endif
 
     while (digitalRead(EPD_BUSY_PIN) == value) {
         if (m_busy_abort) {
             NRF_LOG_INFO("[EPD]: busy wait aborted for picture transfer\n");
+#if EPD_IS_LITE
+            released = false;
+            break;
+#else
             return false;
+#endif
         }
+#if EPD_IS_LITE
+        if (sleeping) nrf_pwr_mgmt_run();
+        else delay(1);
+#else
         delay(1);
+#endif
 
         uint32_t now_ticks = app_timer_cnt_get();
         if (app_timer_cnt_diff_compute(now_ticks, start_ticks) >= timeout_ticks) {
@@ -411,7 +482,12 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
                 break;  // BUSY 在最后一次 delay 期间释放，非真超时
             }
             NRF_LOG_WARNING("[EPD]: busy timeout!\n");
+#if EPD_IS_LITE
+            released = false;
+            break;
+#else
             return false;
+#endif
         }
         if (app_timer_cnt_diff_compute(now_ticks, last_wdt_ticks) >= wdt_feed_ticks) {
             app_feed_wdt();
@@ -419,6 +495,12 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
         }
     }
 
+#if EPD_IS_LITE
+    if (sleeping && app_timer_stop(m_busy_poll_timer) != NRF_SUCCESS)
+        m_busy_poll_unavailable = true;
+    /* RESET_TRANSFER wins even when BUSY released in the same wakeup. */
+    if (!released || m_busy_abort) return false;
+#endif
     NRF_LOG_DEBUG("[EPD]: busy release\n");
     return true;
 }

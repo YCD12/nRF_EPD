@@ -22,6 +22,9 @@
 #include "resource_transfer.h"
 #include "resource_protocol.h"
 #include "todo_items.h"
+#if EPD_IS_LITE
+#include "lite_time.h"
+#endif
 
 /* Failed display attempts use uptime, independent of wall-clock changes.
  * Explicit requests/resource activation and successful frames reset the delay. */
@@ -35,9 +38,17 @@ void epd_display_retry_reset(void)
 
 static void epd_display_retry_failed(void)
 {
+#if EPD_IS_LITE
+    /* Transient faults still recover promptly. A permanently faulty panel
+     * must not retry every 30 s forever or keep refreshing BLE last_busy.
+     * Saturate at one automatic probe/hour; explicit requests/day changes
+     * and successful frames use the existing reset path. No new timer. */
+    static const uint16_t delays[] = {1U, 5U, 15U, 30U, 300U, 900U, 3600U};
+#else
     static const uint8_t delays[] = {1U, 5U, 15U, 30U};
+#endif
     uint8_t step = s_display_retry_step;
-    if (step < sizeof(delays)) step++;
+    if (step < sizeof(delays) / sizeof(delays[0])) step++;
     s_display_retry_at = app_uptime_seconds() + delays[step - 1U];
     s_display_retry_step = step;
 }
@@ -212,6 +223,9 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
 
     EPD_LED_OFF();
     p_epd->last_full_clear = data->timestamp;
+#if EPD_IS_LITE
+    lite_time_refreshed(data->timestamp);
+#endif
     p_epd->force_full_refresh = false;
     epd_display_retry_reset();
     if (epd_is_todo_mode(data->mode)) {
@@ -425,6 +439,7 @@ finish_refresh:
         epd_display_retry_failed();
     }
 
+    if (EPD_IS_LITE && !refresh_succeeded) p_epd->epd = NULL;
     if (epd_clock_refresh_must_yield((display_mode_t)p_epd->config.display_mode,
                                      p_epd->transfer_ctx.transfer_active) &&
         p_epd->gpio_connection_ref) {
@@ -446,7 +461,7 @@ finish_refresh:
     }
 
     clock_mode = epd_is_clock_mode(mode);
-    power_down_display = clock_mode || epd_is_todo_mode(mode) ||
+    power_down_display = EPD_IS_LITE || clock_mode || epd_is_todo_mode(mode) ||
                          ble_disconnected || critical_battery ||
                          !p_epd->gpio_connection_ref;
     if (power_down_display && epd->drv->sleep) {
@@ -470,6 +485,9 @@ finish_refresh:
 
 release_gpio:
     EPD_GPIO_Uninit();  // 所有刷新退出路径释放本次持有的引用
+#if EPD_IS_LITE
+    if (!p_epd->transfer_ctx.transfer_active) epd_panel_retire(p_epd);
+#endif
 
     // 刷新完成后清除刷新标志
     p_epd->is_refreshing = false;

@@ -1,5 +1,6 @@
 # Build output
 _build/
+_build_lite/
 
 # Keil 本地编译输出与界面状态（uVision 生成，勿入库）
 /Keil/_build_nRF52/
@@ -19,6 +20,7 @@ _build/
 
 # Local review, build and browser-automation artifacts
 /output/
+/_build_review_full/
 /.playwright-cli/
 /uncommitted.patch
 __pycache__/

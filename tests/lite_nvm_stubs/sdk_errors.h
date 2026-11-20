@@ -1,0 +1,6 @@
+#ifndef LITE_TEST_SDK_ERRORS_H
+#define LITE_TEST_SDK_ERRORS_H
+#define NRF_SUCCESS 0U
+#define NRF_ERROR_INTERNAL 3U
+#define NRF_ERROR_BUSY 17U
+#endif

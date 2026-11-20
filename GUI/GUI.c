@@ -1,4 +1,8 @@
 #include "GUI.h"
+#include "epd_features.h"
+#if EPD_IS_LITE
+#include "lite_time.h"
+#endif
 
 #include <stddef.h>
 
@@ -36,7 +40,9 @@
 static Adafruit_GFX m_gui_gfx;
 static bool s_render_valid;
 static uint16_t ui_color(uint8_t color);
+#if EPD_FEATURE_TODO
 static char m_todo_ellipsis[UI_TEXT_BYTES];
+#endif
 
 bool GUI_RenderValid(void) { return s_render_valid; }
 bool GUI_TodoRenderValid(void) { return GUI_RenderValid(); }
@@ -61,7 +67,7 @@ static u8g2_font_placeholder_t gui_font_placeholder(gui_font_id_t font_id)
  * layout. */
 static void gui_set_font(Adafruit_GFX* gfx, gui_font_id_t font_id)
 {
-#if !GUI_USE_EXTERNAL_FONTS
+#if !GUI_USE_EXTERNAL_FONTS && EPD_FEATURE_TODO
     if (font_id == GUI_FONT_TODO)
         font_id = todo_items_font_size() == 9U ? GUI_FONT_WQY9 : GUI_FONT_WQY12;
 #endif
@@ -155,6 +161,10 @@ static void format_lunar_month(char* out, const char* prefix, const char* month)
  */
 static bool GetFestival(uint16_t year, uint8_t mon, uint8_t day, uint8_t week, const struct Lunar_Date* Lunar,
                         char* festival) {
+#if EPD_IS_LITE
+    /* Missing CAL1 coverage means Gregorian-only, never another year's data. */
+    if (!Lunar->Year) return false;
+#endif
     if (calendar_resource_festival(CAL_RES_LUNAR_FESTIVALS,
                                    Lunar->Month, Lunar->Date, festival, 10U)) return true;
     // 除夕：春节前一天（12/29 或 12/30），12/30 已在上面判断
@@ -424,7 +434,11 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
                                LUNAR_MonthName(dayLunar.Month));
             festival = festival_buf;
         } else {
+#if EPD_IS_LITE
+            festival = dayLunar.Year ? LUNAR_DateName(dayLunar.Date) : "";
+#else
             festival = LUNAR_DateName(dayLunar.Date);
+#endif
         }
         if (replace_below) {
             festival = anno.label;
@@ -574,6 +588,7 @@ static int16_t todo_text_extent(Adafruit_GFX *gfx, const char *text, int16_t *le
     return right;
 }
 
+#if EPD_FEATURE_TODO
 static int16_t todo_text_width(Adafruit_GFX *gfx, const char *text)
 {
     return todo_text_extent(gfx, text, NULL,NULL);
@@ -627,6 +642,7 @@ draw_line:
             GFX_fillRect(gfx, start, y, end - start, s[UI_TODO_STRIKE_WIDTH], ui_color(s[UI_TODO_TEXT_COLOR]));
     }
 }
+#endif /* EPD_FEATURE_TODO */
 
 /* TODO owns its pane from title to final row. Clock date/status components
  * deliberately do not constrain this layout or reduce the selected count. */

@@ -23,6 +23,11 @@
 /* ---- EPD_service.c 与其他模块共享 ---- */
 uint32_t ble_epd_notification_try_send(ble_epd_t* p_epd, uint8_t* data, uint16_t length);
 bool epd_ensure_display(ble_epd_t *p_epd);
+#if EPD_IS_LITE
+/* Main-only service lease; GUI keeps its separate, balanced local reference. */
+void epd_panel_acquire(ble_epd_t *p_epd);
+void epd_panel_retire(ble_epd_t *p_epd);
+#endif
 /* 面板 BUSY 错误状态：实例存在走驱动虚表，未实例化回退 HAL 全局标志。 */
 void epd_service_busy_error_clear(ble_epd_t *p_epd);
 bool epd_service_busy_error(const ble_epd_t *p_epd);

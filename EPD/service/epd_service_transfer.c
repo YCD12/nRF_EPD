@@ -122,7 +122,7 @@ void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 
     if (length < 8) return;
     block_id = p_data[1] | (p_data[2] << 8);
     if (epd_picture_write_blocked(p_epd->is_refreshing) ||
-        p_epd->disconnect_pending || !p_epd->gpio_connection_ref || p_epd->cmd_queue.is_processing ||
+        p_epd->disconnect_pending || (!EPD_IS_LITE && !p_epd->gpio_connection_ref) || p_epd->cmd_queue.is_processing ||
         p_epd->init_pending || p_epd->init_running || p_epd->init_ack_pending) {
         send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
         return;
@@ -136,6 +136,30 @@ void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 
         send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
         return;
     }
+#if EPD_IS_LITE
+    if (!p_epd->gpio_connection_ref) {
+        /* Validate before opening SPI/EN. No pin or driver work in the BLE
+         * callback; main will prepare the panel and block 0 is retransmitted. */
+        if (block_id != 0U) {
+            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
+            return;
+        }
+        uint16_t total = (p_data[3] | (p_data[4] << 8)) & 0x7FFFU;
+        if (length == 8U || !epd_block_total_valid(total)) {
+            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_INVALID);
+            return;
+        }
+        if (crc16_compute(p_data + 6, length - 8U) !=
+            (uint16_t)(p_data[length - 2U] | (p_data[length - 1U] << 8))) {
+            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_CRC);
+            return;
+        }
+        p_epd->image_last_activity = app_uptime_seconds();
+        p_epd->picture_entry_pending = true;
+        send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
+        return;
+    }
+#endif
     if (p_epd->epd == NULL ||
         epd_is_clock_mode((display_mode_t)p_epd->config.display_mode)) {
         /* 块 0 才登记入口。注意 RESET_TRANSFER 会先把 transfer_active 置 1 而

@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261117g">
+	<link rel="stylesheet" href="css/main.css?v=20261118b">
 </head>
 
 <body class="workspace-shell">
@@ -40,6 +40,7 @@
 			<div class="device-info header-device-info" aria-label="设备信息" aria-live="polite">
 				<div class="device-metric"><span class="metric-label">设备电压</span><span id="batteryVoltage" class="metric-value">—</span><span id="batteryWarning" class="device-warning" style="display:none;"></span></div>
 				<div class="device-metric"><span class="metric-label">固件版本</span><span id="firmwareVersion" class="metric-value">—</span></div>
+				<div class="device-metric"><span class="metric-label">设备类型</span><span id="firmwareProfile" class="metric-value">—</span></div>
 			</div>
 			<div class="page-actions">
 				<span id="connectionBadge" class="connection-badge" data-state="disconnected" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connectionLabel">未连接</span></span>
@@ -60,6 +61,25 @@
 			<div class="section-heading"><div><p class="section-kicker">01 / CONNECT</p><h2 id="connectionHeading">设备连接</h2></div></div>
 			<p id="connectionDetail" class="section-note">连接蓝牙设备后，自动同步时间并读取设备信息。</p>
 			<div class="flex-container">
+				<div id="liteHolidaySettings" class="flex-group" hidden>
+					<label for="liteHolidayFile">年度节假日和调休表（JSON）</label>
+					<input id="liteHolidayFile" type="file" accept=".json,application/json">
+					<p class="section-note">保存一个年度的完整覆盖表，未列出的日期不标休假或补班。格式：<code>{"year":2027,"days":[{"date":"2027-01-01","work":false}]}</code>，work 为 true 表示补班。请按正式公布的数据填写；保存后保留当前图片，日历模式会全刷更新。</p>
+					<button id="uploadHolidayButton" type="button" onclick="uploadHolidayTable()">上传并核验</button>
+					<button id="downloadHolidayButton" type="button" class="secondary" onclick="downloadHolidayTable()">导出已保存表</button>
+					<p id="liteHolidayState" role="status"></p>
+				</div>
+				<div id="liteBroadcastSettings" class="flex-group" hidden>
+					<label for="liteBroadcastMode">蓝牙发现方式</label>
+					<select id="liteBroadcastMode"><option value="0">常驻可发现</option><option id="liteOnDemandOption" value="1" hidden disabled>按需唤醒（连接窗口 120 秒）</option></select>
+					<label for="liteBroadcastInterval">广播间隔（毫秒）</label>
+					<input id="liteBroadcastInterval" type="number" min="20" max="10240" step="0.625" value="1000">
+					<label id="liteWakeupPinLabel" for="liteWakeupPin" hidden>按需模式唤醒 GPIO</label>
+					<input id="liteWakeupPin" type="number" min="0" max="31" placeholder="0–31" hidden disabled>
+					<p id="liteBroadcastHint" class="section-note">间隔越长，发现设备通常越慢。设置在下一次广播时生效。</p>
+					<button id="saveBroadcastButton" type="button" onclick="saveBroadcastSettings()">保存广播设置</button>
+					<p id="liteBroadcastState" role="status"></p>
+				</div>
 				<div class="flex-group">
 					<button id="connectbutton" type="button" class="primary" onclick="preConnect()">连接设备</button>
 					<button id="reconnectbutton" type="button" class="secondary" onclick="reConnect()">重连</button>
@@ -162,10 +182,10 @@
 			<div class="section-heading"><div><p class="section-kicker">GETTING STARTED</p><h2 id="quickStartHeading">快速开始</h2></div><span class="device-badge">3 步上手</span></div>
 			<ol class="quick-start-steps">
 				<li><span class="quick-start-index" aria-hidden="true">01</span><div><h3>连接设备</h3><p>点击上方的「连接设备」，在浏览器弹窗中选择墨水屏。连接后会自动同步时间并读取电压、固件版本。</p></div></li>
-				<li><span class="quick-start-index" aria-hidden="true">02</span><div><h3>选择显示模式</h3><p>在「设备控制」选择日历、时钟或待办布局，设备会按所选模式刷新屏幕。</p><button type="button" class="secondary" data-workspace-link="todoWorkspace">配置待办</button></div></li>
+				<li><span class="quick-start-index" aria-hidden="true">02</span><div><h3>选择显示模式</h3><p id="quickStartModeHint">在「设备控制」选择日历、时钟或待办布局，设备会按所选模式刷新屏幕。</p><button type="button" class="secondary" data-workspace-link="todoWorkspace">配置待办</button></div></li>
 				<li><span class="quick-start-index" aria-hidden="true">03</span><div><h3>创作并发送</h3><p>在「图片工作台」导入图片，或直接用画笔、文字和课程表创作，预览确认后发送到屏幕。</p><button type="button" class="secondary" data-workspace-link="imageWorkspace">打开图片工作台</button></div></li>
 			</ol>
-			<p class="field-hint quick-start-note">设备离线时仍会按已同步的内容刷新；外置 Flash 中的日历、布局和字模可在「设备资源」工作区更新。</p>
+			<p id="quickStartStorageHint" class="field-hint quick-start-note">设备离线时仍会按已同步的内容刷新；外置 Flash 中的日历、布局和字模可在「设备资源」工作区更新。</p>
 		</section>
 		</div>
 		<section id="imageWorkspace" class="section image-section" data-workspace-panel="imageWorkspace" aria-labelledby="imageHeading" tabindex="-1" hidden>
@@ -432,13 +452,13 @@
 			<p id="calendarAnnotationStatus" class="annotation-status" role="status" aria-live="polite"></p>
 			<div class="annotation-device-panel">
 				<div><h3>同步到设备</h3><p>添加或更新标注后，点击保存，让设备日历应用当前列表。</p></div>
-				<div class="annotation-device-actions"><button data-device-operation type="button" class="primary" onclick="CalendarAnnotations.save()">保存到设备</button><button data-device-operation type="button" class="secondary" onclick="CalendarAnnotations.loadFromDevice()">从设备读取</button></div>
+				<div class="annotation-device-actions"><button data-device-operation type="button" class="primary" data-device-capability="4" onclick="CalendarAnnotations.save()">保存到设备</button><button data-device-operation type="button" class="secondary" data-device-capability="4" onclick="CalendarAnnotations.loadFromDevice()">从设备读取</button></div>
 			</div>
 			<div class="annotation-list-heading"><h3>标注列表</h3><span id="calendarAnnotationsSummary">尚未添加标注</span></div>
 			<div class="table-scroll annotation-list" tabindex="0" role="region" aria-label="日期标注列表">
 				<table class="anno-table"><caption class="sr-only">已添加的日期标注</caption><thead><tr><th scope="col">日期</th><th scope="col">标注内容</th><th scope="col">显示设置</th><th scope="col">操作</th></tr></thead><tbody id="calendarAnnotationsList"></tbody></table>
 			</div>
-			<details class="help-details annotation-management"><summary>备份与管理</summary><p class="dfu-hint">升级旧设备前，可导出配置和日期标注作为迁移备份。</p><div class="annotation-management-actions"><button data-device-operation type="button" class="secondary" onclick="exportMigrationBundle()">导出迁移备份</button><button data-device-operation type="button" class="danger" onclick="CalendarAnnotations.clearDevice()">清除设备标注</button></div></details>
+			<details class="help-details annotation-management"><summary>备份与管理</summary><p class="dfu-hint">升级旧设备前，可导出配置和日期标注作为迁移备份。</p><div class="annotation-management-actions"><button data-device-operation type="button" class="secondary" onclick="exportMigrationBundle()">导出迁移备份</button><button data-device-operation type="button" class="danger" data-device-capability="4" onclick="CalendarAnnotations.clearDevice()">清除设备标注</button></div></details>
 			<details class="help-details annotation-rules"><summary>标注显示规则</summary><ul><li>短标签最多 9 个字节，通常可输入 3 个汉字或 9 个英文字母；缺失字模会在保存时由网页生成并写入设备。</li><li>标签显示在日期下方时，会替换该日的节日或农历文字，并显示红点；带有「休／班」标记的日期，红点改到左上角。</li><li>标签显示在右上角时，保留节日和农历；标签留空时仅显示红点。</li><li>当日日期下方为红色背景，请使用白色或黑色标签；红字会与背景重合。</li><li>英文字母使用小号字库；白色标签在白色背景上可能不明显。</li></ul><p class="dfu-hint">连接新版设备后自动读取标注，收到外置 Flash 写入确认后提示保存成功。</p></details>
 		</section>
 		<section id="externalResources" class="section" data-workspace-panel="externalResources" aria-labelledby="resourcesHeading" tabindex="-1" hidden>
@@ -648,24 +668,24 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261117g"></script>
-	<script defer src="js/china_holidays.js?v=20261117g"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261117g"></script>
-	<script defer src="js/dithering.js?v=20261117g"></script>
-	<script defer src="js/paint.js?v=20261117g"></script>
-	<script defer src="js/paint_schedule.js?v=20261117g"></script>
-	<script defer src="js/crop.js?v=20261117g"></script>
-	<script defer src="js/rle.js?v=20261117g"></script>
-	<script defer src="js/ble_transfer.js?v=20261117g"></script>
-	<script defer src="js/calendar_annotations.js?v=20261117g"></script>
-	<script defer src="js/resource_store.js?v=20261117g"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261117g"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261117g"></script>
-	<script defer src="js/resource_builder.js?v=20261117g"></script>
-	<script defer src="js/todo_sync.js?v=20261117g"></script>
-	<script defer src="js/todo_calendar.js?v=20261117g"></script>
-	<script defer src="js/console_ui.js?v=20261117g"></script>
-	<script defer src="js/site_statistics.js?v=20261117g"></script>
+	<script defer src="js/main.js?v=20261118b"></script>
+	<script defer src="js/china_holidays.js?v=20261118b"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261118b"></script>
+	<script defer src="js/dithering.js?v=20261118b"></script>
+	<script defer src="js/paint.js?v=20261118b"></script>
+	<script defer src="js/paint_schedule.js?v=20261118b"></script>
+	<script defer src="js/crop.js?v=20261118b"></script>
+	<script defer src="js/rle.js?v=20261118b"></script>
+	<script defer src="js/ble_transfer.js?v=20261118b"></script>
+	<script defer src="js/calendar_annotations.js?v=20261118b"></script>
+	<script defer src="js/resource_store.js?v=20261118b"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261118b"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261118b"></script>
+	<script defer src="js/resource_builder.js?v=20261118b"></script>
+	<script defer src="js/todo_sync.js?v=20261118b"></script>
+	<script defer src="js/todo_calendar.js?v=20261118b"></script>
+	<script defer src="js/console_ui.js?v=20261118b"></script>
+	<script defer src="js/site_statistics.js?v=20261118b"></script>
 </body>
 
 </html>

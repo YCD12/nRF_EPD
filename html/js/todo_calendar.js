@@ -658,6 +658,9 @@
       } catch (error) { this.report(error.message, true); }
     },
     requireDevice() {
+      if (typeof root.deviceSupports === 'function' && !root.deviceSupports(3)) {
+        this.report('当前设备不支持待办事项。', true); return false;
+      }
       if (typeof epdCharacteristic === 'undefined' || !epdCharacteristic) {
         this.report('请先连接设备，再读取或保存待办事项。', true); return false;
       }
@@ -722,7 +725,8 @@
     },
     controls(forceDisabled = false) {
       const ready = typeof epdCharacteristic !== 'undefined' && !!epdCharacteristic &&
-        firmwarePolicy.isNewFirmware(typeof appVersion === 'undefined' ? undefined : appVersion);
+        firmwarePolicy.isNewFirmware(typeof appVersion === 'undefined' ? undefined : appVersion) &&
+        (typeof root.deviceSupports !== 'function' || root.deviceSupports(3));
       const busy = forceDisabled || !!root.DeviceOperations?.current || !!root.ExternalResourceInstaller?.busy?.();
       for (const id of ['todoCalendarSave', 'todoCalendarRead', 'todocalendarmodebutton', 'todofullmodebutton', 'todoCalendarActivate']) {
         const button = this.element(id); if (button) button.disabled = !ready || busy;

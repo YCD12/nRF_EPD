@@ -53,6 +53,7 @@ body.theme-dark {
     --shadow-raised: 0 10px 30px rgba(0, 0, 0, .30);
 }
 * { box-sizing: border-box; }
+#liteBroadcastSettings[hidden], #liteHolidaySettings[hidden] { display: none !important; }
 html { background: var(--bg-color); scroll-behavior: smooth; scroll-padding-top: 100px; }
 body { margin: 0; background: var(--bg-color); color: var(--text-color); font: 14px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; touch-action: manipulation; }
 a { color: var(--accent-text); }
@@ -132,7 +133,7 @@ body.debug-mode .debug { display: flex !important; }
 .connection-badge.is-connecting, .connection-badge.is-busy { background: var(--accent-bg); color: var(--accent-text); border-color: var(--primary-color); }
 .connection-badge.is-unsupported { color: var(--warning-color); background: var(--warning-bg); }
 .device-info { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
-.header-device-info { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); flex: 1 1 280px; min-width: 0; gap: 10px; margin-top: 0; }
+.header-device-info { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 1 1 390px; min-width: 0; gap: 10px; margin-top: 0; }
 .header-device-info .device-metric { min-width: 0; padding: 10px 12px; }
 .header-device-info .device-warning { line-height: 1.5; }
 .device-metric { flex: 1; min-width: 130px; align-self: stretch; padding: 12px 15px; border-radius: 9px; background: var(--surface-soft); }

@@ -72,34 +72,35 @@ int main(void)
     m_conn_handle = BLE_CONN_HANDLE_INVALID;
     disconnect_for_run();
     assert(disconnects == 1);
-    /* Disconnect preserves the normal timeout policy; only timeout arms wake. */
+    /* Full (product 0) remains discoverable even with a legacy wakeup pin. */
     on_adv_evt(BLE_ADV_EVT_IDLE);
-    assert(starts == 1 && sleeps == 0 && m_wakeup_armed && gpio_arm == 1);
+    assert(starts == 2 && sleeps == 0 && !m_wakeup_armed && gpio_arm == 0);
+    /* The GPIO helper is retained for other explicit recovery paths. */
+    setup_wakeup_pin(7);
     setup_wakeup_pin(7);
     assert(gpio_arm == 1);
     GPIOTE_IRQHandler();
-    assert(!m_wakeup_armed && starts == 2 && gpio_disarm == 1 && m_wakeup_pin == 0xFFU);
+    assert(!m_wakeup_armed && starts == 3 && gpio_disarm == 1 && m_wakeup_pin == 0xFFU);
 
     m_epd.config.wakeup_pin = 255;
     on_adv_evt(BLE_ADV_EVT_IDLE);
-    assert(starts == 3); /* No wake pin: advertising restarts as before. */
+    assert(starts == 4);
     m_conn_handle = 42;
     disconnect_error = NRF_ERROR_INVALID_STATE;
     disconnect_for_run();
     assert(disconnects == 2 && gpio_arm == 1);
     m_conn_handle = BLE_CONN_HANDLE_INVALID;
     on_adv_evt(BLE_ADV_EVT_IDLE);
-    assert(starts == 4);
+    assert(starts == 5);
     m_epd.config.wakeup_pin = 7;
     ready = false;
     on_adv_evt(BLE_ADV_EVT_IDLE);
-    assert(starts == 5 && !m_wakeup_armed); /* Damaged GUI resources stay repairable. */
+    assert(starts == 6 && !m_wakeup_armed); /* Damaged GUI resources stay repairable. */
     ready = true;
     on_adv_evt(BLE_ADV_EVT_IDLE);
-    assert(starts == 5 && m_wakeup_armed && sleeps == 0 && gpio_arm == 2);
-    GPIOTE_IRQHandler();
+    assert(starts == 7 && !m_wakeup_armed && sleeps == 0 && gpio_arm == 1);
     m_epd.config.display_mode = MODE_PICTURE;
     on_adv_evt(BLE_ADV_EVT_IDLE);
-    assert(sleeps == 1); /* Keep the existing picture-mode timeout behavior. */
-    puts("PASS: apply/disconnect preserves advertising timeout, wake and recovery policy");
+    assert(starts == 8 && sleeps == 0 && !m_wakeup_armed);
+    puts("PASS: Full advertising timeout stays discoverable with legacy pins in clock/picture modes");
 }

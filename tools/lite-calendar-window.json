@@ -1,0 +1,9 @@
+{
+  "_comment": "Lite CAL1 embedded window. year_min..year_max = 2026..2027; year_base = 2025. Calculation tables are the 2025-based slice of tools/dist (2024..2030 source): lunar_month_days[0]/solar_new_year[0] is the base year, followed by rows for lunar/spring years 2025..2027. jieqi_year_bits keeps the 3-byte correction rows for 2025..2027 (the firmware indexes rows by calc_year - (year_min-1)). holiday_year 2026 uses resource_pack.py's default holiday table; later years are updated through the web annual-table channel.",
+  "year_min": 2026,
+  "year_max": 2027,
+  "holiday_year": 2026,
+  "lunar_month_days": [2025, 54446, 5276, 6732],
+  "solar_new_year": [2025, 1036861, 1037393, 1037894],
+  "jieqi_year_bits": [190, 166, 153, 156, 162, 152, 128, 0, 24]
+}

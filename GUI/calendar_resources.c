@@ -2,6 +2,10 @@
 #include "resource_layout.h"
 #include "resource_store.h"
 #include <string.h>
+#include "epd_features.h"
+#if EPD_IS_LITE
+#include "lite_holiday.h"
+#endif
 
 #define CAL_MAGIC 0x314C4143UL /* CAL1 */
 #define CAL_VERSION 1U
@@ -9,12 +13,26 @@
 #define CAL_ENTRY_SIZE 16U
 #define CAL_SECTIONS 16U
 
+static uint16_t u16(const uint8_t *p) { return p[0] | ((uint16_t)p[1] << 8); }
+
+#if EPD_IS_LITE
+#include "builtin_calendar_resources.h"
+/* Immutable, generated and host-validated data cannot be replaced on device.
+ * Keep the generic external CAL1 parser and its mutable index full-only. */
+typedef builtin_calendar_section_t section_t;
+#define m_sections builtin_calendar_sections
+#define m_holiday_year BUILTIN_CALENDAR_HOLIDAY_YEAR
+bool calendar_resources_init(void) { return true; }
+bool calendar_resources_ready(void) { return true; }
+bool calendar_resources_retry_init(void) { return true; }
+uint16_t calendar_resources_year_min(void) { return BUILTIN_CALENDAR_YEAR_MIN; }
+uint16_t calendar_resources_year_max(void) { return BUILTIN_CALENDAR_YEAR_MAX; }
+uint16_t calendar_resources_holiday_year(void) { return BUILTIN_CALENDAR_HOLIDAY_YEAR; }
+#else
 typedef struct { uint32_t offset; uint16_t item_size, count; } section_t;
 static section_t m_sections[CAL_SECTIONS];
 static uint16_t m_year_min, m_year_max, m_holiday_year;
 static bool m_attempted, m_ready;
-
-static uint16_t u16(const uint8_t *p) { return p[0] | ((uint16_t)p[1] << 8); }
 
 bool calendar_resources_init(void)
 {
@@ -79,17 +97,23 @@ bool calendar_resources_retry_init(void)
 uint16_t calendar_resources_year_min(void) { return calendar_resources_init() ? m_year_min : 0U; }
 uint16_t calendar_resources_year_max(void) { return calendar_resources_init() ? m_year_max : 0U; }
 uint16_t calendar_resources_holiday_year(void) { return calendar_resources_init() ? m_holiday_year : 0U; }
+#endif
 
 bool calendar_resource_read(calendar_resource_section_t section, uint16_t index,
                             void *data, size_t length)
 {
     if (!calendar_resources_init() || section < 1 || section >= CAL_RES_SECTION_COUNT || !data)
         return false;
-    section_t *s = &m_sections[section - 1U];
+    const section_t *s = &m_sections[section - 1U];
     if (index >= s->count || length != s->item_size) return false;
+#if EPD_IS_LITE
+    memcpy(data,builtin_calendar_data+s->offset+(uint32_t)index*s->item_size,length);
+    return true;
+#else
     return resource_store_read(RS_PART_CALENDAR_RESOURCES,
                                s->offset + (uint32_t)index * s->item_size,
                                data, length) == RS_OK;
+#endif
 }
 
 bool calendar_resource_text(calendar_resource_section_t section, uint16_t index,
@@ -97,11 +121,15 @@ bool calendar_resource_text(calendar_resource_section_t section, uint16_t index,
 {
     if (!calendar_resources_init() || section < 1 || section >= CAL_RES_SECTION_COUNT ||
         !text || !capacity) return false;
-    section_t *s = &m_sections[section - 1U];
+    const section_t *s = &m_sections[section - 1U];
     if (index >= s->count || s->item_size > capacity ||
+#if EPD_IS_LITE
+        !calendar_resource_read(section,index,text,s->item_size)) return false;
+#else
         resource_store_read(RS_PART_CALENDAR_RESOURCES,
                             s->offset + (uint32_t)index * s->item_size,
                             text, s->item_size) != RS_OK) return false;
+#endif
     text[capacity - 1U] = '\0';
     return memchr(text, '\0', s->item_size) != NULL;
 }
@@ -129,7 +157,7 @@ bool calendar_resource_festival(calendar_resource_section_t section,
     if (!calendar_resources_init() || !name || capacity < 10U ||
         (section != CAL_RES_SOLAR_FESTIVALS && section != CAL_RES_LUNAR_FESTIVALS))
         return false;
-    section_t *s = &m_sections[section - 1U];
+    const section_t *s = &m_sections[section - 1U];
     if (s->item_size != sizeof(raw)) return false;
     for (uint16_t i = 0; i < s->count; ++i) {
         if (!calendar_resource_read(section, i, raw, sizeof(raw))) return false;
@@ -144,9 +172,13 @@ bool calendar_resource_festival(calendar_resource_section_t section,
 
 bool calendar_resource_holiday(uint16_t year, uint8_t month, uint8_t day, bool *work)
 {
+#if EPD_IS_LITE
+    int overridden = lite_holiday_lookup(year, month, day, work);
+    if (overridden >= 0) return overridden != 0;
+#endif
     uint8_t raw[2];
     if (!calendar_resources_init() || !work || year != m_holiday_year) return false;
-    section_t *s = &m_sections[CAL_RES_HOLIDAYS - 1U];
+    const section_t *s = &m_sections[CAL_RES_HOLIDAYS - 1U];
     if (s->item_size != sizeof(raw)) return false;
     for (uint16_t i = 0; i < s->count; ++i) {
         if (!calendar_resource_read(CAL_RES_HOLIDAYS, i, raw, sizeof(raw))) return false;
@@ -161,9 +193,11 @@ bool calendar_resource_holiday(uint16_t year, uint8_t month, uint8_t day, bool *
 
 void calendar_resources_invalidate(void)
 {
+#if !EPD_IS_LITE
     memset(m_sections, 0, sizeof(m_sections));
     m_year_min = m_year_max = m_holiday_year = 0U;
     m_attempted = m_ready = false;
+#endif
 }
 
 #if defined(CALENDAR_RESOURCES_HOST_TEST)

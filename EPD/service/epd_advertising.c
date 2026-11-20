@@ -39,6 +39,7 @@
  */
 /* SDK 17.1 startup adapter, specialized for the EPD advertising payload. */
 #include "epd_advertising.h"
+#include "epd_features.h"
 
 uint32_t epd_advertising_init(ble_advertising_t *advertising,
                              const ble_uuid_t *service_uuid,
@@ -58,7 +59,8 @@ uint32_t epd_advertising_init(ble_advertising_t *advertising,
 
     adv[0] = 2;
     adv[1] = BLE_GAP_AD_TYPE_FLAGS;
-    adv[2] = BLE_GAP_ADV_FLAGS_LE_ONLY_LIMITED_DISC_MODE;
+    adv[2] = EPD_IS_LITE ? BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE
+                         : BLE_GAP_ADV_FLAGS_LE_ONLY_LIMITED_DISC_MODE;
     adv[4] = name_length <= name_capacity ? BLE_GAP_AD_TYPE_COMPLETE_LOCAL_NAME
                                         : BLE_GAP_AD_TYPE_SHORT_LOCAL_NAME;
     if (name_length > name_capacity) name_length = name_capacity;
@@ -80,6 +82,9 @@ uint32_t epd_advertising_init(ble_advertising_t *advertising,
     advertising->adv_modes_config.ble_adv_fast_enabled = true;
     advertising->adv_modes_config.ble_adv_fast_interval = interval;
     advertising->adv_modes_config.ble_adv_fast_timeout = timeout;
+#if EPD_IS_LITE
+    advertising->adv_modes_config.ble_adv_on_disconnect_disabled = true;
+#endif
     advertising->conn_cfg_tag = conn_cfg_tag;
     advertising->evt_handler = handler;
     advertising->current_slave_link_conn_handle = BLE_CONN_HANDLE_INVALID;

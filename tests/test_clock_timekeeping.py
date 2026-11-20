@@ -50,7 +50,8 @@ def write_fixture(ppm):
     generated.write_text(fixture.replace("/* PRODUCTION_CLOCK */", configured), encoding="utf-8")
 
 compiler = shlex.split(os.environ.get("HOST_CC", "gcc")) + [
-    "-Wall", "-Werror", "-std=c11", "-I.", "-ISDK/17.1.0_ddde560"]
+    "-Wall", "-Werror", "-std=c11", "-I.", "-ISDK/17.1.0_ddde560",
+    "-include", "EPD/app/epd_features.h"]
 
 
 def run_case(prescaler, ppm):

@@ -16,6 +16,12 @@
 #include "calendar_annotations_store.h"
 #include "resource_store.h"
 #include "resource_layout.h"
+#if EPD_IS_LITE
+#include "lite_time.h"
+#include "lite_broadcast.h"
+#include "lite_holiday_transfer.h"
+#include "epd_ext_protocol.h"
+#endif
 
 /* 拼 t=/v=/mtu= 通知串。 */
 static size_t epd_append_char(char* out, size_t out_size, size_t pos, char value) {
@@ -146,6 +152,9 @@ void epd_record_ack_process(ble_epd_t *p_epd)
     if (p_epd->conn_handle == BLE_CONN_HANDLE_INVALID || p_epd->disconnect_pending ||
         !p_epd->is_notification_enabled) {
         p_epd->record_ack_pending = false;
+#if EPD_IS_LITE
+        p_epd->annotations_incompatible_pending = false;
+#endif
         (void)epd_config_take_save_result(&result, &revision, &crc);
         (void)calendar_annotations_store_take_save_result(&result, &revision, &crc);
         return;
@@ -154,8 +163,18 @@ void epd_record_ack_process(ble_epd_t *p_epd)
         uint8_t partition = 0U;
         if (epd_config_take_save_result(&result, &revision, &crc))
             partition = RS_PART_EPD_CONFIG;
+#if EPD_IS_LITE
+        else if (p_epd->annotations_incompatible_pending) {
+            p_epd->annotations_incompatible_pending = false;
+            partition = RS_PART_CALENDAR_ANNOTATIONS;
+            result = RS_INCOMPATIBLE;
+            revision = 0U;
+            crc = p_epd->annotations_incompatible_crc;
+        }
+#else
         else if (calendar_annotations_store_take_save_result(&result, &revision, &crc))
             partition = RS_PART_CALENDAR_ANNOTATIONS;
+#endif
         if (partition != 0U) {
             p_epd->record_ack[0] = EPD_RSP_RECORD_COMMIT;
             p_epd->record_ack[1] = partition;
@@ -194,6 +213,13 @@ void epd_config_readback_process(ble_epd_t *p_epd)
  * a later connection. */
 void epd_control_notifications_process(ble_epd_t *p_epd)
 {
+#if EPD_IS_LITE
+    lite_broadcast_process(&p_epd->config);
+    if (lite_holiday_transfer_process(app_uptime_seconds()) && p_epd->config.display_mode == MODE_CALENDAR) {
+        p_epd->force_full_refresh = true;
+        ble_epd_on_timer(p_epd, timestamp(), true);
+    }
+#endif
     uint8_t reply[sizeof(epd_config_t) + 2U];
     uint8_t ack[sizeof(p_epd->mode_ack)];
     uint16_t length;
@@ -202,6 +228,10 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
     bool ack_pending;
     if (!p_epd->is_notification_enabled || p_epd->disconnect_pending ||
         p_epd->conn_handle == BLE_CONN_HANDLE_INVALID) {
+#if EPD_IS_LITE
+        p_epd->time_status_pending = false;
+        p_epd->time_status_subscribed = false;
+#endif
         p_epd->initial_notify = 0U;
         p_epd->mode_ack_pending = false;
         return;
@@ -225,6 +255,39 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
             CRITICAL_REGION_EXIT();
         }
     }
+#if EPD_IS_LITE
+    /* Explicit GET opts in; preserve the legacy three initial packets. */
+    if (!p_epd->initial_notify) {
+        uint16_t response_length;
+        uint32_t response_generation;
+        const uint8_t *response = lite_broadcast_response(&response_length, &response_generation);
+        if (response_length && resource_notification_send(p_epd, response_generation,
+                (uint8_t *)response, response_length) == NRF_SUCCESS)
+            lite_broadcast_response_sent();
+        response = lite_holiday_reply(&response_length, &response_generation);
+        if (response_length && resource_notification_send(p_epd, response_generation,
+                (uint8_t *)response, response_length) == NRF_SUCCESS)
+            lite_holiday_reply_sent();
+    }
+    if (!p_epd->initial_notify && (p_epd->time_status_pending ||
+        (p_epd->time_status_subscribed &&
+         p_epd->time_status_generation != lite_time_generation()))) {
+        uint8_t status[EPD_TIME_STATUS_LEN];
+        bool requested = p_epd->time_status_pending;
+        uint8_t token = requested ? p_epd->time_status_token : 0U;
+        lite_time_status(status, token);
+        if (resource_notification_send(p_epd, generation, status, sizeof(status)) == NRF_SUCCESS) {
+            CRITICAL_REGION_ENTER();
+            if (generation == p_epd->connection_generation) {
+                p_epd->time_status_generation = (uint16_t)status[10] |
+                                               ((uint16_t)status[11] << 8);
+                if (requested && token == p_epd->time_status_token)
+                    p_epd->time_status_pending = false;
+            }
+            CRITICAL_REGION_EXIT();
+        }
+    }
+#endif
     CRITICAL_REGION_ENTER();
     ack_pending = p_epd->mode_ack_pending;
     if (ack_pending) memcpy(ack, p_epd->mode_ack, sizeof(ack));

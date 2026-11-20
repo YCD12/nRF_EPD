@@ -119,6 +119,10 @@ const CalendarAnnotations = {
   },
 
   requireDevice() {
+    if (typeof deviceSupports === 'function' && !deviceSupports(4)) {
+      this.report('当前设备不支持日期标注；精简版仅支持固定日历和传图。', true);
+      return false;
+    }
     if (typeof write !== 'function' || !epdCharacteristic) {
       this.report('请先连接设备，再读取或保存日期标注。', true);
       return false;

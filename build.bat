@@ -13,6 +13,18 @@ rem override this setting, so build.bat build -j8 remains a one-job build.
 pushd "%~dp0" || exit /b 1
 set "ACTION=build"
 set "MAKE_EXTRA="
+rem The full release entry must never compile/merge/publish PROFILE=lite.
+rem Detect both an inherited environment value and a make-style CLI override;
+rem this wrapper merges the full HEX in cmd, outside the Makefile target guard.
+set "LITE_REQUESTED="
+if /I "%PROFILE%"=="lite" set "LITE_REQUESTED=1"
+echo %* | findstr /I /C:"PROFILE=lite" >nul 2>nul
+if not errorlevel 1 set "LITE_REQUESTED=1"
+if defined LITE_REQUESTED (
+    echo Error: build.bat is the full release entry; use build_lite.bat for PROFILE=lite.
+    popd
+    exit /b 2
+)
 set "SOFTDEVICE_HEX=SDK\17.1.0_ddde560\components\softdevice\s112\hex\s112_nrf52_7.3.0_softdevice.hex"
 
 if /I "%~1"=="clean" goto :select_clean
@@ -219,50 +231,12 @@ exit /b 0
 
 :clean
 echo =========================================
-echo Cleaning build output...
+echo Cleaning firmware and host-test output...
 echo =========================================
-if not exist "_build" exit /b 0
-
-rem Host-test executables may briefly be held by Defender, Explorer, or a
-rem just-finished test process. Retry once and avoid noisy cmd error text.
-rmdir /s /q "_build" >nul 2>nul
-if exist "_build" (
-    echo Some previous build files are still in use; retrying cleanup...
-    powershell -NoProfile -NonInteractive -Command "Start-Sleep -Seconds 1" >nul 2>nul
-    rmdir /s /q "_build" >nul 2>nul
-)
-if not exist "_build" exit /b 0
-
-rem The directory itself can be locked by an ACL written by another tool
-rem (for example an offline sandbox), even when its contents are writable and
-rem no process is running. Empty it and reuse it instead of failing the build:
-rem every object is recompiled when the .build-options stamp changes, and with
-rem an empty directory no stale object can be mistaken for an up-to-date one.
-echo Warning: _build cannot be removed as a directory ^(protected by another tool^).
-echo          Clearing its contents and reusing it for this build.
-del /f /s /q "_build\*.*" >nul 2>nul
-for /d %%D in ("_build\*") do rmdir /s /q "%%~fD" >nul 2>nul
-set "BUILD_LEFTOVERS="
-for /f %%F in ('dir /b "_build" 2^>nul') do set "BUILD_LEFTOVERS=1"
-if defined BUILD_LEFTOVERS (
-    echo Error: _build is protected and its old contents cannot be cleared.
-    echo        Remove it from an elevated shell, then retry:
-    echo   takeown /f "_build" /r /d y ^&^& icacls "_build" /grant "%%USERNAME%%":F ^&^& rmdir /s /q "_build"
-    exit /b 1
-)
-rem Verify the reused directory is writable; otherwise compilation would fail
-rem later with a confusing linker/tool error.
-> "_build\.write_probe" echo probe
-if not exist "_build\.write_probe" (
-    echo Error: _build is not writable. Remove it from an elevated shell:
-    echo   takeown /f "_build" /r /d y ^&^& icacls "_build" /grant "%%USERNAME%%":F ^&^& rmdir /s /q "_build"
-    exit /b 1
-)
-del /f /q "_build\.write_probe" >nul 2>nul
-echo Note: _build is now empty but the protected directory remains.
-echo       To remove it permanently, run in an elevated terminal:
-echo   takeown /f "_build" /r /d y ^&^& icacls "_build" /grant "%%USERNAME%%":F ^&^& rmdir /s /q "_build"
-exit /b 0
+rem Logs may belong to an active local web server. Clean only owned build
+rem artifacts and keep the output root, which can have a protected ACL.
+python "%~dp0tools\clean_build_output.py" --output "_build"
+exit /b %errorlevel%
 
 :make_firmware
 echo =========================================

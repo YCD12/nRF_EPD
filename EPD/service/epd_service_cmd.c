@@ -27,6 +27,10 @@
 #include "resource_store.h"
 #include "todo_items.h"
 #include "fonts.h"
+#if EPD_IS_LITE
+#include "lite_time.h"
+#include "lite_broadcast.h"
+#endif
 
 // SET_TIME 频率限制(秒)。同一时间窗口内仅允许一次 SET_TIME 触发屏幕更新(PRD §4.3)。
 #define EPD_SET_TIME_RATE_LIMIT_S 10U
@@ -128,6 +132,9 @@ static bool epd_config_pins_valid(const epd_config_t *cfg)
     for (unsigned i = 0; i < offsetof(epd_config_t, display_mode); i++) {
         if (i == offsetof(epd_config_t, model_id)) continue;
         if (i >= offsetof(epd_config_t, bs_pin) && pins[i] == 0xFFU) continue;
+#if EPD_IS_LITE
+        if (pins[i] >= 12U && pins[i] <= 15U) return false;
+#endif
         if (!nrf_gpio_pin_present_check(pins[i])) return false;
     }
     return true;
@@ -145,7 +152,7 @@ bool epd_config_validate(const epd_config_t *cfg)
 void epd_config_defaults(epd_config_t *cfg)
 {
     *cfg = (epd_config_t)EPD_BOARD_DEFAULT_CONFIG;
-    cfg->display_mode = MODE_CLOCK_CALENDAR;
+    cfg->display_mode = EPD_IS_LITE ? MODE_CALENDAR : MODE_CLOCK_CALENDAR;
 }
 
 /* Main only. Retire the old hardware before loading new pins; the connection,
@@ -155,9 +162,20 @@ bool epd_config_apply(ble_epd_t *p_epd, epd_config_t *candidate)
 {
     if (!epd_config_validate(candidate)) return false;
     if (memcmp(&p_epd->config, candidate, sizeof(*candidate)) == 0) return true;
+#if EPD_IS_LITE
+    /* wakeup_pin is communication policy, not a panel pin. Keep an in-flight
+     * image's GPIO/SRAM when only the recovery input changes. */
+    bool hardware_changed = memcmp(&p_epd->config, candidate,
+                                   offsetof(epd_config_t, wakeup_pin)) != 0 ||
+                            memcmp(&p_epd->config.led_pin, &candidate->led_pin, 2U) != 0;
+#else
     bool hardware_changed = memcmp(&p_epd->config, candidate,
                                    offsetof(epd_config_t, display_mode)) != 0;
+#endif
     if (hardware_changed) {
+#if EPD_IS_LITE
+        epd_panel_retire(p_epd);
+#else
         if (p_epd->epd != NULL) {
             EPD_ClearBusyAbort();
             p_epd->epd->drv->sleep(p_epd->epd);
@@ -167,6 +185,7 @@ bool epd_config_apply(ble_epd_t *p_epd, epd_config_t *candidate)
             EPD_GPIO_Uninit();
             p_epd->gpio_connection_ref = false;
         }
+#endif
     }
     p_epd->config = *candidate;
     if (hardware_changed) EPD_GPIO_Load(&p_epd->config);
@@ -227,6 +246,14 @@ static void cmd_display(ble_epd_t *p_epd, uint8_t *data, uint16_t length)
             if (EPD_BusyAbortRequested() || epd_service_busy_error(p_epd)) result = RS_IO;
         }
     }
+#if EPD_IS_LITE
+    if (result != RS_OK || data[0] == EPD_CMD_REFRESH || length == 1U || data[1]) {
+        p_epd->transfer_ctx.transfer_active = false;
+        epd_panel_retire(p_epd);
+    } else {
+        p_epd->image_last_activity = app_uptime_seconds(); /* CLEAR(false) keeps panel RAM. */
+    }
+#endif
     CRITICAL_REGION_ENTER();
     if (generation == p_epd->connection_generation && !p_epd->disconnect_pending)
         epd_command_ack(p_epd, data, length, result);
@@ -236,9 +263,15 @@ static void cmd_display(ble_epd_t *p_epd, uint8_t *data, uint16_t length)
 static void cmd_sleep(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 面板睡眠 */
 {
     (void)p_data; (void)length;
+#if EPD_IS_LITE
+    epd_panel_retire(p_epd);
+    p_epd->transfer_ctx.transfer_active = false;
+    p_epd->picture_entry_pending = false;
+#else
     if (p_epd->epd == NULL) return;
     p_epd->epd->drv->sleep(p_epd->epd);
     p_epd->epd = NULL;
+#endif
     p_epd->force_full_refresh = true;
     epd_clock_refresh_invalidate();
 }
@@ -249,6 +282,9 @@ static void cmd_set_time(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
     bool rate_limited;
     bool mode_changed = false;
     uint32_t now;
+#if EPD_IS_LITE
+    bool needs_sync = !lite_time_valid();
+#endif
 
     if (length < 5) return;
 
@@ -274,7 +310,13 @@ static void cmd_set_time(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
         uint32_t ts = epd_parse_time_payload(p_data, length);
         set_timestamp(ts);
         p_epd->last_set_time_ts = now;
+#if EPD_IS_LITE
+        /* The calendar shows dates, not seconds. The timer still catches a
+         * changed/unrendered day and failed frames; force only a mode/SYNC edit. */
+        ble_epd_on_timer(p_epd, ts, mode_changed || needs_sync);
+#else
         ble_epd_on_timer(p_epd, ts, true);
+#endif
     } else if (mode_changed) {
         ble_epd_on_timer(p_epd, timestamp(), true);
     }
@@ -283,11 +325,18 @@ static void cmd_set_time(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
 static void cmd_sync_time_silent(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 只改时间戳，不刷新 */
 {
     if (length < 5) return;
+#if EPD_IS_LITE
+    bool needs_sync = !lite_time_valid();
+#endif
     uint32_t ts = epd_parse_time_payload(p_data, length);
     set_timestamp(ts);
     NRF_LOG_INFO("[EPD]: Time synced silently\n");
     epd_send_time(p_epd);
     epd_send_mtu(p_epd);
+#if EPD_IS_LITE
+    /* A same-day reconnect must not redraw an already synced calendar. */
+    ble_epd_on_timer(p_epd, ts, needs_sync);
+#endif
 }
 
 static void cmd_set_week_start(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 0=周日，立即写配置 */
@@ -335,6 +384,44 @@ calendar_annotations_tx_result_t annotations_tx_send(void *context,
 
 static void cmd_set_annotations(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length)
 {
+#if EPD_IS_LITE
+    if (length < 2U) return;
+    if (p_data[1] == CALENDAR_ANNO_OP_GET) {
+        calendar_annotations_tx_start(&p_epd->annotations_tx);
+        return;
+    }
+    if (p_data[1] == CALENDAR_ANNO_OP_CLEAR) {
+        static const uint8_t empty[16] = {'A','N','N','O',1,16,0,0};
+        p_epd->annotations_incompatible_crc = resource_crc32(0xffffffffU, empty, sizeof(empty)) ^ 0xffffffffU;
+        p_epd->annotations_incompatible_pending = true;
+        p_epd->lite_annotations_offset = 0U;
+        return;
+    }
+    if (p_data[1] != CALENDAR_ANNO_OP_WRITE || length <= 6U ||
+        p_epd->annotations_incompatible_pending) return;
+    uint16_t offset = (uint16_t)p_data[2] | ((uint16_t)p_data[3] << 8);
+    uint16_t total = (uint16_t)p_data[4] | ((uint16_t)p_data[5] << 8);
+    uint16_t size = length - 6U;
+    uint32_t now = app_uptime_seconds();
+    if ((uint32_t)(now - p_epd->annotations_rx_last_activity) >= 10U)
+        p_epd->lite_annotations_offset = 0U;
+    if (total < CALENDAR_ANNOTATIONS_HEADER_SIZE || total > CALENDAR_ANNOTATIONS_MAX_BYTES ||
+        offset > total || size > total - offset) return;
+    if (offset == 0U) {
+        p_epd->lite_annotations_offset = 0U;
+        p_epd->lite_annotations_total = total;
+        p_epd->lite_annotations_crc = 0xffffffffU;
+    }
+    if (offset != p_epd->lite_annotations_offset || total != p_epd->lite_annotations_total) return;
+    p_epd->lite_annotations_crc = resource_crc32(p_epd->lite_annotations_crc, p_data + 6U, size);
+    p_epd->lite_annotations_offset += size;
+    p_epd->annotations_rx_last_activity = now;
+    if (p_epd->lite_annotations_offset == total) {
+        p_epd->annotations_incompatible_crc = p_epd->lite_annotations_crc ^ 0xffffffffU;
+        p_epd->annotations_incompatible_pending = true;
+        p_epd->lite_annotations_offset = 0U;
+    }
+#else
     calendar_anno_rx_t rx;
     uint16_t offset;
     uint16_t total;
@@ -373,19 +460,27 @@ static void cmd_set_annotations(ble_epd_t *p_epd, uint8_t *p_data, uint16_t leng
     } else if (rx == CALENDAR_ANNO_RX_RECOVERED) {
         p_epd->annotations_rx_last_activity = 0U;
     }
+#endif
 }
 
 bool epd_todo_font_valid(void)
 {
+#if EPD_FEATURE_TODO
     if (todo_items_font_slot() != 3U ||
         GUI_TodoFontMatches(todo_items_font_size(), todo_items_font_key())) return true;
     todo_items_suspend_display();
     return false;
+#else
+    return true;
+#endif
 }
 
 static void cmd_set_mode(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 切显示模式并立刻刷新 */
 {
     if (length < 2) return;
+#if EPD_IS_LITE
+    if (p_data[1] > 1U) { epd_command_ack(p_epd,p_data,length,RS_INCOMPATIBLE); return; }
+#endif
     uint32_t generation = p_epd->connection_generation;
     if (length != EPD_MODE_REQUEST_SIZE ||
         !epd_display_mode_valid(p_data[1]) ||
@@ -393,6 +488,7 @@ static void cmd_set_mode(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
         epd_command_ack(p_epd, p_data, length, RS_INVALID);
         return;
     }
+#if EPD_FEATURE_TODO
     /* Mode commands run in main: retry a transient startup read failure before
      * rejecting TODO. Other modes remain usable if this optional package is bad. */
     if (epd_is_todo_mode((display_mode_t)p_data[1]) && !todo_items_ready() && !todo_items_init()) {
@@ -403,6 +499,7 @@ static void cmd_set_mode(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
         epd_command_ack(p_epd, p_data, length, RS_INVALID);
         return;
     }
+#endif
     set_timestamp(epd_parse_time_payload(p_data + 3, 6U));
     if (p_epd->config.week_start != p_data[3]) {
         p_epd->config.week_start = p_data[3];
@@ -423,22 +520,49 @@ static void cmd_set_mode(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
         epd_command_ack(p_epd, p_data, length, RS_OK);
 }
 
-static void cmd_set_config(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 整包配置写入并全刷 */
+static void cmd_set_config(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 配置写入；Lite 按显示变化决定强刷 */
 {
     if (length < 2) return;
     epd_config_t candidate = p_epd->config;
     memcpy(&candidate, &p_data[1], (length - 1 > EPD_CONFIG_SIZE) ? EPD_CONFIG_SIZE : length - 1);
+#if EPD_IS_LITE
+    /* Panel/model pins plus LED/EN/mode/week affect visible operation;
+     * wakeup and the full-only maintenance interval do not. */
+    bool force_refresh = memcmp(&p_epd->config, &candidate,
+                                offsetof(epd_config_t, wakeup_pin)) != 0 ||
+                         memcmp(&p_epd->config.led_pin, &candidate.led_pin, 4U) != 0;
+#endif
     if (!epd_config_apply(p_epd, &candidate)) return;
     epd_config_write(&p_epd->config);
 
+#if EPD_IS_LITE
+    /* Normal scheduling still handles changed dates and outstanding retries. */
+    ble_epd_on_timer(p_epd, timestamp(), force_refresh);
+#else
     // 配置更新后强制全刷并立刻刷新，使模式、周起始日等马上可见。
     p_epd->force_full_refresh = true;
     ble_epd_on_timer(p_epd, timestamp(), true);
+#endif
 }
 
 static void cmd_sys_sleep(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* MCU 睡眠 */
 {
     (void)p_epd; (void)p_data; (void)length;
+#if EPD_IS_LITE
+    /* User sleep must have a saved, conflict-free recovery pin. Critical
+     * battery shutdown calls sleep_mode_enter directly and remains allowed. */
+    bool allowed=lite_broadcast_wakeup_valid(&p_epd->config) &&
+                 epd_config_is_saved(&p_epd->config);
+    if(allowed) {
+        nrf_gpio_cfg_input(p_epd->config.wakeup_pin,NRF_GPIO_PIN_NOPULL);
+        allowed=!nrf_gpio_pin_read(p_epd->config.wakeup_pin);
+    }
+    if(!allowed) {
+        uint8_t response[]="sleep=invalid";
+        (void)ble_epd_string_send(p_epd,response,sizeof(response)-1U);
+        return;
+    }
+#endif
     sleep_mode_enter();
     app_feed_wdt();
 }
@@ -542,7 +666,8 @@ void epd_process_next_command(void* p_event_data, uint16_t event_size) {
     p_epd->cmd_queue.is_scheduled = false;
     p_epd->cmd_queue.is_processing = (!p_epd->init_pending || p_epd->init_prior_commands != 0U) &&
                                     !p_epd->disconnect_pending &&
-                                    p_epd->gpio_connection_ref && p_epd->conn_handle != BLE_CONN_HANDLE_INVALID;
+                                    (EPD_IS_LITE || p_epd->gpio_connection_ref) &&
+                                    p_epd->conn_handle != BLE_CONN_HANDLE_INVALID;
     if (p_epd->cmd_queue.is_processing) {
         available = epd_cmd_queue_pop(&p_epd->cmd_queue, &cmd_item);
         if (available && p_epd->init_pending && p_epd->init_prior_commands != 0U)

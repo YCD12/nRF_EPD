@@ -6,6 +6,11 @@
   let themeInitialized = false;
   let connectionState = {};
   let navigationInitialized = false;
+  let refreshNavigation = null;
+
+  function workspaceAvailable(id) {
+    return typeof global.deviceWorkspaceAvailable !== 'function' || global.deviceWorkspaceAvailable(id);
+  }
 
   function getDocument() {
     return global.document || (typeof document !== 'undefined' ? document : null);
@@ -84,6 +89,7 @@
     }
     setText('connectionLabel', label);
     setText('connectionDetail', detail);
+    if (refreshNavigation) refreshNavigation();
   }
 
   function initTheme() {
@@ -223,13 +229,14 @@
   }
 
   function ensureWorkspaceTools(id) {
+    if (!workspaceAvailable(id)) return;
     if (!LAZY_WORKSPACES[id]) { refreshWorkspace(id); return; }
     if (lazyBundleReady) { refreshWorkspace(id); return; }
     setWorkspaceBusy(workspacePanelFor(id), true);
     ensureLazyWorkspaceBundle()
       .then(() => {
         for (const workspaceId of Object.keys(LAZY_WORKSPACES)) setWorkspaceBusy(workspacePanelFor(workspaceId), false);
-        refreshWorkspace(id);
+        if (workspaceAvailable(id)) refreshWorkspace(id);
       })
       .catch(error => {
         setWorkspaceBusy(workspacePanelFor(id), false);
@@ -265,7 +272,13 @@
     const scrollPositions = new Map();
     let activeId = null;
     const activate = (id, focus = false) => {
-      const current = items.find(item => item.id === id) || items[0];
+      const requested = items.find(item => item.id === id);
+      const current = requested && workspaceAvailable(requested.id)
+        ? requested : items.find(item => workspaceAvailable(item.id));
+      if (!current) return;
+      if (requested && requested !== current && global.history?.replaceState) {
+        global.history.replaceState(global.history.state, '', '#' + current.id);
+      }
       const changed = activeId !== current.id;
       if (changed && viewport && activeId && !documentFlow()) scrollPositions.set(activeId, viewport.scrollTop);
       // Keep every panel mounted: Bluetooth, transfers and editor state stay alive.
@@ -295,11 +308,12 @@
       const panel = target && target.closest('[data-workspace-panel]');
       const current = items.find(item => item.panel === panel);
       activate(current ? current.id : items[0].id);
-      if (current && current.id === 'externalResources' && step && resourceStepSelect) resourceStepSelect(step);
+      if (current && workspaceAvailable(current.id) && current.id === 'externalResources' && step && resourceStepSelect) resourceStepSelect(step);
     };
     const navigate = (event, item, focus = false) => {
       if (event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
+      if (!workspaceAvailable(item.id)) { activate(item.id, focus); return; }
       const hash = '#' + item.id;
       if (global.location.hash !== hash) {
         // Change the URL without navigating or running the page initialization again.
@@ -307,15 +321,18 @@
       }
       activate(item.id, focus);
     };
-    items.forEach((item, index) => {
+    items.forEach(item => {
       item.link.setAttribute('aria-controls', item.panel.id);
       item.link.addEventListener('click', event => navigate(event, item));
       item.link.addEventListener('keydown', event => {
+        const available = items.filter(candidate => workspaceAvailable(candidate.id));
+        const index = available.indexOf(item);
+        if (index < 0) return;
         let next = null;
-        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = items[(index + 1) % items.length].link;
-        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = items[(index - 1 + items.length) % items.length].link;
-        else if (event.key === 'Home') next = items[0].link;
-        else if (event.key === 'End') next = items[items.length - 1].link;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = available[(index + 1) % available.length].link;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = available[(index - 1 + available.length) % available.length].link;
+        else if (event.key === 'Home') next = available[0].link;
+        else if (event.key === 'End') next = available[available.length - 1].link;
         if (!next) return;
         event.preventDefault();
         next.focus();
@@ -329,6 +346,17 @@
       const target = items.find(item => item.id === trigger.getAttribute('data-workspace-link'));
       if (target) trigger.addEventListener('click', event => navigate(event, target));
     }
+    refreshNavigation = () => {
+      for (const item of items) item.link.hidden = !workspaceAvailable(item.id);
+      for (const trigger of doc.querySelectorAll('[data-workspace-link]'))
+        trigger.hidden = !workspaceAvailable(trigger.getAttribute('data-workspace-link'));
+      if (activeId && !workspaceAvailable(activeId)) {
+        const active = items.find(item => item.id === activeId);
+        const focusMoved = active?.panel.contains?.(doc.activeElement) || active?.link === doc.activeElement;
+        activate(activeId, !!focusMoved);
+      }
+    };
+    refreshNavigation();
     activateHash();
     if (global.addEventListener) {
       global.addEventListener('hashchange', activateHash);

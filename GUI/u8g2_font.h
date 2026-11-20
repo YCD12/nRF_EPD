@@ -40,6 +40,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Lite only accepts the compiled-in fonts. Keep the generic full-build reader
+ * and its ABI unchanged; glyph lookup caching is still useful in both builds. */
+#if defined(EPD_PROFILE_LITE)
+#define U8G2_INTERNAL_FONTS_ONLY 1
+#else
+#define U8G2_INTERNAL_FONTS_ONLY 0
+#endif
+
 #ifndef GFX_FIXED_FONT_DIRECTION_0
 #define GFX_FIXED_FONT_DIRECTION_0 0
 #endif
@@ -188,9 +196,11 @@ typedef struct _u8g2_font_t {
                          /* 当前字体数据指针，用于所有文本操作 */
 
     u8g2_font_source_t font_source;
+#if !U8G2_INTERNAL_FONTS_ONLY
     uint32_t font_cache_base;
     uint16_t font_cache_length;
     uint8_t font_cache_valid;
+#endif
     uint8_t font_read_error;
     /* Sticky across glyph retries, font switches and pages; a new GFX frame
      * clears it. Missing glyphs do not set this external-reader I/O flag. */
@@ -199,14 +209,18 @@ typedef struct _u8g2_font_t {
     uint8_t font_info_valid;
     uint8_t placeholder_enabled;
     u8g2_font_placeholder_t placeholder;
+#if !U8G2_INTERNAL_FONTS_ONLY
     uint8_t font_cache[U8G2_FONT_CACHE_SIZE];
+#endif
     uint16_t glyph_cache_encoding[U8G2_GLYPH_CACHE_SIZE];
     uint32_t glyph_cache_offset[U8G2_GLYPH_CACHE_SIZE];
     uint8_t glyph_cache_valid[U8G2_GLYPH_CACHE_SIZE];
     uint8_t glyph_cache_next;
+#if !U8G2_INTERNAL_FONTS_ONLY
     uint8_t glyph_cache_source[U8G2_GLYPH_CACHE_SIZE];
     u8g2_font_source_t glyph_sources[U8G2_GLYPH_SOURCE_CACHE_SIZE];
     uint8_t glyph_source, glyph_source_next;
+#endif
     uint32_t glyph_cache_end[U8G2_GLYPH_CACHE_SIZE];
     uint32_t glyph_end_offset;
 

@@ -10,6 +10,23 @@ set -e
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$SCRIPT_DIR"
 
+# The full release entry must never compile/merge/publish PROFILE=lite.
+# Keep a separate guard here because this wrapper also generates external ERS
+# packages and merges the full HEX outside the Makefile's release-target guard.
+lite_requested=0
+if [[ "${PROFILE:-}" == "lite" ]]; then
+    lite_requested=1
+fi
+for arg in "$@"; do
+    case "$arg" in
+        PROFILE=lite) lite_requested=1 ;;
+    esac
+done
+if [[ "$lite_requested" == "1" ]]; then
+    echo "Error: build.sh is the full release entry; use build_lite.sh for PROFILE=lite." >&2
+    exit 2
+fi
+
 # 检查第一个参数是否是特定的 Makefile 便捷目标
 TARGET="build"
 if [[ "$1" =~ ^(clean|build|incremental|test|erase|flash|flash_full|flash_softdevice|rebuild|ota|size|info)$ ]]; then

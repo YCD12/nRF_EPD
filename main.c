@@ -41,6 +41,13 @@
 #include "app_timer.h"
 #include "app_util_platform.h"
 #include "main.h"
+#include "epd_features.h"
+#if EPD_IS_LITE
+#include "lite_time.h"
+#include "lite_broadcast.h"
+#include "lite_store.h"
+#include "lite_holiday_transfer.h"
+#endif
 #include "epd_resources.h"
 #include "nrf_gpio.h"
 #include "nrf_gpiote.h"
@@ -98,7 +105,7 @@
 #define SCHED_QUEUE_SIZE                10                                              /**< Maximum number of events in the scheduler queue. */
                                                                                         /**< 调度器队列中的最大事件数 */
 
-#define CLOCK_TIMER_INTERVAL             TIMER_TICKS(1000)                              /**< Clock timer interval (ticks). */
+#define CLOCK_TIMER_INTERVAL             TIMER_TICKS(EPD_IS_LITE ? 10000 : 1000)                              /**< Clock timer interval (ticks). */
                                                                                         /**< 时钟定时器间隔（滴答数）每1000ms触发一次 */
 
 #define DEAD_BEEF                        0xDEADBEEF                                     /**< Value used as error code on stack dump, can be used to identify stack location on stack unwind. */
@@ -106,6 +113,23 @@
 
 NRF_BLE_GATT_DEF(m_gatt);                                                               /**< GATT module instance. */
                                                                                         /**< GATT模块实例 */
+#if EPD_IS_LITE
+static volatile bool m_lite_adv_restart;
+static volatile bool m_lite_dfu_pending;
+static volatile bool m_lite_shutdown_pending;
+static bool m_lite_shutdown_draining;
+static volatile bool m_lite_shutdown_ready;
+bool app_shutdown_pending(void) { return m_lite_shutdown_pending; }
+/* The SDK calls this for System OFF, software reset and buttonless DFU.
+ * Never parse/write Flash in the observer; the main loop completes the work
+ * while SoftDevice and its SOC completion events are still available. */
+static bool lite_shutdown_handler(nrf_pwr_mgmt_evt_t event) {
+    (void)event;
+    m_lite_shutdown_pending = true;
+    return m_lite_shutdown_ready;
+}
+NRF_PWR_MGMT_HANDLER_REGISTER(lite_shutdown_handler, 0);
+#endif
 BLE_ADVERTISING_DEF(m_advertising);                                                     /**< Advertising module instance. */
                                                                                         /**< 广播模块实例 */
 static uint16_t                          m_conn_handle = BLE_CONN_HANDLE_INVALID;       /**< Handle of the current connection. */
@@ -190,6 +214,9 @@ static void clock_update_locked(void) {
     elapsed = (uint32_t)((int32_t)elapsed + correction);
     m_clock_calibration_remainder = (uint32_t)remainder;
     m_clock_subsecond_ticks += elapsed;
+    #if EPD_IS_LITE
+    if (lite_time_valid())
+#endif
     m_timestamp += m_clock_subsecond_ticks / CLOCK_TICKS_PER_SECOND;
     m_clock_subsecond_ticks %= CLOCK_TICKS_PER_SECOND;
     m_uptime_subsecond_ticks += elapsed;
@@ -221,6 +248,9 @@ void set_timestamp(uint32_t timestamp) {
     CRITICAL_REGION_ENTER();
     clock_update_locked();
     m_timestamp = timestamp;
+#if EPD_IS_LITE
+    lite_time_sync(timestamp, 1U, m_uptime_seconds);
+#endif
     m_clock_subsecond_ticks = 0U;
     CRITICAL_REGION_EXIT();
 }
@@ -264,10 +294,13 @@ NRF_SDH_STATE_OBSERVER(m_buttonless_dfu_state_obs, 0) = {
  */
 static void advertising_config_get(ble_adv_modes_config_t* p_config) {
     memset(p_config, 0, sizeof(ble_adv_modes_config_t));  // 清零配置结构体
+#if EPD_IS_LITE
+    p_config->ble_adv_on_disconnect_disabled = true;
+#endif
 
     p_config->ble_adv_fast_enabled = true;                      // 启用快速广播
     p_config->ble_adv_fast_interval = APP_ADV_INTERVAL;         // 设置广播间隔
-    p_config->ble_adv_fast_timeout = APP_ADV_TIMEOUT_IN_SECONDS * 100;  // 设置广播超时（单位：10ms）
+    p_config->ble_adv_fast_timeout = EPD_IS_LITE ? 0 : APP_ADV_TIMEOUT_IN_SECONDS * 100;  // 设置广播超时（单位：10ms）
 }
 
 /**@brief 无按钮DFU事件处理函数
@@ -279,6 +312,10 @@ static void advertising_config_get(ble_adv_modes_config_t* p_config) {
 static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
     switch (event) {
         case BLE_DFU_EVT_BOOTLOADER_ENTER_PREPARE: {
+#if EPD_IS_LITE
+            m_lite_dfu_pending = true;
+            m_lite_adv_restart = false;
+#endif
             NRF_LOG_INFO("Prep DFU");
             // 设备正在准备进入引导加载程序模式
 
@@ -304,12 +341,20 @@ static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
             break;
 
         case BLE_DFU_EVT_BOOTLOADER_ENTER_FAILED:
+#if EPD_IS_LITE
+            m_lite_dfu_pending = false;
+            m_lite_adv_restart = true;
+#endif
             NRF_LOG_ERROR("DFU fail async");
             // 进入引导加载程序模式的请求异步失败
             APP_ERROR_CHECK(false);
             break;
 
         case BLE_DFU_EVT_RESPONSE_SEND_ERROR:
+#if EPD_IS_LITE
+            m_lite_dfu_pending = false;
+            m_lite_adv_restart = true;
+#endif
             NRF_LOG_ERROR("Resp fail");
             // 向客户端发送响应的请求失败
             APP_ERROR_CHECK(false);
@@ -387,9 +432,29 @@ void sleep_mode_enter(void) {
     NRF_LOG_FINAL_FLUSH();  // 刷新日志缓冲区
     nrf_delay_ms(100);      // 延迟100ms确保日志输出完成
 
-    ble_epd_sleep_prepare(&m_epd);  // EPD睡眠准备（保存状态等）
+    /* lite retires panel/GPIO in the main shutdown pump, after the current
+     * render/command returns and accepted Flash operations have completed. */
+    if (!EPD_IS_LITE) ble_epd_sleep_prepare(&m_epd);
     nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_GOTO_SYSOFF);  // 关闭系统电源
 }
+
+#if EPD_IS_LITE
+static void lite_shutdown_process(void) {
+    if (!m_lite_shutdown_pending) return;
+    if (!m_lite_shutdown_draining) {
+        m_lite_shutdown_draining = true;
+        m_lite_adv_restart = false;
+        lite_holiday_disconnected(); /* discard uncommitted upload lease */
+        lite_time_prepare_shutdown(timestamp(), app_uptime_seconds());
+    }
+    if (!epd_config_busy() && !lite_store_busy() &&
+        lite_time_shutdown_ready(timestamp(), app_uptime_seconds())) {
+        ble_epd_sleep_prepare(&m_epd);
+        m_lite_shutdown_ready = true;
+        nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_CONTINUE);
+    }
+}
+#endif
 
 /**@brief Function for initializing services that will be used by the application.
  * 初始化应用程序将使用的服务
@@ -514,6 +579,15 @@ static void conn_params_init(void) {
  * @details 以快速模式启动BLE广播，使设备可被发现和连接
  */
 static void advertising_start(void) {
+#if EPD_IS_LITE
+    ble_adv_modes_config_t config;
+    advertising_config_get(&config);
+    bool on_demand = lite_broadcast_on_demand() && lite_broadcast_wakeup_valid(&m_epd.config);
+    config.ble_adv_fast_interval = lite_broadcast_interval();
+    config.ble_adv_fast_timeout = on_demand ? APP_ADV_TIMEOUT_IN_SECONDS * 100U : 0U;
+    ble_advertising_modes_config_set(&m_advertising, &config);
+    lite_broadcast_applied(on_demand);
+#endif
     NRF_LOG_INFO("advertising start\n");
     // 开始广播
     APP_ERROR_CHECK(ble_advertising_start(&m_advertising, BLE_ADV_MODE_FAST));
@@ -551,7 +625,11 @@ void GPIOTE_IRQHandler(void) {
     }
     nrf_gpiote_event_clear(NRF_GPIOTE_EVENTS_PORT);
     gpiote_disable_wakeup();
+#if EPD_IS_LITE
+    m_lite_adv_restart = true;
+#else
     advertising_start();  // 开始广播
+#endif
 }
 
 /**@brief 设置唤醒引脚
@@ -600,13 +678,22 @@ static void on_adv_evt(ble_adv_evt_t ble_adv_evt) {
             // 快速广播模式启动
             break;
         case BLE_ADV_EVT_IDLE:
+#if EPD_IS_LITE
+            if (!m_lite_dfu_pending && !m_lite_shutdown_pending) {
+                if (lite_broadcast_on_demand() && lite_broadcast_wakeup_valid(&m_epd.config))
+                    setup_wakeup_pin(m_epd.config.wakeup_pin);
+                else
+                    m_lite_adv_restart = true;
+            }
+            break;
+#endif
             if (!epd_resources_ready() && m_epd.config.display_mode != MODE_PICTURE) {
                 advertising_start(); /* Missing resources must remain repairable. */
                 break;
             }
             // 广播超时（120秒后）
             NRF_LOG_INFO("advertising timeout\n");
-            if (m_epd.config.wakeup_pin != 0xFF) {  // 如果配置了唤醒引脚
+            if (EPD_FEATURE_ON_DEMAND_WAKEUP && m_epd.config.wakeup_pin != 0xFF) {
                 if (m_epd.config.display_mode == MODE_PICTURE)
                     sleep_mode_enter();  // 图片模式：进入深度睡眠
                 else
@@ -647,7 +734,11 @@ static void on_ble_evt(ble_evt_t* p_ble_evt) {
             // BLE断开连接事件
             uint8_t reason = p_ble_evt->evt.gap_evt.params.disconnected.reason;
             NRF_LOG_INFO("DISCONNECTED, reason=0x%02X\n", reason);
-            m_conn_handle = BLE_CONN_HANDLE_INVALID;  // 清除连接句柄
+            m_conn_handle = BLE_CONN_HANDLE_INVALID;
+#if EPD_IS_LITE
+            if (!m_lite_dfu_pending && !m_lite_shutdown_pending) m_lite_adv_restart = true;
+#endif
+            // 清除连接句柄
             break;
         }
         case BLE_GAP_EVT_CONN_PARAM_UPDATE: {
@@ -931,7 +1022,7 @@ void gatt_init(void) {
 static void advertising_init(void) {
     APP_ERROR_CHECK(epd_advertising_init(&m_advertising, &m_adv_uuid,
                                           APP_ADV_INTERVAL,
-                                          APP_ADV_TIMEOUT_IN_SECONDS * 100,
+                                          (EPD_IS_LITE ? 0 : APP_ADV_TIMEOUT_IN_SECONDS * 100),
                                           APP_BLE_CONN_CFG_TAG, on_adv_evt));
 }
 
@@ -1075,7 +1166,11 @@ int main(void) {
     gap_params_init();        // 初始化GAP参数（设备名称、连接参数等）
     gatt_init();              // 初始化GATT（MTU交换等）
     ble_dfu_buttonless_async_svci_init();  // 初始化无按钮DFU的异步SVCI接口
-    services_init();          // 初始化服务（EPD服务和DFU服务）
+    services_init();
+#if EPD_IS_LITE
+    m_timestamp = lite_time_boot(m_resetreas == 0U);
+#endif
+    // 初始化服务（EPD服务和DFU服务）
     /* ble_epd_init() initializes external SPI Flash while loading config.
      * Mount GUI resources only after that driver is ready, before the first
      * boot display request and before advertising can connect. */
@@ -1108,6 +1203,19 @@ int main(void) {
     // 主循环：永久执行事件调度和空闲处理
     for (;;) {
         ble_epd_process(&m_epd);
+#if EPD_IS_LITE
+        /* Persist the time anchor after sync/day-rollover throttling. The
+         * lite config process (called above) owns lite_nvm_process(). */
+        lite_time_process(timestamp(), app_uptime_seconds());
+        lite_shutdown_process();
+        if (!m_lite_dfu_pending && !m_lite_shutdown_pending)
+            ble_epd_idle_process(&m_epd);
+        if (m_lite_adv_restart && !m_lite_dfu_pending && !m_lite_shutdown_pending &&
+            m_conn_handle == BLE_CONN_HANDLE_INVALID) {
+            m_lite_adv_restart = false;
+            advertising_start();
+        }
+#endif
         app_sched_execute();  // 执行调度队列中的事件
         if (ble_epd_take_offline_request(&m_epd)) disconnect_for_run();
         idle_state_handle();  // 处理空闲状态（喂狗、日志处理、进入低功耗）

@@ -277,12 +277,28 @@ static void test_read_recovery(void)
     puts("PASS: temporary config reads preserve Flash, recover GPIO/display, and yield to user settings/maintenance");
 }
 
+static void test_full_refresh_compatibility(void)
+{
+    ble_epd_t p;
+    reset(&p);
+    send_config(&p, p.config);
+    assert(writes == 1U && timer_requests == 1U && p.force_full_refresh);
+    assert(!hardware_length && refs == 1U && p.epd == &panel);
+    epd_config_t candidate = p.config;
+    candidate.wakeup_pin = 14U;
+    send_config(&p, candidate);
+    assert(writes == 2U && timer_requests == 2U && p.force_full_refresh);
+    assert(hardware_length == 3U && !memcmp(hardware, "SUL", 3U));
+    assert(!refs && !p.epd && saved.wakeup_pin == 14U);
+}
+
 int main(void)
 {
     test_invalid_updates();
     test_display_only();
     test_hardware_changes();
     test_read_recovery();
+    test_full_refresh_compatibility();
     puts("PASS: shared config validation, display-only edits and deferred GPIO/model replacement");
     return 0;
 }

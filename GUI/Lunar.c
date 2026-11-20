@@ -1,6 +1,7 @@
 #include "Lunar.h"
 
 #include "calendar_resources.h"
+#include "epd_features.h"
 
 /******************************************************************************
  * 农历字符串常量表
@@ -230,8 +231,12 @@ void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t s
     /* 步骤3: 年份范围限制处理 */
     calc_year = solar_year;
     if (calc_year < year_min || calc_year > year_max) {
+#if EPD_IS_LITE
+        goto invalid;
+#else
         /* 只保留 2025~2027 的精确数据，其余年份按 2025 年的农历数据显示 */
         calc_year = year_min;
+#endif
     }
 
     /* 步骤4: 计算数据表索引 */
@@ -487,7 +492,11 @@ uint8_t GetJieQi(uint16_t myear, uint8_t mmonth, uint8_t mday, uint8_t* JQdate) 
     /* 年份范围限制 */
     uint16_t calc_year = myear;
     if (calc_year < year_min || calc_year > year_max) {
+#if EPD_IS_LITE
+        return 0;
+#else
         calc_year = year_min;
+#endif
     }
 
     /* 计算节气序号 */
@@ -584,10 +593,19 @@ uint8_t GetJieQiStr(uint16_t myear, uint8_t mmonth, uint8_t mday, uint8_t* day) 
             }
 
             /* 处理月份进位 */
-            if (++mmonth == 13) mmonth = 1;    /* 12月之后是1月 */
+            if (++mmonth == 13) {
+                mmonth = 1;    /* 12月之后是1月 */
+#if EPD_IS_LITE
+                ++myear;
+#endif
+            }
 
             /* 获取下个月上半月的节气日期 */
+#if EPD_IS_LITE
+            if (!GetJieQi(myear, mmonth, 1, &JQdate)) return 0xFF;
+#else
             GetJieQi(myear, mmonth, 1, &JQdate);
+#endif
 
             /* 计算天数差: 本月剩余天数 + 下月节气日期 */
             mday = MaxDay - mday + JQdate;

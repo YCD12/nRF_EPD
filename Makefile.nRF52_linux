@@ -14,13 +14,38 @@ export PATH := $(GNU_INSTALL_ROOT):$(NRF_TOOLS_BIN):$(HOME)/.local/bin:$(PATH)
 
 # =============================================================================
 # 项目配置（对应 Keil/EPD-nRF52.uvprojx → Target: nRF52811_xxAA）
+# PROFILE=full 保持历史输出目录 _build/，PROFILE=lite 使用 _build_lite/。
+# 产品差异只允许放在 config/profiles/*.mk 与 EPD/app/epd_features.h。
 # =============================================================================
-PROJECT_NAME     := EPD-nRF52
-TARGETS          := nrf52811_xxaa
-OUTPUT_DIRECTORY := _build
+PROJECT_NAME := EPD-nRF52
+TARGETS      := nrf52811_xxaa
 
 PROJ_DIR := $(CURDIR)
 SDK_ROOT := $(PROJ_DIR)/SDK/17.1.0_ddde560
+
+PROFILE ?= full
+PROFILE_FILE := $(PROJ_DIR)/config/profiles/$(PROFILE).mk
+ifeq ($(wildcard $(PROFILE_FILE)),)
+$(error unknown PROFILE '$(PROFILE)': $(PROFILE_FILE) does not exist)
+endif
+include $(PROFILE_FILE)
+# lite currently produces application-only development artifacts. Reject release
+# and programming entry points before building (also with multiple/-j goals).
+ifeq ($(PROFILE),lite)
+LITE_UNSUPPORTED_GOALS := $(filter merge_full ota flash flash_full,$(MAKECMDGOALS))
+ifneq ($(strip $(LITE_UNSUPPORTED_GOALS)),)
+$(error PROFILE=lite does not support release/programming targets: $(LITE_UNSUPPORTED_GOALS); use firmware/build for application-only artifacts)
+endif
+endif
+OUTPUT_DIRECTORY ?= $(PROFILE_OUTPUT_DIR)
+ifeq ($(strip $(OUTPUT_DIRECTORY)),)
+$(error PROFILE '$(PROFILE)' did not define PROFILE_OUTPUT_DIR/OUTPUT_DIRECTORY)
+endif
+
+# Flash budget defaults are the nRF52811 application partition; profiles may
+# tighten them but must never silently expand them.
+FLASH_BUDGET_LIMIT ?= 57344
+FLASH_BUDGET_RESERVE ?= 4096
 
 # =============================================================================
 # 调试选项：启用 RTT View 或 BLE 日志重定向
@@ -120,7 +145,6 @@ SRC_FILES += \
   $(PROJ_DIR)/EPD/app/calendar_annotations_store.c \
   $(PROJ_DIR)/EPD/storage/font_store.c \
   $(PROJ_DIR)/EPD/driver/UC8179.c \
-  $(PROJ_DIR)/EPD/driver/epd_models.c \
   $(PROJ_DIR)/GUI/GUI.c \
   $(PROJ_DIR)/GUI/calendar_resources.c \
   $(PROJ_DIR)/GUI/ui_resources.c \
@@ -131,6 +155,10 @@ SRC_FILES += \
   $(PROJ_DIR)/GUI/font_geometry.c \
   $(PROJ_DIR)/GUI/Adafruit_GFX.c \
   $(PROJ_DIR)/GUI/u8g2_font.c
+
+# Profile-specific sources (model registry, storage backend, ...).
+SRC_FILES := $(filter-out $(PROFILE_EXCLUDE_SRC_FILES),$(SRC_FILES))
+SRC_FILES += $(PROFILE_SRC_FILES)
 
 # =============================================================================
 # 根据 USE_RTT 条件性加入 SEGGER RTT 及 LOG 库源文件
@@ -234,6 +262,7 @@ GUI_FIXED_PANEL_WIDTH ?= 800
 GUI_FIXED_PANEL_HEIGHT ?= 480
 
 CFLAGS += $(OPT)
+CFLAGS += $(PROFILE_CFLAGS)
 CFLAGS += -DGUI_USE_EXTERNAL_FONTS=$(GUI_USE_EXTERNAL_FONTS)
 CFLAGS += -DGUI_INCLUDE_INTERNAL_FONTS=$(GUI_INCLUDE_INTERNAL_FONTS)
 CFLAGS += -DGFX_FIXED_BWR_PANEL=$(GFX_FIXED_BWR_PANEL)
@@ -383,14 +412,22 @@ BUILD_PYTHON ?= python
 else
 BUILD_PYTHON ?= python3
 endif
+# Relative script paths also work with native Windows Python under Cygwin Make.
+CLEAN_BUILD_OUTPUT ?= $(BUILD_PYTHON) tools/clean_build_output.py
 ifeq ($(DEBUG_LAYOUT),0)
 # Production images must keep every forced IRQ handler as a strong definition:
 # GCC 9.3.1 LTO silently replaces LTO-compiled handlers with the startup
 # Default_Handler, which would hang the device on the first interrupt.
 .PHONY: flash_budget irq_handlers
 nrf52811_xxaa: flash_budget irq_handlers
+ifeq ($(PROFILE),lite)
+.PHONY: lite_symbols
+nrf52811_xxaa: lite_symbols
+lite_symbols: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
+	$(BUILD_PYTHON) tools/check_lite_symbols.py --nm "$(GNU_INSTALL_ROOT)arm-none-eabi-nm" $<
+endif
 flash_budget: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.bin
-	$(BUILD_PYTHON) tools/check_flash_budget.py $<
+	$(BUILD_PYTHON) tools/check_flash_budget.py $< --limit $(FLASH_BUDGET_LIMIT) --reserve $(FLASH_BUDGET_RESERVE)
 irq_handlers: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
 	$(BUILD_PYTHON) tools/check_irq_handlers.py --nm "$(GNU_INSTALL_ROOT)arm-none-eabi-nm" $<
 endif
@@ -416,21 +453,24 @@ DFU_APPLICATION_VERSION := $(shell $(BUILD_PYTHON) tools/dfu_release.py --print-
 FULL_HEX_FILE := $(FIRMWARE_PREFIX)-v$(DFU_APPLICATION_VERSION)-full.hex
 SETTINGS_HEX_FILE := $(FIRMWARE_PREFIX)-v$(DFU_APPLICATION_VERSION)-settings.hex
 
+HOST_TEST_OUTPUT ?= $(PROJ_DIR)/_build/host_tests
 host_test:
 	@chmod +x $(PROJ_DIR)/tests/run_host_tests.sh
-	HOST_TEST_OUT=$(OUTPUT_DIRECTORY)/host_tests $(PROJ_DIR)/tests/run_host_tests.sh
+	HOST_TEST_OUT=$(HOST_TEST_OUTPUT) $(PROJ_DIR)/tests/run_host_tests.sh
 
 test: host_test
 
 # 编译应用，不生成 OTA 包。
 firmware: host_test nrf52811_xxaa
-	@echo "=== Build completed ==="
-	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory size
-	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory memory
+	@echo "=== Build completed (PROFILE=$(PROFILE)) ==="
+	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) size
+	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) memory
 
 # 编译并生成可直接烧录的 full HEX（CRC 校验，不审计签名、不生成 OTA ZIP）。
 build: firmware
+ifeq ($(PROFILE),full)
 	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory merge_full
+endif
 
 merge_full: $(FIRMWARE_PREFIX).hex
 	@test -n "$(DFU_APPLICATION_VERSION)" || { echo "Error: could not resolve the DFU application version (check python and EPD/service/EPD_service.h)."; exit 1; }
@@ -465,14 +505,15 @@ ota: firmware
 	@chmod +x $(TOOLS_DIR)/make-ota-nrf52.sh
 	$(TOOLS_DIR)/make-ota-nrf52.sh $(OUTPUT_DIRECTORY)/nrf52811_xxaa
 
-# 覆盖 Makefile.common 中的 clean，扩展清理范围
+# Keep unrelated logs/caches and the output root; all entry points share the
+# same bounded cleanup and fail if an actual firmware/test artifact is locked.
 clean:
 	@echo "=== Cleaning ==="
-	$(RM) $(OUTPUT_DIRECTORY)
+	$(CLEAN_BUILD_OUTPUT) --output "$(OUTPUT_DIRECTORY)"
 
 rebuild:
-	+$(MAKE) -f $(APPLICATION_MAKEFILE) --no-print-directory clean
-	+$(MAKE) -f $(APPLICATION_MAKEFILE) --no-print-directory build
+	+$(MAKE) -f $(APPLICATION_MAKEFILE) --no-print-directory PROFILE=$(PROFILE) clean
+	+$(MAKE) -f $(APPLICATION_MAKEFILE) --no-print-directory PROFILE=$(PROFILE) build
 
 size: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
 	@$(GNU_INSTALL_ROOT)arm-none-eabi-size $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
@@ -521,6 +562,7 @@ erase:
 
 info:
 	@echo "Project:   $(PROJECT_NAME)"
+	@echo "Profile:   $(PROFILE)"
 	@echo "Target:    $(TARGETS)"
 	@echo "GCC:       $(GNU_INSTALL_ROOT)"
 	@echo "nRF tools: $(NRF_TOOLS_BIN)"

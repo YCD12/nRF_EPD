@@ -6,7 +6,16 @@
 
 #include "EPD_driver.h"
 #include "GUI.h"
+#include "epd_features.h"
 
+#if !EPD_FEATURE_PARTIAL_REFRESH
+static inline void epd_clock_refresh_invalidate(void) {}
+static inline void epd_clock_refresh_mark_valid(uint32_t t) { (void)t; }
+static inline bool epd_clock_refresh_is_valid(void) { return false; }
+static inline bool epd_clock_refresh_try(const epd_model_t *e,const gui_data_t *d,bool p) {
+    (void)e;(void)d;(void)p;return false;
+}
+#else
 void epd_clock_refresh_invalidate(void);              /* 丢弃旧时间基准，下次须全刷 */
 void epd_clock_refresh_mark_valid(uint32_t timestamp); /* 全刷成功后记下当前时刻 */
 bool epd_clock_refresh_is_valid(void);                 /* 是否已有可用的全刷基准 */
@@ -16,5 +25,6 @@ bool epd_clock_refresh_is_valid(void);                 /* 是否已有可用的�
  * 用它选择刷新类型，避免条件时钟布局每周期多做一次无用的面板局部初始化。 */
 bool epd_clock_refresh_try(const epd_model_t *epd, const gui_data_t *data,
                            bool prepare_only);
+#endif
 
 #endif

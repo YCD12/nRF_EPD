@@ -138,7 +138,7 @@ class ApplicationBuildTests(unittest.TestCase):
         self.assertEqual(self.prefix.with_suffix('.out').stat().st_mtime_ns, stamp)
 
     def test_parallel_rebuild_cleans_before_starting_the_build(self):
-        # Execute the real rebuild/clean recipes, with a non-destructive RM and
+        # Execute the real rebuild/clean recipes, with a non-destructive cleaner and
         # a lightweight child-build probe. The child clean still invokes make.
         # This catches the former parallel `rebuild: clean build` dependency DAG.
         for entry in (MAKEFILE, 'Makefile.nRF52'):
@@ -166,7 +166,7 @@ class ApplicationBuildTests(unittest.TestCase):
                     'else:\n'
                     '    raise SystemExit(2)\n', encoding='utf-8')
                 invocation = shlex.quote(Path(sys.executable).as_posix()) + ' ' + shlex.quote(script.relative_to(ROOT).as_posix())
-                self.run_make('-o', 'firmware', 'RM=' + invocation + ' clean',
+                self.run_make('-o', 'firmware', 'CLEAN_BUILD_OUTPUT=' + invocation + ' clean',
                               'MAKE=' + invocation + ' child', target='rebuild', makefile=entry)
                 clean_end = json.loads((probe_dir / 'clean_end.json').read_text())['time_ns']
                 build_start = json.loads((probe_dir / 'build_start.json').read_text())['time_ns']

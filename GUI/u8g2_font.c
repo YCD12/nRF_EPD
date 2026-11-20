@@ -42,20 +42,25 @@
 #include <string.h>
 
 #define U8G2_FONT_INVALID_OFFSET UINT32_MAX
-#define U8G2_FONT_READ_RETRIES 3U
+/* Internal Flash reads cannot have a transient SPI ownership/I/O failure. */
+#define U8G2_FONT_READ_RETRIES (U8G2_INTERNAL_FONTS_ONLY ? 1U : 3U)
 
 typedef char font_info_wire_layout[(offsetof(u8g2_font_info_t, descent_para) == 16U) ? 1 : -1];
 
 static void u8g2_font_cache_reset(u8g2_font_t* u8g2) {
     uint8_t i;
 
+#if !U8G2_INTERNAL_FONTS_ONLY
     u8g2->font_cache_valid = 0;
     u8g2->font_cache_base = 0;
     u8g2->font_cache_length = 0;
+#endif
     u8g2->font_read_error = 0;
     u8g2->glyph_cache_next = 0U;
+#if !U8G2_INTERNAL_FONTS_ONLY
     u8g2->glyph_source = u8g2->glyph_source_next = 0U;
     memset(u8g2->glyph_sources, 0, sizeof(u8g2->glyph_sources));
+#endif
     for (i = 0U; i < U8G2_GLYPH_CACHE_SIZE; i++) {
         u8g2->glyph_cache_valid[i] = 0U;
     }
@@ -64,6 +69,7 @@ static void u8g2_font_cache_reset(u8g2_font_t* u8g2) {
 /* Keep lookup results across the three common font switches in calendar cells.
  * Only offsets survive a switch; the byte cache always belongs to the active
  * source. Revision/length/reader changes evict the previous source's offsets. */
+#if !U8G2_INTERNAL_FONTS_ONLY
 static void u8g2_select_glyph_source(u8g2_font_t *u8g2, const u8g2_font_source_t *source)
 {
     for (uint8_t i = 0; i < U8G2_GLYPH_SOURCE_CACHE_SIZE; ++i) {
@@ -82,6 +88,8 @@ static void u8g2_select_glyph_source(u8g2_font_t *u8g2, const u8g2_font_source_t
     for (uint8_t i = 0; i < U8G2_GLYPH_CACHE_SIZE; ++i)
         if (u8g2->glyph_cache_source[i] == slot) u8g2->glyph_cache_valid[i] = 0;
 }
+
+#endif
 
 static void u8g2_apply_placeholder_metrics(u8g2_font_t* u8g2,
                                             const u8g2_font_placeholder_t* placeholder) {
@@ -126,6 +134,13 @@ static void u8g2_draw_placeholder(u8g2_font_t* u8g2, int16_t x, int16_t y) {
 static uint8_t u8g2_font_read_byte(u8g2_font_t* u8g2, uint32_t offset) {
     u8g2_font_source_t* source = &u8g2->font_source;
 
+#if U8G2_INTERNAL_FONTS_ONLY
+    if (source->data == NULL) {
+        u8g2->font_read_error = 1U;
+        return 0;
+    }
+    return u8x8_pgm_read(source->data + offset);
+#else
     if (u8g2->font_stop_after_io && u8g2->font_frame_io_error) {
         u8g2->font_read_error = 1U;
         return 0;
@@ -172,6 +187,7 @@ static uint8_t u8g2_font_read_byte(u8g2_font_t* u8g2, uint32_t offset) {
     }
 
     return u8g2->font_cache[offset - u8g2->font_cache_base];
+#endif
 }
 
 static uint8_t u8g2_font_read_header_byte(u8g2_font_t* u8g2,
@@ -696,7 +712,9 @@ static uint32_t u8g2_font_find_glyph(u8g2_font_t* u8g2, uint16_t encoding) {
 
     for (i = 0U; i < U8G2_GLYPH_CACHE_SIZE; i++) {
         if (u8g2->glyph_cache_valid[i] &&
+#if !U8G2_INTERNAL_FONTS_ONLY
             u8g2->glyph_cache_source[i] == u8g2->glyph_source &&
+#endif
             u8g2->glyph_cache_encoding[i] == encoding) {
             u8g2->glyph_end_offset = u8g2->glyph_cache_end[i];
             return u8g2->glyph_cache_offset[i];
@@ -713,7 +731,9 @@ static uint32_t u8g2_font_find_glyph(u8g2_font_t* u8g2, uint16_t encoding) {
                 u8g2->glyph_cache_offset[cache_slot] = glyph_offset;
                 u8g2->glyph_cache_end[cache_slot] = u8g2->glyph_end_offset;
                 u8g2->glyph_cache_valid[cache_slot] = 1U;
+#if !U8G2_INTERNAL_FONTS_ONLY
                 u8g2->glyph_cache_source[cache_slot] = u8g2->glyph_source;
+#endif
                 u8g2->glyph_cache_next =
                     (uint8_t)((cache_slot + 1U) % U8G2_GLYPH_CACHE_SIZE);
             }
@@ -868,6 +888,11 @@ void u8g2_SetFont(u8g2_font_t* u8g2, const uint8_t* font) {
 
 void u8g2_SetExternalFont(u8g2_font_t* u8g2, const u8g2_font_source_t* source) U8X8_NOINLINE;
 void u8g2_SetExternalFont(u8g2_font_t* u8g2, const u8g2_font_source_t* source) {
+#if U8G2_INTERNAL_FONTS_ONLY
+    /* A rejected source cannot replace a valid internal font or call storage. */
+    (void)u8g2;
+    (void)source;
+#else
     if (u8g2 == NULL || source == NULL || source->read == NULL || source->length < 23U) {
         return;
     }
@@ -895,6 +920,7 @@ void u8g2_SetExternalFont(u8g2_font_t* u8g2, const u8g2_font_source_t* source) {
     u8g2->font_read_error = 0;
     u8g2_select_glyph_source(u8g2, source);
     u8g2_read_font_info(u8g2);
+#endif
 }
 
 void u8g2_SetPlaceholder(u8g2_font_t* u8g2, const u8g2_font_placeholder_t* placeholder) {

@@ -1,5 +1,14 @@
 /* Resource-driven widgets. Runtime values stay local; appearance and text
  * come exclusively from the validated UIR2 package. Included once by GUI.c. */
+#ifndef UI_BINDING_ENABLED
+#if EPD_IS_LITE
+#include "builtin_calendar_resources.h"
+#define UI_BINDING_ENABLED(token) ((BUILTIN_CALENDAR_TOKEN_MASK & (1UL << (token))) != 0U)
+#else
+#define UI_BINDING_ENABLED(token) 1
+#endif
+#endif
+
 static uint16_t ui_color(uint8_t color) {
     return color == 1U ? GFX_WHITE : color == 2U ? GFX_RED : GFX_BLACK;
 }
@@ -30,6 +39,7 @@ static void DrawClockFace(Adafruit_GFX *gfx, const tm_t *tm, const ui_component_
                      ui_color(c->foreground));
 }
 
+#if EPD_FEATURE_TODO
 static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_component_t *c,
                      const int16_t *s) {
     todo_selection_t selection;
@@ -133,6 +143,7 @@ invalid:
     todo_items_suspend_display();
     s_render_valid = false;
 }
+#endif /* EPD_FEATURE_TODO */
 
 /* Battery percentage for the {battery} text token (0..100, no '%'). The
  * integer curve mirrors html/js/ui_tools/ui_preview.js case 'battery'; keep
@@ -155,50 +166,59 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
     uint8_t padding = 1;
     switch (token) {
     case UI_TOKEN_YEAR:
-        number = tm->tm_year + YEAR0;
+        if (UI_BINDING_ENABLED(UI_TOKEN_YEAR)) number = tm->tm_year + YEAR0;
         break;
     case UI_TOKEN_MONTH:
-        number = tm->tm_mon + 1;
+        if (UI_BINDING_ENABLED(UI_TOKEN_MONTH)) number = tm->tm_mon + 1;
         break;
     case UI_TOKEN_MONTH2:
-        number = tm->tm_mon + 1;
-        padding = 2;
+        if (UI_BINDING_ENABLED(UI_TOKEN_MONTH2)) {
+            number = tm->tm_mon + 1;
+            padding = 2;
+        }
         break;
     case UI_TOKEN_DAY:
-        number = tm->tm_mday;
+        if (UI_BINDING_ENABLED(UI_TOKEN_DAY)) number = tm->tm_mday;
         break;
     case UI_TOKEN_DAY2:
-        number = tm->tm_mday;
-        padding = 2;
+        if (UI_BINDING_ENABLED(UI_TOKEN_DAY2)) {
+            number = tm->tm_mday;
+            padding = 2;
+        }
         break;
     case UI_TOKEN_WEEKDAY:
-        text = LUNAR_WeekdayName(tm->tm_wday);
+        if (UI_BINDING_ENABLED(UI_TOKEN_WEEKDAY)) text = LUNAR_WeekdayName(tm->tm_wday);
         break;
     case UI_TOKEN_LUNAR_MONTH:
-        format_lunar_month(out, LUNAR_LeapName(lunar->IsLeap), LUNAR_MonthName(lunar->Month));
-        return;
+        if (UI_BINDING_ENABLED(UI_TOKEN_LUNAR_MONTH)) {
+            format_lunar_month(out, LUNAR_LeapName(lunar->IsLeap), LUNAR_MonthName(lunar->Month));
+            return;
+        }
+        break;
     case UI_TOKEN_LUNAR_DAY:
-        text = LUNAR_DateName(lunar->Date);
+        if (UI_BINDING_ENABLED(UI_TOKEN_LUNAR_DAY)) text = LUNAR_DateName(lunar->Date);
         break;
     case UI_TOKEN_STEM:
-        text = LUNAR_StemName(LUNAR_GetStem(lunar));
+        if (UI_BINDING_ENABLED(UI_TOKEN_STEM)) text = LUNAR_StemName(LUNAR_GetStem(lunar));
         break;
     case UI_TOKEN_BRANCH:
-        text = LUNAR_BranchName(LUNAR_GetBranch(lunar));
+        if (UI_BINDING_ENABLED(UI_TOKEN_BRANCH)) text = LUNAR_BranchName(LUNAR_GetBranch(lunar));
         break;
     case UI_TOKEN_ZODIAC:
-        text = LUNAR_ZodiacName(LUNAR_GetZodiac(lunar));
+        if (UI_BINDING_ENABLED(UI_TOKEN_ZODIAC)) text = LUNAR_ZodiacName(LUNAR_GetZodiac(lunar));
         break;
     case UI_TOKEN_WEEK:
-        number = GetWeekOfYear(tm->tm_year, tm->tm_mon, tm->tm_mday, tm->tm_wday);
+        if (UI_BINDING_ENABLED(UI_TOKEN_WEEK))
+            number = GetWeekOfYear(tm->tm_year, tm->tm_mon, tm->tm_mday, tm->tm_wday);
         break;
     case UI_TOKEN_TEMPERATURE:
-        number = data->temperature;
+        if (UI_BINDING_ENABLED(UI_TOKEN_TEMPERATURE)) number = data->temperature;
         break;
     case UI_TOKEN_BATTERY:
-        number = (int)ui_battery_percent(data->voltage_mv);
+        if (UI_BINDING_ENABLED(UI_TOKEN_BATTERY)) number = (int)ui_battery_percent(data->voltage_mv);
         break;
     case UI_TOKEN_VOLTAGE: {
+        if (!UI_BINDING_ENABLED(UI_TOKEN_VOLTAGE)) break;
         uint16_t factor = 1U;
         uint8_t decimals = style[UI_TEXT_VOLTAGE_DECIMALS];
         for (uint8_t i = 0; i < decimals; i++)
@@ -212,9 +232,10 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
         return;
     }
     case UI_TOKEN_SSID:
-        text = data->ssid;
+        if (UI_BINDING_ENABLED(UI_TOKEN_SSID)) text = data->ssid;
         break;
     case UI_TOKEN_NAME_TAIL: {
+        if (!UI_BINDING_ENABLED(UI_TOKEN_NAME_TAIL)) break;
         text = data->ssid;
         unsigned count = 0;
         for (const uint8_t *p = (const uint8_t *)text; *p; p++)
@@ -231,6 +252,7 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
     }
     case UI_TOKEN_JIEQI:
     case UI_TOKEN_JIEQI_DAYS: {
+        if (!UI_BINDING_ENABLED(UI_TOKEN_JIEQI) && !UI_BINDING_ENABLED(UI_TOKEN_JIEQI_DAYS)) break;
         uint8_t days = 0, jq = GetJieQiStr(tm->tm_year + YEAR0, tm->tm_mon + 1, tm->tm_mday, &days);
         if (token == UI_TOKEN_JIEQI)
             text = LUNAR_JieQiName(jq % 24);
@@ -238,6 +260,7 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
             number = days;
         break;
     }
+#if EPD_FEATURE_TODO
     case UI_TOKEN_TODO_COUNT:
     case UI_TOKEN_TODO_DAILY: {
         todo_selection_t selection;
@@ -249,6 +272,7 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
         number = token == UI_TOKEN_TODO_COUNT ? selection.count : selection.daily_count;
         break;
     }
+#endif
     default:
         break;
     }
@@ -268,6 +292,19 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
         s_render_valid = false;
         return;
     }
+#if EPD_IS_LITE
+    /* Hide the entire dependent label, including literal suffixes such as
+     * year/zodiac, rather than formatting year zero or a misleading placeholder. */
+    for (const uint8_t *p = (const uint8_t *)source; *p; ++p) {
+        if (*p <= 3U) {
+            uint8_t op=*p++, token=*p;
+            if (op==1U && ((!lunar->Year && token>=UI_TOKEN_LUNAR_MONTH && token<=UI_TOKEN_ZODIAC) ||
+                ((token==UI_TOKEN_JIEQI || token==UI_TOKEN_JIEQI_DAYS) &&
+                 GetJieQiStr(tm->tm_year+YEAR0,tm->tm_mon+1,tm->tm_mday,&(uint8_t){0})==0xFF)))
+                return;
+        }
+    }
+#endif
     int16_t width = 0;
     for (uint8_t pass = 0; pass < 2; pass++) {
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
@@ -325,12 +362,22 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         const ui_component_t *c = ui_resource_at(i);
         int16_t style[UI_MAX_PARAMS];
         if (!(c->modes & (1U << (data->mode - 1U))) || (c->flags & UI_FLAG_HIDDEN) ||
+            #if EPD_IS_LITE
+            ((c->flags & UI_FLAG_SYNC_ONLY) && lite_time_valid()) ||
+            (!(c->flags & UI_FLAG_SYNC_ONLY) && !lite_time_has_date()) ||
+#else
             ((c->flags & UI_FLAG_SYNC_ONLY) && !(tm->tm_year + YEAR0 == 2025 && tm->tm_mon == 0)) ||
+#endif
             !gui_page_hits(gfx, c->y, c->y + c->h))
             continue;
         if (c->flags & (UI_FLAG_JIEQI_AHEAD | UI_FLAG_JIEQI_TODAY)) {
             uint8_t jq_days = 0;
+#if EPD_IS_LITE
+            if (GetJieQiStr(tm->tm_year + YEAR0, tm->tm_mon + 1, tm->tm_mday, &jq_days)==0xFF)
+                continue;
+#else
             GetJieQiStr(tm->tm_year + YEAR0, tm->tm_mon + 1, tm->tm_mday, &jq_days);
+#endif
             if (((c->flags & UI_FLAG_JIEQI_AHEAD) && !jq_days) ||
                 ((c->flags & UI_FLAG_JIEQI_TODAY) && jq_days))
                 continue;
@@ -361,12 +408,16 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         case UI_KIND_GRID:
             DrawMonthGrid(gfx, tm, data, c, style);
             break;
+        #if EPD_FEATURE_CLOCK_MODES
         case UI_KIND_CLOCK:
             DrawClockFace(gfx, tm, c, style, false);
             break;
+        #endif
+#if EPD_FEATURE_TODO
         case UI_KIND_TODO:
             DrawTodo(gfx, data, c, style);
             break;
+#endif
         default:
             break;
         }

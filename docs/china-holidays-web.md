@@ -37,7 +37,24 @@ Lite 的 `uploadHolidayTableValue` 复用/去重改动属于当前 Lite 工作�
 
 2026-11-17 实际 GitHub 响应：2026 年 39 条（33 休 / 6 班），2027 年 34 条（29 休 / 5 班），`Access-Control-Allow-Origin: *`；2028 年 Raw 文件为 404。真实获取和解析记录保存在本地 `_build/china_holidays_live/`、`_build/china-holiday-live-fetch.json`。隔离浏览器使用模拟设备回执，仅验证网页交互；不替代真实 BLE/Flash 故障或屏幕验收。
 
-最终软件验证：当前工作区 716 项 Node 网页测试通过；独立 Full 基线 96 项相关测试通过，补丁可对已提交 HEAD 单独应用。两种网页均通过隔离 Chrome 的桌面与 390 px 手机检查、真实 JSON 预览、显式同步适配和缺失年份不写设备检查，无页面脚本错误。日志为 `_build/china_holiday_web_verified.log`、`_build/china-holidays-standalone-tests.log`、`_build/china-holidays-ui-{current,standalone}.log`；截图位于 `output/playwright/china-holidays-20261117/`。本功能未修改或烧录固件，真实设备同步尚未验收。
+最终软件验证：当前工作区 717 项 Node 网页测试通过；独立 Full 基线 96 项相关测试通过，补丁可对已提交 HEAD 单独应用。两种网页均通过隔离 Chrome 的桌面与 390 px 手机检查、真实 JSON 预览、显式同步适配和缺失年份不写设备检查，无页面脚本错误。最终回归日志为 `_build/china_holiday_web_final.log`，独立基线为 `_build/china-holidays-standalone-tests.log`，界面日志为 `_build/china-holidays-ui-{current,standalone}.log`；截图位于 `output/playwright/china-holidays-20261117/`。
+
+### 独立提交与 Lite 真机集成
+
+独立分支 `feat/china-holidays-web`，首个提交 `bfc3045959f23a7cd798c9a67f9b36ea43c3b0e4`，基于已提交 Full 基线；共 15 个网页、测试及文档文件，不包含待提交的 Lite 固件。原工作区 HEAD 和暂存区保持不变，未推送。首个独立提交网页为 v2.3.6；Lite 集成及真机时序修复使用 v2.3.7，不包含在该首个独立提交中。后续公共模块 review 修复见下节。
+
+2026-11-17 通过本机 Chrome `http://127.0.0.1:8765/index.html`，实际连接 `NRF_EPD_3AA9`（Lite APP_VERSION `0x21`，3308 mV），在线获取并同步年度表：
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 2027 年 34 条表 | 15:31:30 提交确认，15:31:58 完成全部回读并核验通过 |
+| 恢复 2026 年 39 条表 | 15:32:20 提交确认，15:32:48 完成全部回读并核验通过；设备最终保留此表 |
+| 再次同步 2026 年 | 15:33:45–46 仅 GET 状态及分块回读，未发 BEGIN / DATA / COMMIT；网页显示“与设备一致，无需重复写入” |
+| 相机预览 | 前方指定大屏经历刷新后显示 2026 年 11 月日历，17 日高亮；未以旧西瓜画面作为刷新证据 |
+
+首次实测暴露 Lite 的既有时序问题：年度表提交后，主循环同步全刷约 28 秒，原 GET 每次 5 秒、三次共 15 秒会过早报错。当前 Lite 网页仅对提交后首次状态 GET 使用 45 秒期限，普通 GET / 分块仍为 5 秒、COMMIT 为 30 秒；响应提前到达即继续，没有固定等待。新增模拟 31 秒显示队列的生产函数测试，定向回归 26 项及最终 717 项通过。该修复保留在 Lite 集成工作区，不改独立 Full 提交。
+
+本年度表功能及上述时序修复均未修改或重新烧录固件。Full 适配完成软件与隔离浏览器验证，尚未在 Full 固件真机上执行本功能；图片模式保留画面、断电恢复等仍按原 Lite 验收矩阵另行验证。本轮不代表整机全功能、功耗或 DFU 验收完成。
 
 ## 2026-11-17 独立分支 review
 

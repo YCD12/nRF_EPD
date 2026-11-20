@@ -1,0 +1,125 @@
+#include "lite_broadcast.h"
+#include "lite_nvm.h"
+#include "resource_store.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+static bool exists, active, complete, success, saved_config=true;
+static uint8_t stored[5], staging[5];
+static const uint8_t *write_source;
+static unsigned submissions;
+static uint32_t rev;
+bool epd_config_is_saved(const epd_config_t *p) { (void)p;return saved_config; }
+bool lite_store_read(uint8_t type,void *p,uint16_t capacity,uint16_t *length,uint32_t *r,uint32_t *crc) {
+    assert(type==2 && capacity==5);
+    if(!exists)return false;
+    memcpy(p,stored,5);*length=5;*r=rev;*crc=42;return true;
+}
+bool lite_nvm_submit(uint8_t type,const void *p,uint16_t length) {
+    assert(type==2 && length==5);
+    if(active)return false;
+    write_source=p;memcpy(staging,p,5);active=true;complete=false;++submissions;return true;
+}
+bool lite_nvm_take(uint8_t type,bool *ok,uint32_t *r,uint32_t *crc) {
+    assert(type==2);
+    if(active)assert(!memcmp(write_source,staging,5));
+    if(!complete)return false;
+    complete=active=false;*ok=success;
+    if(success) {memcpy(stored,staging,5);exists=true;++rev;}
+    *r=success?rev:99;*crc=success?42:456;return true;
+}
+void resource_put_u32(uint8_t *p,uint32_t n) { for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(n>>(i*8)); }
+static const uint8_t *response(unsigned size,unsigned result) {
+    uint16_t length;uint32_t generation;
+    const uint8_t *p=lite_broadcast_response(&length,&generation);
+    assert(length==size);if(size)assert(p[4]==result && generation==7);
+    return p;
+}
+int main(void) {
+    epd_config_t config;memset(&config,0xff,sizeof(config));config.wakeup_pin=16;
+    uint8_t set[]={0x27,1,2,1,9,0,0x41,6,1,0};
+    uint8_t get[]={0x27,0,2,1,10};
+    lite_broadcast_init();assert(!lite_broadcast_on_demand() && lite_broadcast_interval()==1600);
+    assert(!lite_broadcast_busy());
+    lite_broadcast_request(get,5,7);lite_broadcast_disconnect();
+    lite_broadcast_process(&config);response(0,0);assert(!submissions);
+    assert(lite_broadcast_wakeup_valid(&config));config.cs_pin=16;
+    assert(!lite_broadcast_wakeup_valid(&config));config.cs_pin=5;
+    /* Full/Lite may never persist mode=1, even with a valid recovery pin. */
+    set[5]=1;lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    response(5,RS_INCOMPATIBLE);lite_broadcast_response_sent();assert(!submissions);
+    set[5]=0;saved_config=false; /* Interval edits do not need a wakeup pin. */
+    lite_broadcast_request(set,10,7);assert(lite_broadcast_busy());
+    lite_broadcast_process(&config);response(0,0);assert(active && lite_broadcast_busy());
+    complete=success=true;lite_broadcast_process(&config);
+    assert(response(14,RS_OK)[13]==1 && !lite_broadcast_on_demand() && lite_broadcast_interval()==1601);lite_broadcast_response_sent();
+    assert(!lite_broadcast_busy());
+    lite_broadcast_request(get,5,7);lite_broadcast_process(&config);
+    assert(response(16,RS_OK)[15]==1);lite_broadcast_response_sent();
+    lite_broadcast_applied(false);lite_broadcast_request(get,5,7);lite_broadcast_process(&config);
+    assert(response(16,RS_OK)[15]==0);lite_broadcast_response_sent();
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);response(14,RS_OK);
+    assert(submissions==1);lite_broadcast_response_sent();
+    set[6]=0x42;lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    complete=true;success=false;lite_broadcast_process(&config);response(5,RS_IO);
+    assert(!lite_broadcast_on_demand() && lite_broadcast_interval()==1601);lite_broadcast_response_sent();
+    set[6]=0x41;unsigned before=submissions;
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    const uint8_t *ack=response(14,RS_OK);
+    assert(ack[5]==1 && ack[9]==42 && submissions==before);
+    lite_broadcast_response_sent();set[6]=0x42;
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);lite_broadcast_disconnect();
+    complete=success=true;lite_broadcast_process(&config);response(0,0);assert(!lite_broadcast_on_demand());
+    lite_broadcast_init();assert(!lite_broadcast_on_demand() && lite_broadcast_interval()==1602);
+    lite_broadcast_request(get,5,7);lite_broadcast_process(&config);
+    response(16,RS_OK);lite_broadcast_disconnect();response(0,0);
+    /* A new connection queues GET while an older accepted write drains.
+     * Test both outcomes; neither an old ACK nor a candidate overwrite is legal. */
+    for(unsigned ok=0;ok<2;ok++) {
+        set[5]=0;set[6]=(uint8_t)(0x43U+ok);
+        lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+        assert(active);response(0,0);
+        lite_broadcast_disconnect();lite_broadcast_request(get,5,8);
+        assert(!memcmp(staging,set+5,5));
+        complete=true;success=ok!=0;lite_broadcast_process(&config);
+        uint16_t n;uint32_t generation;
+        const uint8_t *p=lite_broadcast_response(&n,&generation);
+        assert(n==16 && generation==8 && p[1]==0 && p[3]==get[4]);
+        assert(!memcmp(p+5,stored,5) && !active);
+        lite_broadcast_response_sent();assert(!lite_broadcast_busy());
+    }
+    /* A queued SET cannot reuse the first write's buffer before completion. */
+    set[6]=0x45;
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);assert(active);
+    lite_broadcast_disconnect();
+    uint8_t next[10];memcpy(next,set,10);next[4]=11;next[6]=0x46;
+    lite_broadcast_request(next,10,8);assert(!memcmp(staging,set+5,5));
+    complete=success=true;lite_broadcast_process(&config);
+    assert(active && !memcmp(staging,next+5,5) && !memcmp(stored,set+5,5));response(0,0);
+    complete=success=true;lite_broadcast_process(&config);
+    uint16_t n;uint32_t generation;
+    const uint8_t *p=lite_broadcast_response(&n,&generation);
+    assert(n==14 && generation==8 && p[3]==11 && !memcmp(stored,next+5,5));
+    lite_broadcast_response_sent();
+    /* CCCD cancellation uses the same transport reset: accepted I/O survives,
+     * but no undeliverable reply remains to hold the connection busy. */
+    set[6]=0x47;lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    assert(active);lite_broadcast_disconnect();assert(active && lite_broadcast_busy());
+    complete=success=true;lite_broadcast_process(&config);
+    response(0,0);assert(!active && !lite_broadcast_busy());
+    /* A stored legacy demand setting recovers without boot-time Flash writes.
+     * The first explicit save persists mode=0 instead of deduping old CRC. */
+    before=submissions;stored[0]=1;stored[1]=0x49;
+    lite_broadcast_init();assert(!lite_broadcast_on_demand() && lite_broadcast_interval()==1609);
+    assert(submissions==before && stored[0]==1);
+    lite_broadcast_applied(true); /* Unsupported mode is never reported active. */
+    lite_broadcast_request(get,5,7);lite_broadcast_process(&config);
+    const uint8_t *legacy=response(16,RS_OK);assert(!legacy[5] && !legacy[10] && !legacy[15]);
+    lite_broadcast_response_sent();set[6]=0x49;
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    assert(active && submissions==before+1);
+    complete=success=true;lite_broadcast_process(&config);response(14,RS_OK);
+    assert(stored[0]==0);lite_broadcast_response_sent();
+    lite_broadcast_init();assert(!lite_broadcast_on_demand() && lite_broadcast_interval()==1609);
+    puts("PASS: broadcast durable ACK, interval edits, demand rejection/legacy recovery, failure and reconnect");
+}

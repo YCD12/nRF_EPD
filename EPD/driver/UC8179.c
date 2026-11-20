@@ -1,5 +1,6 @@
 #include "UC8179.h"
 #include "EPD_driver.h"
+#include "epd_features.h"
 #include "nrf_log.h"
 
 extern void app_feed_wdt(void);
@@ -79,6 +80,7 @@ static void UC8179_Write_Image_Rows(const uint8_t* src, uint16_t wb, uint16_t h,
  * 一组 6 字节状态，其余为 0：T1=1, T2=0x2A, T3=0x02, repeat=1。
  * WK 用 0x10（不是 GDEY 的 0x40 极性）。边框用 HOLD。
  */
+#if EPD_FEATURE_PARTIAL_REFRESH
 static void UC8179_Load_Partial_LUT(void)
 {
     uint8_t lut[UC8179_LUT_SIZE] = {0, 1, 0x2A, 2, 0, 1};
@@ -119,6 +121,7 @@ bool UC8179_Partial_Diff_Push(const epd_model_t *epd, uint16_t x, uint16_t y,
     EPD_WriteCmd(UC81xx_PTOUT);
     return true;
 }
+#endif /* EPD_FEATURE_PARTIAL_REFRESH */
 
 /**
  * @brief 设置局部RAM区域
@@ -214,6 +217,7 @@ void UC8179_Init(const epd_model_t * epd) /* 复位后进 OTP 全刷模式 */
     UC8179_ConfigureFull(epd);
 }
 
+#if EPD_FEATURE_PARTIAL_REFRESH
 void UC8179_Init_Partial(const epd_model_t *epd)
 {
     if (epd == NULL) return;
@@ -234,6 +238,7 @@ void UC8179_Init_Partial(const epd_model_t *epd)
     /* 写入 OLD/NEW SRAM 期间保持高压电源关闭 */
     NRF_LOG_INFO("[EPD]: UC8179 partial init done\n");
 }
+#endif /* EPD_FEATURE_PARTIAL_REFRESH */
 
 /**
  * @brief UC8179全刷清屏
@@ -258,6 +263,7 @@ void UC8179_Clear(const epd_model_t * epd, bool refresh) {
     if (refresh) UC8179_Refresh(epd);
 }
 
+#if EPD_FEATURE_PARTIAL_REFRESH
 /**
  * 刷新已写入的 OLD/NEW 窗口。
  *
@@ -287,6 +293,7 @@ bool UC8179_Refresh_Partial(const epd_model_t *epd, uint16_t x, uint16_t y,
 
     return refreshed && powered_off;
 }
+#endif /* EPD_FEATURE_PARTIAL_REFRESH */
 
 /* 逐行写入；src 为空则填 fill。 */
 static void UC8179_Write_Image_Rows(const uint8_t* src, uint16_t wb,
@@ -442,6 +449,7 @@ void UC8179_Sleep(const epd_model_t * epd) {
 static void UC8179_ClearBusyError(const epd_model_t *epd) { (void)epd; UC8179_ClearBusyTimeout(); }
 static bool UC8179_BusyError(const epd_model_t *epd) { (void)epd; return UC8179_HadBusyTimeout(); }
 
+#if EPD_FEATURE_PARTIAL_REFRESH
 /**
  * UC8179局刷驱动接口
  *
@@ -469,6 +477,25 @@ static const epd_driver_t epd_drv_uc8179_partial = {
     .clear_busy_error = UC8179_ClearBusyError,
     .busy_error = UC8179_BusyError,
 };
+#else
+/* lite：只绑定共享 UC8179 全刷实现，三个局刷指针保持 NULL，
+ * 使 epd_panel_can_partial() 恒为 false，局刷函数/LUT 不进入链接。 */
+static const epd_driver_t epd_drv_uc8179_full = {
+    .ic = EPD_DRIVER_IC_UC8179,
+    .init = UC8179_Init,
+    .clear = UC8179_Clear,
+    .write_image = UC8179_Write_Image,
+    .write_ram = UC8179_Write_Ram,
+    .refresh = UC8179_Refresh,
+    .sleep = UC8179_Sleep,
+    .read_temp = UC8179_Read_Temp,
+    .init_partial = NULL,
+    .refresh_partial = NULL,
+    .diff_push = NULL,
+    .clear_busy_error = UC8179_ClearBusyError,
+    .busy_error = UC8179_BusyError,
+};
+#endif /* EPD_FEATURE_PARTIAL_REFRESH */
 
 /*
  * =============================================================================
@@ -477,22 +504,14 @@ static const epd_driver_t epd_drv_uc8179_partial = {
  */
 
 /**
- * UC8179 7.5寸 黑白红三色屏(局刷模式)
+ * UC8179 7.5寸 黑白红三色屏
  *
  * 规格参数:
  * - 分辨率: 800x480
- * - 颜色: 黑白红三色(全刷), 仅黑白(局刷)
- * - 刷新模式: 全刷+局刷
- * - 全刷时间: 约3-5秒
- * - 局刷时间: <1秒
- * - LUT: 固定的GDEY075Z08寄存器波形,实际温区需真机验证
- * - 适用场景: 需要频繁更新小区域的应用(如时钟、传感器数据等)
- *
- * 使用建议:
- * 1. 首次显示或需要清除残影时使用全刷
- * 2. 频繁更新时使用局刷
- * 3. 每隔一段时间执行一次全刷以清除累积的残影
+ * - 颜色: 黑白红三色(全刷)
+ * - 刷新模式: full=全刷+局刷；lite=仅全刷
  */
+#if EPD_FEATURE_PARTIAL_REFRESH
 // UC8179 800x480 黑白红三色屏(支持局刷)
 const epd_model_t epd_uc8179_750_Partial_bwr = {
     .id = EPD_UC8179_750_BWR,
@@ -501,3 +520,13 @@ const epd_model_t epd_uc8179_750_Partial_bwr = {
     .width = 800,
     .height = 480,
 };
+#else
+// lite 型号：同一面板 ID，仅全刷虚表。
+const epd_model_t epd_uc8179_750_bwr_full = {
+    .id = EPD_UC8179_750_BWR,
+    .color = EPD_COLOR_BWR,
+    .drv = &epd_drv_uc8179_full,
+    .width = 800,
+    .height = 480,
+};
+#endif /* EPD_FEATURE_PARTIAL_REFRESH */

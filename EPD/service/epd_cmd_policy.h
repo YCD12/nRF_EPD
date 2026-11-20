@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "epd_protocol.h"
+#include "epd_features.h"
 
 /* 命令 ID 统一定义在纯数据头 epd_protocol.h，主机测试无需引入 BLE 协议栈。 */
 
@@ -112,7 +113,7 @@ typedef struct {
 /* 0–5：图片 / 日历 / 分屏时钟 / 全屏时钟 / 待办日历 / 全屏待办。 */
 static inline bool epd_display_mode_valid(uint8_t mode)
 {
-    return mode <= 5U; /* MODE_TODO */
+    return mode <= (EPD_IS_LITE ? 1U : 5U);
 }
 
 /* SET_TIME：限频只挡时间，不挡模式 */

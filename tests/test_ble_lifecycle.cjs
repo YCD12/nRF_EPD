@@ -851,3 +851,28 @@ test('CRC blocks use the shared export lock and never reach GATT during export',
                        /BLE write rejected/);
   assert.equal(run('rawWrites'), 0);
 });
+
+test('idle-capable disconnect offers manual reconnect without claiming a cause', () => {
+  const { run, logs, elements } = setup();
+  run(`deviceCapabilities=0x7e03; bleDevice={gatt:{connected:false}}; disconnect();`);
+  assert(logs.some(line => line.includes('空闲省电断连') && line.includes('重新连接')));
+  assert.match(elements.get('status').innerHTML, /重新连接/);
+  assert.equal(elements.get('reconnectbutton').disabled, false);
+  assert.equal(run('gattServer'), null);
+  assert.equal(run('deviceCapabilities'), 0);
+});
+
+test('full and earlier lite retain their original disconnect message', () => {
+  for (const caps of [0,0x10ff,0x5e03]) {
+    const { run, logs } = setup();
+    run(`deviceCapabilities=${caps}; disconnect();`);
+    assert(logs.includes('已断开连接.'));
+    assert(!logs.some(line => line.includes('空闲省电断连')));
+  }
+});
+
+test('internal connection retries do not show an idle disconnect prompt', () => {
+  const { run, logs } = setup();
+  run('deviceCapabilities=0x7e03; internalDisconnectInProgress=true; disconnect();');
+  assert(!logs.some(line => line.includes('空闲省电断连')));
+});

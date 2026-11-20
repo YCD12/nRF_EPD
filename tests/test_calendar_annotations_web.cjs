@@ -22,6 +22,13 @@ function ack(status, crc) {
   return packet;
 }
 
+test('lite capability rejects annotation device actions before any write', () => {
+  let writes=0;
+  const annotations=load({deviceSupports:bit=>bit!==4, write:()=>{++writes;}, epdCharacteristic:{}});
+  assert.equal(annotations.requireDevice(),false);
+  assert.equal(writes,0);
+});
+
 test('durable annotation save accepts only matching business CRC', async () => {
   const annotations = load();
   const bytes = annotations.pack();
