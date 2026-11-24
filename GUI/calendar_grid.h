@@ -5,8 +5,11 @@
 #include <stdint.h>
 
 #define GUI_LARGE_SCREEN_H 300 /* 高于此用大格/大字 */
-/* 本产品 800x480，不链接小屏用的 helvB14。 */
+#if defined(EPD_PROFILE_SSD1619_420)
+#define GUI_HELVB14_ENABLED 1
+#else
 #define GUI_HELVB14_ENABLED 0
+#endif
 
 typedef struct {
     int16_t x;

@@ -113,7 +113,8 @@ typedef struct {
 /* 0–5：图片 / 日历 / 分屏时钟 / 全屏时钟 / 待办日历 / 全屏待办。 */
 static inline bool epd_display_mode_valid(uint8_t mode)
 {
-    return mode <= (EPD_IS_LITE ? 1U : 5U);
+    return mode <= (EPD_IS_LITE ? 1U : 5U) ||
+           (EPD_FEATURE_LITE_PERSONAL && mode == 5U);
 }
 
 /* SET_TIME：限频只挡时间，不挡模式 */

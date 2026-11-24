@@ -19,6 +19,9 @@ typedef enum {
     GUI_FONT_WQY12,
     GUI_FONT_HELVB18,
     GUI_FONT_TODO,
+#if defined(EPD_PROFILE_SSD1619_420)
+    GUI_FONT_HELVB14,
+#endif
 } gui_font_id_t;
 
 typedef u8g2_font_placeholder_t gui_font_metrics_t;
@@ -48,8 +51,12 @@ extern const uint8_t u8g2_font_wqy9_t_lunar[] U8G2_FONT_SECTION("u8g2_font_wqy9_
 // 文泉驿 12 号点阵（农历专用）
 extern const uint8_t u8g2_font_wqy12_t_lunar[] U8G2_FONT_SECTION("u8g2_font_wqy12_t_lunar");
 
-// u8g2 数字字体。Helvetica 18 号粗体（仅数字）。本板 800x480 不链接 14 号。
+// u8g2 数字字体。Helvetica 18 号粗体（仅数字）。
 extern const uint8_t u8g2_font_helvB18_tn[] U8G2_FONT_SECTION("u8g2_font_helvB18_tn");
+
+#if defined(EPD_PROFILE_SSD1619_420)
+extern const uint8_t u8g2_font_helvB14_tn[] U8G2_FONT_SECTION("u8g2_font_helvB14_tn");
+#endif
 #endif
 
 /* Initializes and probes FM25Q04B when external-font mode is enabled. */

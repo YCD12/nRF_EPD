@@ -40,6 +40,8 @@ LEGACY_APP_END = 0x27000
 ROOT = Path(__file__).resolve().parents[1]
 APP_HEADER = ROOT / 'EPD/service/EPD_service.h'
 DFU_APPLICATION_VERSION_ENV = 'DFU_APPLICATION_VERSION'
+SSD1619_IDENTITY_TAG = b'EPD420ID'
+SSD1619_IDENTITY_LENGTH = 4
 RESOURCE_ABI = 1
 RESOURCE_MAGIC = 0x31535245
 RESOURCE_COMMIT = 0xA55AC33C
@@ -108,6 +110,25 @@ def resolve_application_version(args: argparse.Namespace | None = None) -> int:
         except argparse.ArgumentTypeError as error:
             raise ReleaseError(f'invalid {DFU_APPLICATION_VERSION_ENV}: {error}') from error
     return default_application_version()
+
+
+def application_version_for_binary(args: argparse.Namespace, binary: bytes, *,
+                                   require_ssd1619_identity: bool = False) -> int:
+    offset = binary.find(SSD1619_IDENTITY_TAG)
+    if offset < 0 and not require_ssd1619_identity:
+        return resolve_application_version(args)
+    start = offset + len(SSD1619_IDENTITY_TAG)
+    if (offset < 0 or start + SSD1619_IDENTITY_LENGTH > len(binary) or
+            binary.find(SSD1619_IDENTITY_TAG, offset + 1) >= 0):
+        raise ReleaseError('4.2 firmware identity is missing or ambiguous; rebuild the SSD1619 application')
+    reported = binary[start]
+    configured = default_application_version()
+    if reported != configured:
+        raise ReleaseError(f'firmware reports {reported:#x}, APP_VERSION is {configured:#x}; rebuild the application')
+    requested = resolve_application_version(args)
+    if requested != reported:
+        raise ReleaseError(f'DFU version {requested:#x} must match firmware APP_VERSION {reported:#x}')
+    return reported
 
 
 def default_bootloader(workspace: Path | None = None) -> Path:
@@ -498,14 +519,16 @@ def publish_release_artifacts(staging: Path, output: Path, names: tuple[str, ...
             shutil.rmtree(backups, ignore_errors=True)
 
 
-def build_release(args: argparse.Namespace) -> dict[str, object]:
-    application_version = resolve_application_version(args)
+def build_release(args: argparse.Namespace, *, require_ssd1619_identity: bool = False) -> dict[str, object]:
     app = args.application.resolve()
     bootloader = args.bootloader.resolve()
     softdevice = args.softdevice.resolve()
     private_key = args.key.resolve()
     bootloader_config = args.bootloader_config.resolve()
     audit = audit_application_bootloader(app, bootloader, bootloader_config)
+    binary = application_binary(app)
+    application_version = application_version_for_binary(
+        args, binary, require_ssd1619_identity=require_ssd1619_identity)
     for path in (softdevice, private_key):
         if not path.is_file():
             raise ReleaseError(f'missing required file: {path}')
@@ -513,7 +536,6 @@ def build_release(args: argparse.Namespace) -> dict[str, object]:
     validate_bootloader_signing_key(args.nrfutil, private_key, bootloader)
     audit['secure_dfu']['signing_key_matches_bootloader'] = True
     resources = external_resource_packages(args.resources_dir)
-    binary = application_binary(app)
 
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)

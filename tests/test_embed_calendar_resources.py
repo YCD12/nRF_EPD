@@ -320,8 +320,7 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
         self.assertTrue(1584 <= year_min <= year_max <= 4095)
         self.assertTrue(1583 <= holiday_year <= 4095)
         self.assertTrue(year_min <= holiday_year <= year_max)
-        # Lite embeds the product year window (not the wider web/factory window).
-        self.assertEqual((year_min, year_max, holiday_year), (2026, 2027, 2026))
+        self.assertEqual((year_min, year_max, holiday_year), (2026, 2029, 2026))
         years = year_max - year_min + 1
         end = header_size + sections * entry_size
         base_offsets = {}
@@ -362,7 +361,7 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
                          self.metadata['cal1']['sha256'])
 
     def test_cal1_is_derived_from_web_default_project_tables(self):
-        """Lite 2026..2027 is a valid slice of the web/full 2025..2027 package."""
+        """Lite and the web package share the calculation rows for 2025..2027."""
         project = json.loads(read_text(DEFAULT_PROJECT_PATH))
         self.assertEqual(project['format'], 'EPD-RESOURCE-PROJECT-1')
         files = {row['name']: base64.b64decode(row['base64'])
@@ -397,35 +396,29 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
         self.assertEqual((web['year_min'], web['year_max'], web['holiday_year']),
                          (2025, 2027, 2026))
         self.assertEqual((lite['year_min'], lite['year_max'], lite['holiday_year']),
-                         (2026, 2027, 2026))
+                         (2026, 2029, 2026))
         # Fixed name/festival tables must be byte-identical.
         for name in gen.CAL1_SECTION_NAMES:
             if name in ('lunar_month_days', 'solar_new_year', 'jieqi_year_bits'):
                 continue
             self.assertEqual(lite['sections'][name], web['sections'][name], name)
-        # Calculation tables: base-2025 header plus the 2025..2027 rows.
-        lite_month = struct.unpack('<%dI' % (len(lite['sections']['lunar_month_days']) // 4),
-                                   lite['sections']['lunar_month_days'])
-        web_month = struct.unpack('<%dI' % (len(web['sections']['lunar_month_days']) // 4),
-                                  web['sections']['lunar_month_days'])
-        self.assertEqual(lite_month, (2025,) + web_month[2:5])
-        lite_solar = struct.unpack('<%dI' % (len(lite['sections']['solar_new_year']) // 4),
-                                   lite['sections']['solar_new_year'])
-        web_solar = struct.unpack('<%dI' % (len(web['sections']['solar_new_year']) // 4),
-                                  web['sections']['solar_new_year'])
-        self.assertEqual(lite_solar, (2025,) + web_solar[2:5])
-        # jieqi rows for 2025..2027 are web rows 1..3.
-        self.assertEqual(lite['sections']['jieqi_year_bits'],
-                         web['sections']['jieqi_year_bits'][3:12])
+        for section, filename in (('lunar_month_days', 'lunar_month_days.bin'),
+                                  ('solar_new_year', 'lunar_solar_1_1.bin')):
+            data = lite['sections'][section]
+            self.assertEqual(data[:16], struct.pack('<I', 2025) + web['sections'][section][8:])
+            self.assertEqual(data[4:], (gen.CALENDAR_DIR / filename).read_bytes()[8:])
+        bits = lite['sections']['jieqi_year_bits']
+        self.assertEqual(bits[:9], web['sections']['jieqi_year_bits'][3:])
+        self.assertEqual(bits, (gen.CALENDAR_DIR / 'lunar_jieqi_year_bits.bin').read_bytes()[3:])
 
     def test_default_window_override_is_committed(self):
         self.assertTrue(gen.LITE_CALENDAR_WINDOW_PATH.is_file())
         window = json.loads(read_text(gen.LITE_CALENDAR_WINDOW_PATH))
         self.assertEqual((window['year_min'], window['year_max'],
-                          window['holiday_year']), (2026, 2027, 2026))
-        self.assertEqual(len(window['lunar_month_days']), 4)
-        self.assertEqual(len(window['solar_new_year']), 4)
-        self.assertEqual(len(window['jieqi_year_bits']), 9)
+                          window['holiday_year']), (2026, 2029, 2026))
+        self.assertEqual(len(window['lunar_month_days']), 6)
+        self.assertEqual(len(window['solar_new_year']), 6)
+        self.assertEqual(len(window['jieqi_year_bits']), 15)
 
     def test_calendar_data_override_updates_metadata(self):
         override = {'holiday_year': 2027, 'holidays': [0x0101, 0x1102]}

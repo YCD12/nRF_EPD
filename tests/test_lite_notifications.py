@@ -37,10 +37,12 @@ typedef struct {
     bool force_full_refresh;
 } ble_epd_t;
 #define MODE_CALENDAR 1
+#define MODE_TODO 5
+#define EPD_EXT_RECORD_TODO 5
 static uint32_t app_uptime_seconds(void) { return 0; }
 static uint32_t timestamp(void) { return 0; }
 static void ble_epd_on_timer(ble_epd_t *p, uint32_t t, bool force) { (void)p;(void)t;(void)force; }
-static bool lite_holiday_transfer_process(uint32_t now) { (void)now;return false; }
+static uint8_t lite_holiday_transfer_process(uint32_t now, uint16_t mtu) { (void)now;(void)mtu;return 0; }
 static const uint8_t *lite_holiday_reply(uint16_t *n, uint32_t *g) { *n=0;*g=0;return NULL; }
 static void lite_holiday_reply_sent(void) {}
 static bool blocked;

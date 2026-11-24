@@ -215,9 +215,16 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
 {
 #if EPD_IS_LITE
     lite_broadcast_process(&p_epd->config);
-    if (lite_holiday_transfer_process(app_uptime_seconds()) && p_epd->config.display_mode == MODE_CALENDAR) {
+    uint8_t changed_record = lite_holiday_transfer_process(app_uptime_seconds(), p_epd->max_data_len);
+    uint8_t refresh_mode = changed_record == EPD_EXT_RECORD_TODO ? MODE_TODO : MODE_CALENDAR;
+    if (changed_record && p_epd->config.display_mode == refresh_mode) {
         p_epd->force_full_refresh = true;
-        ble_epd_on_timer(p_epd, timestamp(), true);
+#if EPD_FEATURE_LITE_PERSONAL
+        if (changed_record != EPD_EXT_RECORD_HOLIDAY)
+            epd_display_request(p_epd, timestamp());
+        else
+#endif
+            ble_epd_on_timer(p_epd, timestamp(), true);
     }
 #endif
     uint8_t reply[sizeof(epd_config_t) + 2U];

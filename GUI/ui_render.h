@@ -193,6 +193,7 @@ invalid:
 }
 #endif /* EPD_FEATURE_TODO */
 
+#if !defined(EPD_PROFILE_SSD1619_420)
 /* Battery percentage for the {battery} text token (0..100, no '%'). The
  * integer curve mirrors html/js/ui_tools/ui_preview.js case 'battery'; keep
  * both formulas in sync. 100 mV-scale samples: 1705 -> 100 %, 1584 -> 28 %,
@@ -402,8 +403,137 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
     }
 }
 
+#else
+static void calendar_420_number(Adafruit_GFX *gfx, unsigned value)
+{
+    char digits[6];
+    GFX_write(gfx, digits, gui_format_int(digits, sizeof(digits), value, 1U));
+}
+
+static void DrawCalendar420Header(Adafruit_GFX *gfx, const tm_t *tm,
+                                  const struct Lunar_Date *lunar, const gui_data_t *data)
+{
+    GFX_setCursor(gfx, 10, 26);
+    GFX_setFont(gfx, u8g2_font_helvB18_tn);
+    GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
+    calendar_420_number(gfx, tm->tm_year + YEAR0);
+    GFX_setFont(gfx, u8g2_font_wqy12_t_lunar);
+    GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
+    GFX_puts(gfx, "年");
+    GFX_setFont(gfx, u8g2_font_helvB18_tn);
+    GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
+    calendar_420_number(gfx, tm->tm_mon + 1U);
+    GFX_setFont(gfx, u8g2_font_wqy12_t_lunar);
+    GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
+    GFX_puts(gfx, "月");
+
+    int16_t lunar_x = gfx->tx;
+    GFX_setFont(gfx, u8g2_font_wqy9_t_lunar);
+    if (lunar->Year) {
+        GFX_setCursor(gfx, lunar_x, 28);
+        if (lunar->IsLeap) GFX_puts(gfx, " ");
+        GFX_puts(gfx, LUNAR_LeapName(lunar->IsLeap));
+        GFX_puts(gfx, LUNAR_MonthName(lunar->Month));
+        GFX_puts(gfx, LUNAR_DateName(lunar->Date));
+        GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
+        GFX_puts(gfx, " [");
+        calendar_420_number(gfx, GetWeekOfYear(tm->tm_year, tm->tm_mon, tm->tm_mday, tm->tm_wday));
+        GFX_puts(gfx, "周]");
+
+        GFX_setCursor(gfx, lunar_x, 14);
+        GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
+        GFX_puts(gfx, " ");
+        GFX_puts(gfx, LUNAR_StemName(LUNAR_GetStem(lunar)));
+        GFX_puts(gfx, LUNAR_BranchName(LUNAR_GetBranch(lunar)));
+        GFX_puts(gfx, "年");
+        GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
+        GFX_puts(gfx, " [");
+        GFX_puts(gfx, LUNAR_ZodiacName(LUNAR_GetZodiac(lunar)));
+        GFX_puts(gfx, "]");
+    }
+
+    char voltage[8];
+    unsigned tenths = (data->voltage_mv + 50U) / 100U;
+    size_t used = gui_format_int(voltage, sizeof(voltage), tenths / 10U, 1U);
+    voltage[used++] = '.';
+    voltage[used++] = '0' + tenths % 10U;
+    voltage[used++] = 'V';
+    voltage[used] = '\0';
+    GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
+    GFX_setCursor(gfx, 390 - GFX_getUTF8Width(gfx, voltage), 15);
+    GFX_puts(gfx, voltage);
+    GFX_setCursor(gfx, 390 - GFX_getUTF8Width(gfx, data->ssid), 28);
+    GFX_puts(gfx, data->ssid);
+}
+
+static void DrawCalendar420SyncTip(Adafruit_GFX *gfx)
+{
+    static const char title[] = "SYNC TIME!";
+    static const char url[] = "https://ycd12.github.io/EPD-nRF5_DYC/";
+    GFX_setFont(gfx, u8g2_font_wqy9_t_lunar);
+    int16_t font_height = GFX_getFontHeight(gfx);
+    int16_t box_width = GFX_getUTF8Width(gfx, url) + 20;
+    int16_t box_height = 2 * font_height + 20;
+    int16_t left = (400 - box_width) / 2;
+    int16_t top = (300 - box_height) / 2;
+    GFX_fillRect(gfx, left, top, box_width, box_height, GFX_WHITE);
+    GFX_drawRoundRect(gfx, left, top, box_width, box_height, 5, GFX_BLACK);
+    GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
+    GFX_setCursor(gfx, (400 - GFX_getUTF8Width(gfx, title)) / 2, top + 5 + font_height);
+    GFX_puts(gfx, title);
+    GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
+    GFX_setCursor(gfx, left + 10, top + box_height - GFX_getFontAscent(gfx));
+    GFX_puts(gfx, url);
+}
+
+static void DrawCalendar420(Adafruit_GFX *gfx, const tm_t *tm, const struct Lunar_Date *lunar,
+                            const gui_data_t *data)
+{
+    static const ui_component_t weekdays = {
+        .x = 10, .y = 32, .w = 380, .h = 24,
+        .font_primary = GUI_FONT_WQY9, .foreground = 1,
+    };
+    static const int16_t week_style[UI_WEEK_PARAMS] = {
+        [UI_WEEK_BASELINE_SHIFT] = 1, [UI_WEEK_WEEKEND_BG] = 2,
+    };
+    static const ui_component_t grid = {
+        .x = 10, .y = 64, .w = 380, .h = 226,
+        .font_primary = GUI_FONT_HELVB14, .font_secondary = GUI_FONT_WQY9,
+        .font_tertiary = GUI_FONT_WQY9, .background = 1, .accent = 2,
+    };
+    static const int16_t grid_style[UI_GRID_PARAMS] = {
+        [UI_GRID_DATE_HALF] = 10, [UI_GRID_CELL_Y] = 3,
+        [UI_GRID_TODAY_RADIUS] = 20, [UI_GRID_TODAY_Y] = -3,
+        [UI_GRID_LABEL_GAP] = 3, [UI_GRID_GRID_DOT] = 1, [UI_GRID_GRID_GAP] = 5,
+        [UI_GRID_TODAY_TEXT] = 1, [UI_GRID_WEEKEND_COLOR] = 2, [UI_GRID_FESTIVAL_COLOR] = 2,
+        [UI_GRID_CORNER_PAD] = 4, [UI_GRID_HOLIDAY_RADIUS] = 8, [UI_GRID_HOLIDAY_PAD] = 4,
+        [UI_GRID_HOLIDAY_TEXT_X] = 22, [UI_GRID_HOLIDAY_TEXT_Y] = 3,
+        [UI_GRID_HOLIDAY_CIRCLE_X] = 27, [UI_GRID_HOLIDAY_CIRCLE_Y] = -2,
+        [UI_GRID_HOLIDAY_BASELINE] = -2, [UI_GRID_REST_COLOR] = 2,
+        [UI_GRID_DOT_PAD] = 8, [UI_GRID_DOT_Y] = 7, [UI_GRID_DOT_RADIUS] = 3, [UI_GRID_DOT_BORDER] = 1,
+        [UI_GRID_ANNOTATION_SMALL_FONT] = GUI_FONT_WQY9,
+        [UI_GRID_ANNOTATION_LARGE_FONT] = GUI_FONT_WQY9,
+    };
+    if (lite_time_has_date()) {
+        if (gui_page_hits(gfx, 0, 32)) DrawCalendar420Header(gfx, tm, lunar, data);
+        if (gui_page_hits(gfx, 32, 56)) DrawWeekHeader(gfx, &weekdays, data, week_style);
+        if (gui_page_hits(gfx, 60, 294)) DrawMonthGrid(gfx, tm, data, &grid, grid_style);
+    }
+    if (!lite_time_valid()) DrawCalendar420SyncTip(gfx);
+}
+#endif
+
 static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lunar_Date *lunar,
                               const gui_data_t *data) {
+#if EPD_FEATURE_LITE_PERSONAL
+    if (data->mode == MODE_TODO) {
+        lite_personal_draw_todo(gfx);
+        return;
+    }
+#endif
+#if defined(EPD_PROFILE_SSD1619_420)
+    if (data->mode == MODE_CALENDAR) DrawCalendar420(gfx, tm, lunar, data);
+#else
     if (data->mode < 1 || data->mode > 5)
         return;
     for (uint8_t i = 0; i < ui_resources_count(); i++) {
@@ -471,4 +601,5 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         }
         gfx->clip_enabled = false;
     }
+#endif
 }

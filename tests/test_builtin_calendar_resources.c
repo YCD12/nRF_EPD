@@ -39,7 +39,7 @@ static const ui_component_t *component_by_id(uint8_t id)
 int main(void)
 {
     /* CAL1 header must match the generated macros and the lite window. */
-    assert(BUILTIN_CALENDAR_CAL1_BYTES == 1425U);
+    assert(BUILTIN_CALENDAR_CAL1_BYTES == 1447U);
     uint32_t magic; uint16_t version, sections, year_min, year_max, holiday_year, reserved;
     memcpy(&magic, builtin_calendar_cal1_blob, 4);
     memcpy(&version, builtin_calendar_cal1_blob + 4, 2);
@@ -49,7 +49,7 @@ int main(void)
     memcpy(&holiday_year, builtin_calendar_cal1_blob + 12, 2);
     memcpy(&reserved, builtin_calendar_cal1_blob + 14, 2);
     assert(magic == 0x314C4143UL && version == 1 && sections == 16 && reserved == 0);
-    assert(year_min == 2026 && year_max == 2027 && holiday_year == 2026);
+    assert(year_min == 2026 && year_max == 2029 && holiday_year == 2026);
     assert(year_min == BUILTIN_CALENDAR_YEAR_MIN && year_max == BUILTIN_CALENDAR_YEAR_MAX);
     assert(holiday_year == BUILTIN_CALENDAR_HOLIDAY_YEAR);
 
@@ -57,7 +57,7 @@ int main(void)
     calendar_resources_host_reset();
     assert(calendar_resources_init());
     assert(calendar_resources_year_min() == 2026);
-    assert(calendar_resources_year_max() == 2027);
+    assert(calendar_resources_year_max() == 2029);
     assert(calendar_resources_holiday_year() == 2026);
 
     struct Lunar_Date lunar;
@@ -65,6 +65,8 @@ int main(void)
     assert(lunar.Year == 2026 && lunar.Month == 1 && lunar.Date == 1);
     LUNAR_SolarToLunar(&lunar, 2027, 2, 6);
     assert(lunar.Year == 2027 && lunar.Month == 1 && lunar.Date == 1);
+    LUNAR_SolarToLunar(&lunar, 2029, 2, 13);
+    assert(lunar.Year == 2029 && lunar.Month == 1 && lunar.Date == 1);
     uint8_t jq = 0;
     assert(GetJieQi(2026, 2, 1, &jq) && jq == 4);
     bool work = false;
@@ -84,6 +86,6 @@ int main(void)
     assert(!strcmp(text, "https://ycd12.github.io/EPD-nRF5_DYC/"));
     int16_t params[8];
     assert(builtin_calendar_ui_params(sync, params));
-    puts("builtin calendar resources: CAL1 2026..2027 parse/lunar/jieqi + SYNC table OK");
+    puts("builtin calendar resources: CAL1 2026..2029 parse/lunar/jieqi + SYNC table OK");
     return 0;
 }

@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261120a">
+	<link rel="stylesheet" href="css/main.css?v=20261124b">
 </head>
 
 <body class="workspace-shell">
@@ -380,6 +380,7 @@
 					<form id="todoCalendarForm" class="todo-calendar-form">
 						<h3 id="todoCalendarEditorHeading">新增事项</h3>
 						<div class="field"><label for="todoCalendarText">事项内容</label><input id="todoCalendarText" type="text" placeholder="例如：完成本周报告" aria-describedby="todoCalendarTextHint"><span id="todoCalendarTextHint" class="field-hint" aria-live="polite">已用 0 / 64 字节 · 中文通常最多 21 字</span></div>
+						<p id="todoCalendarInternalHint" class="field-hint" hidden>4.2 寸设备只支持全屏常驻待办，最多保存 8 条，使用固定字号。</p>
 						<div class="todo-calendar-flags"><label><input id="todoCalendarResident" type="checkbox"> 常驻显示</label><label><input id="todoCalendarCompleted" type="checkbox"> 已完成</label></div>
 						<div id="todoCalendarSchedule" class="todo-calendar-schedule">
 							<div class="field"><label for="todoCalendarStart">触发时间</label><input id="todoCalendarStart" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59:59" step="1"></div>
@@ -428,8 +429,8 @@
 					</div>
 					<p id="todoCalendarPreviewSummary" class="field-hint"></p>
 					<p id="todoCalendarPreviewError" class="field-hint error" role="status" hidden></p>
-					<div class="todo-calendar-preview-controls"><label for="todoCalendarPreviewTime">模拟时间</label><input id="todoCalendarPreviewTime" type="datetime-local" step="1" min="2000-01-01T00:00" max="2099-12-31T23:59:59"><button id="todoCalendarPreviewNow" type="button" class="secondary">现在</button></div>
-					<p class="field-hint">预览电压为示例值，未收到设备温度时以 25℃ 模拟。</p>
+					<div id="todoCalendarSimulation" class="todo-calendar-preview-controls"><label for="todoCalendarPreviewTime">模拟时间</label><input id="todoCalendarPreviewTime" type="datetime-local" step="1" min="2000-01-01T00:00" max="2099-12-31T23:59:59"><button id="todoCalendarPreviewNow" type="button" class="secondary">现在</button></div>
+					<p id="todoCalendarTemperatureHint" class="field-hint">预览电压为示例值，未收到设备温度时以 25℃ 模拟。</p>
 					<p id="todoCalendarLayoutHint" class="field-hint">启用后会校时，并使用设备已保存的清单。</p>
 					<details class="todo-calendar-details">
 						<summary>显示设置</summary>
@@ -696,24 +697,24 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261120a"></script>
-	<script defer src="js/china_holidays.js?v=20261120a"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261120a"></script>
-	<script defer src="js/dithering.js?v=20261120a"></script>
-	<script defer src="js/paint.js?v=20261120a"></script>
-	<script defer src="js/paint_schedule.js?v=20261120a"></script>
-	<script defer src="js/crop.js?v=20261120a"></script>
-	<script defer src="js/rle.js?v=20261120a"></script>
-	<script defer src="js/ble_transfer.js?v=20261120a"></script>
-	<script defer src="js/calendar_annotations.js?v=20261120a"></script>
-	<script defer src="js/resource_store.js?v=20261120a"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261120a"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261120a"></script>
-	<script defer src="js/resource_builder.js?v=20261120a"></script>
-	<script defer src="js/todo_sync.js?v=20261120a"></script>
-	<script defer src="js/todo_calendar.js?v=20261120a"></script>
-	<script defer src="js/console_ui.js?v=20261120a"></script>
-	<script defer src="js/site_statistics.js?v=20261120a"></script>
+	<script defer src="js/main.js?v=20261124b"></script>
+	<script defer src="js/china_holidays.js?v=20261124b"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261124b"></script>
+	<script defer src="js/dithering.js?v=20261124b"></script>
+	<script defer src="js/paint.js?v=20261124b"></script>
+	<script defer src="js/paint_schedule.js?v=20261124b"></script>
+	<script defer src="js/crop.js?v=20261124b"></script>
+	<script defer src="js/rle.js?v=20261124b"></script>
+	<script defer src="js/ble_transfer.js?v=20261124b"></script>
+	<script defer src="js/calendar_annotations.js?v=20261124b"></script>
+	<script defer src="js/resource_store.js?v=20261124b"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261124b"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261124b"></script>
+	<script defer src="js/resource_builder.js?v=20261124b"></script>
+	<script defer src="js/todo_sync.js?v=20261124b"></script>
+	<script defer src="js/todo_calendar.js?v=20261124b"></script>
+	<script defer src="js/console_ui.js?v=20261124b"></script>
+	<script defer src="js/site_statistics.js?v=20261124b"></script>
 </body>
 
 </html>

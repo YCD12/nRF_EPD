@@ -31,7 +31,7 @@ def main():
     errors = verify(output)
     if errors:
         parser.exit(1, 'Full-only lite symbols: ' + ', '.join(errors) + '\n')
-    print('Lite symbols: no TODO/clock display/partial/external Flash/font store or redundant CAL1 blob')
+    print('Lite symbols: no Full TODO/clock display/partial/external Flash/font store or redundant CAL1 blob')
 
 
 if __name__ == '__main__':

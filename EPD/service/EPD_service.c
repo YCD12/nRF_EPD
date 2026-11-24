@@ -693,7 +693,9 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
     if (p_data[0] == EPD_CMD_EXT) {
         /* This stop-and-wait channel requires a notification receiver. */
         if (!p_epd->is_notification_enabled) return;
-        if (length >= 5U && p_data[2] == EPD_EXT_RECORD_HOLIDAY) {
+        if (length >= 5U && (p_data[2] == EPD_EXT_RECORD_HOLIDAY ||
+            (EPD_FEATURE_LITE_PERSONAL && (p_data[2] == EPD_EXT_RECORD_ANNOTATIONS ||
+                                          p_data[2] == EPD_EXT_RECORD_TODO)))) {
             lite_holiday_receive(p_data, length, p_epd->connection_generation);
             return;
         }
@@ -869,17 +871,32 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
     ble_uuid128_t base_uuid = BLE_UUID_EPD_SVC_BASE;
     ble_add_char_params_t add_char_params;
     /* 4 B identity: [APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI].
-     * Legacy web reads getUint8(0) only; new web (P4) uses PROTO_GEN+caps. */
-    static const uint8_t app_version[EPD_VERSION_CHAR_LEN] = {
-        (uint8_t)APP_VERSION,
-        (uint8_t)EPD_FW_PROTO_GEN,
-        (uint8_t)EPD_CAPABILITY_LO,
-        (uint8_t)EPD_CAPABILITY_HI,
+     * Legacy web reads getUint8(0) only; new web (P4) uses PROTO_GEN+caps.
+     * For 4.2, the tag lets the packager read these same bytes from the HEX. */
+    static const struct {
+#if defined(EPD_PROFILE_SSD1619_420)
+        uint8_t tag[8];
+#endif
+        uint8_t app_version[EPD_VERSION_CHAR_LEN];
+    } identity
+#if defined(EPD_PROFILE_SSD1619_420)
+        __attribute__((used))
+#endif
+        = {
+#if defined(EPD_PROFILE_SSD1619_420)
+        .tag = "EPD420ID",
+#endif
+        .app_version = {
+            (uint8_t)APP_VERSION,
+            (uint8_t)EPD_FW_PROTO_GEN,
+            (uint8_t)EPD_CAPABILITY_LO,
+            (uint8_t)EPD_CAPABILITY_HI,
+        },
     };
     /* Compile-time guard: profile capability bits must match the negotiated
      * generation before the characteristic exposes them. */
     typedef char epd_version_char_len_check[
-        (sizeof(app_version) == EPD_VERSION_CHAR_LEN) ? 1 : -1];
+        (sizeof(identity.app_version) == EPD_VERSION_CHAR_LEN) ? 1 : -1];
     (void)sizeof(epd_version_char_len_check);
 
     // 注册自定义UUID
@@ -915,7 +932,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
     add_char_params.uuid_type = ble_uuid.type;
     add_char_params.max_len = EPD_VERSION_CHAR_LEN;
     add_char_params.init_len = EPD_VERSION_CHAR_LEN;
-    add_char_params.p_init_value = (uint8_t *)app_version;
+    add_char_params.p_init_value = (uint8_t *)identity.app_version;
     add_char_params.char_props.read = 1;
     add_char_params.read_access = SEC_OPEN;
 

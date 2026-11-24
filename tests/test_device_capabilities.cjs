@@ -55,6 +55,22 @@ test('same version identifies lite/full by product bits and restores controls ac
   assert.equal(f.run('deviceWorkspaceAvailable("externalResources")'),true);
 });
 
+test('4.2 Lite allows only fullscreen TODO and internal personal records', () => {
+  const f = fixture();
+  f.identity([0x21, 1, 0x1b, 0x7f]);
+  assert.equal(f.run('deviceWorkspaceAvailable("todoWorkspace")'), true);
+  assert.equal(f.run('deviceModeSupported(4)'), false);
+  assert.equal(f.run('deviceModeSupported(5)'), true);
+  assert.equal(f.run('devicePacketSupported([0x27,2,4,1,1])'), true);
+  assert.equal(f.run('devicePacketSupported([0x27,2,5,1,1])'), true);
+  assert.equal(f.run('devicePacketSupported([0x24,0])'), false);
+  assert.equal(f.run('devicePacketSupported([0x24,2])'), true);
+  assert.equal(f.run('devicePacketSupported([0x26,6])'), false);
+  f.identity([0x21, 1, 0xff, 0x10]);
+  assert.equal(f.run('deviceModeSupported(4)'), true);
+  assert.equal(f.run('devicePacketSupported([0x27,2,5,1,1])'), false);
+});
+
 test('old one-byte identity keeps compatibility; explicit zero caps and unknown product are not full', () => {
   const f=fixture();
   f.identity([0x21]);

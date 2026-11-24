@@ -12,13 +12,10 @@ Data sources (all in the repository, no device or network access):
   * CAL1 is assembled by tools/resource_pack.py:calendar_payload() from the
     canonical source files in tools/dist (names/festivals) and the calculation
     tables in tools/lite-calendar-window.json.  The lite window is
-    year_min..year_max = 2026..2027, holiday_year = 2026; its lunar tables are
-    the 2025..2028 slice of the same 2024..2030 tools/dist source used by the
-    full/web factory package.  The web/factory default package keeps its
-    2025..2027 window; the lite payload is therefore a derived subset, not a
-    byte-for-byte copy (tests verify the slice relation).  Years outside the
-    lite window must degrade in the caller; --calendar-data overrides both the
-    window and the tables for experiments/releases.
+    year_min..year_max = 2026..2029, holiday_year = 2026; the calculation tables
+    use the 2025..2029 rows from tools/dist. The web/factory default package
+    uses 2025..2027. Tests verify that the calculation data agrees where the
+    ranges overlap. --calendar-data can override the window and tables.
   * The fixed component table is filtered from resources/ui-layout.json with
     modes & (1U << (mode - 1)) for calendar mode 1, i.e. `modes & 1`.  The
     filtered UIR2 payload is produced by tools/ui_resource_codec.py, so the
@@ -281,8 +278,8 @@ def validate_cal1(blob):
 def _cross_check_web_calendar(payload):
     """Require the generated payload to equal the web default project package.
 
-    Only valid for the historical 2025..2027 window. The lite build uses the
-    narrower 2026..2027 window and is validated as a slice of this package by
+    Only valid for the historical 2025..2027 window. The Lite window differs
+    and is compared against the overlapping rows of this package by
     tests instead of by byte equality.
     """
     try:

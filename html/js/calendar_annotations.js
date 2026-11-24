@@ -23,6 +23,7 @@ const CalendarAnnotations = {
   _commitWaiter: null,
   _editingDate: null,
   _labelComposing: false,
+  _compactPreview: false,
 
   crc32(bytes) {
     let crc = 0xffffffff;
@@ -173,9 +174,20 @@ const CalendarAnnotations = {
     return this.formatDate(date.getFullYear(), date.getMonth() + 1, date.getDate());
   },
 
+  setCompactPreview(compact) {
+    if (compact === this._compactPreview) return;
+    this._compactPreview = compact;
+    const font = document.getElementById('calendarAnnotationFontSize');
+    if (font) font.disabled = compact;
+    this.updatePreview();
+  },
+
   updatePreview() {
     const preview = document.getElementById('calendarAnnotationPreview');
     if (!preview) return;
+    const canvas = document.getElementById('calendarAnnotationResourceCanvas');
+    if (canvas) canvas.hidden = this._compactPreview;
+    preview.hidden = !this._compactPreview;
     const selectedDate = (document.getElementById('calendarAnnotationDate') || {}).value;
     const date = this.dateParts(selectedDate);
     const isToday = Boolean(date) && selectedDate === this.today();
@@ -184,7 +196,7 @@ const CalendarAnnotations = {
     const color = Number((document.getElementById('calendarAnnotationColor') || {}).value) || this.COLOR_BLACK;
     const font = Number((document.getElementById('calendarAnnotationFontSize') || {}).value) || this.FONT_FOLLOW;
     const hasLetters = /[a-z]/i.test(text);
-    const previewFont = hasLetters ? this.FONT_SMALL : font;
+    const previewFont = this._compactPreview || hasLetters ? this.FONT_SMALL : font;
     const onRedBackground = isToday && position === this.POS_BELOW;
     const colorConflict = Boolean(text) && onRedBackground && color === this.COLOR_RED;
     const setText = (id, value) => {
@@ -213,11 +225,16 @@ const CalendarAnnotations = {
     let note = !text ? '留空只显示红点，节日 / 农历仍保留。'
       : position === this.POS_CORNER ? '标签显示在右上角，节日 / 农历仍保留。'
         : '标签替换日期下方的节日 / 农历，并显示红点。';
-    if (hasLetters) note += ' 含英文字母时，设备使用小字号显示。';
+    if (this._compactPreview) note += ' 4.2 寸使用固定字号。';
+    else if (hasLetters) note += ' 含英文字母时，设备使用小字号显示。';
     if (colorConflict) note += ' 当日红字会与红色背景重合，请改用白色或黑色。';
     if (text && color === this.COLOR_WHITE && !onRedBackground) note += ' 白字在浅色背景上可能不易辨认。';
     setText('calendarAnnotationPreviewNote', note);
-    this.renderResourcePreview();
+    if (this._compactPreview) {
+      this._resourcePreviewToken = (this._resourcePreviewToken || 0) + 1;
+    } else {
+      this.renderResourcePreview();
+    }
   },
 
   async renderResourcePreview() {
@@ -292,6 +309,22 @@ const CalendarAnnotations = {
       this.annotations = [];
     }
     this.render();
+  },
+
+  draftState() {
+    const defaults = Object.entries(this.editorDefaults());
+    const fields = defaults.map(([id, fallback]) =>
+      (typeof document !== 'undefined' ? document.getElementById(id)?.value : undefined) ?? fallback);
+    let stored = null;
+    try {
+      if (typeof localStorage !== 'undefined') stored = localStorage.getItem(this.STORAGE_KEY);
+    } catch (_) { /* storage may be unavailable */ }
+    const editing = this._editingDate || this._labelComposing ||
+      fields.some((value, index) => value !== defaults[index][1]);
+    return {
+      exists: Boolean(this.annotations.length || editing || stored !== null),
+      signature: JSON.stringify([this.annotations, this._editingDate, this._labelComposing, fields, stored]),
+    };
   },
 
   fontLabel(size) {
@@ -477,37 +510,45 @@ const CalendarAnnotations = {
     if (labelInput) labelInput.focus();
   },
 
-  cancelEdit() {
-    const defaults = {
+  editorDefaults() {
+    return {
       calendarAnnotationDate: this.today(),
       calendarAnnotationLabel: '',
       calendarAnnotationFontSize: '0',
       calendarAnnotationColor: '0',
       calendarAnnotationPosition: '0',
     };
-    Object.entries(defaults).forEach(([id, value]) => {
+  },
+
+  resetEditor() {
+    this._editingDate = null;
+    this._labelComposing = false;
+    if (typeof document === 'undefined') return;
+    Object.entries(this.editorDefaults()).forEach(([id, value]) => {
       const element = document.getElementById(id);
       if (element) element.value = value;
     });
-    this._editingDate = null;
-    this._labelComposing = false;
+  },
+
+  cancelEdit() {
+    this.resetEditor();
     this.updateHint();
     this.updateEditorState();
     this.report('已取消本次编辑，列表内容保持不变。');
   },
 
-  pack() {
-    if (this.annotations.length > this.MAX_RECORDS) {
+  pack(annotations = this.annotations) {
+    if (annotations.length > this.MAX_RECORDS) {
       throw new Error(`最多保存 ${this.MAX_RECORDS} 条日期标注`);
     }
-    const count = this.annotations.length;
+    const count = annotations.length;
     const bytes = new Uint8Array(this.HEADER_SIZE + count * this.RECORD_SIZE);
     const view = new DataView(bytes.buffer);
     view.setUint32(0, this.MAGIC, true);
     bytes[4] = this.VERSION;
     bytes[5] = this.RECORD_SIZE;
     view.setUint16(6, count, true);
-    this.annotations.forEach((item, index) => {
+    annotations.forEach((item, index) => {
       const parts = item.date.split('-').map((n) => Number(n));
       const labelBytes = new TextEncoder().encode(this.assertLabel(item.label || ''));
       const offset = this.HEADER_SIZE + index * this.RECORD_SIZE;
@@ -553,11 +594,11 @@ const CalendarAnnotations = {
     return annotations;
   },
 
-  finishLoad(ok) {
+  finishLoad(bytes) {
     if (typeof this._resolveLoad === 'function') {
       const resolve = this._resolveLoad;
       this._resolveLoad = null;
-      resolve(ok);
+      resolve(bytes);
     }
   },
 
@@ -597,14 +638,7 @@ const CalendarAnnotations = {
     this._rx.buf.set(slice, offset);
     this._rx.next = offset + slice.length;
     if (this._rx.next >= total) {
-      try {
-        this.annotations = this.unpack(this._rx.buf);
-        this.persist();
-        this.render();
-        this.finishLoad(true);
-      } catch (e) {
-        this.finishLoad(false);
-      }
+      this.finishLoad(this._rx.buf);
       this._rx = null;
     }
     return true;
@@ -621,26 +655,53 @@ const CalendarAnnotations = {
     this._loadPromise = null;
   },
 
-  async loadFromDevice(parent = null) {
+  async loadFromDevice(parent = null, { automatic = false } = {}) {
     if (!this.requireDevice()) return false;
     if (this._loadPromise) return this._loadPromise;
-    const pending = this.deviceTask(owner => this._loadFromDeviceOnce(owner), parent).finally(() => {
+    const draft = this.draftState();
+    if (draft.exists && automatic) return false;
+    if (draft.exists && typeof confirm === 'function' && !confirm('用设备标注替换当前网页草稿？')) return false;
+    const pending = this.deviceTask(async owner => {
+      const annotations = await this.readDeviceAnnotations(owner);
+      if (annotations === false || this._loadPromise !== pending) return false;
+      if (this.draftState().signature !== draft.signature) {
+        this.report('回读期间网页草稿已修改，请再次读取以替换草稿。', true);
+        return false;
+      }
+      if (automatic && !annotations.length) return true;
+      this.annotations = annotations;
+      this.resetEditor();
+      this.persist();
+      this.render();
+      this.report(`已从设备读回 ${annotations.length} 条日期标注`);
+      return true;
+    }, parent).finally(() => {
       if (this._loadPromise === pending) this._loadPromise = null;
     });
     this._loadPromise = pending;
     return pending;
   },
 
-  async _loadFromDeviceOnce(owner) {
+  async readDeviceAnnotations(owner) {
     if (!this.requireDevice()) return false;
+    if (typeof deviceUsesLitePersonal === 'function' && deviceUsesLitePersonal(4)) {
+      try {
+        const bytes = await litePersonalRead(4, owner);
+        if (owner) DeviceOperations.assert(owner);
+        return bytes ? this.unpack(bytes) : [];
+      } catch (error) {
+        this.report(error.message, true);
+        return false;
+      }
+    }
     this._rx = null;
     let resolveLoad, timer;
     const done = new Promise((resolve) => {
       let settled = false;
-      resolveLoad = this._resolveLoad = (ok) => {
+      resolveLoad = this._resolveLoad = (bytes) => {
         if (settled) return;
         settled = true;
-        resolve(ok);
+        resolve(bytes);
       };
       timer = this._loadTimer = setTimeout(() => {
         if (this._resolveLoad === resolveLoad) this.finishLoad(false);
@@ -654,11 +715,14 @@ const CalendarAnnotations = {
         addLog('请求回读失败');
         return false;
       }
-      const ok = await done;
+      const bytes = await done;
       if (owner) DeviceOperations.assert(owner);
-      if (ok) addLog(`已从设备读回 ${this.annotations.length} 条日期标注`);
-      else addLog('回读超时或数据无效');
-      return ok;
+      if (bytes) return this.unpack(bytes);
+      addLog('回读超时或数据无效');
+      return false;
+    } catch (error) {
+      this.report(error.message, true);
+      return false;
     } finally {
       clearTimeout(timer);
       if (this._loadTimer === timer) this._loadTimer = null;
@@ -675,6 +739,15 @@ const CalendarAnnotations = {
     let bytes;
     try {
       bytes = this.pack();
+      if (typeof deviceUsesLitePersonal === 'function' && deviceUsesLitePersonal(4)) {
+        const count = new DataView(bytes.buffer).getUint16(6, true);
+        if (count > 32) throw new Error('此设备最多保存 32 条日期标注');
+        const labels = this.unpack(bytes).map(item => item.label || '');
+        await litePersonalSave(4, bytes, labels, owner);
+        if (owner) DeviceOperations.assert(owner);
+        this.report(`已保存 ${count} 条日期标注到内置 Flash`);
+        return true;
+      }
       const requests = this.fontRequests();
       if (requests.length) {
         if (typeof ExternalResourceInstaller === 'undefined' || typeof ExternalResourceInstaller.ensureFonts !== 'function')
@@ -727,6 +800,20 @@ const CalendarAnnotations = {
     view.setUint32(0, this.MAGIC, true);
     empty[4] = this.VERSION;
     empty[5] = this.RECORD_SIZE;
+    if (typeof deviceUsesLitePersonal === 'function' && deviceUsesLitePersonal(4)) {
+      try {
+        await litePersonalSave(4, empty, [], owner);
+        if (owner) DeviceOperations.assert(owner);
+        this.annotations = [];
+        this.persist();
+        this.render();
+        this.report('已清除内置 Flash 的日期标注');
+        return true;
+      } catch (error) {
+        this.report(error.message, true);
+        return false;
+      }
+    }
     const committed = this.waitForCommit(empty);
     const ok = await write(EpdCmd.SET_ANNOTATIONS, new Uint8Array([1]), true, true, true, owner);
     if (owner) DeviceOperations.assert(owner);

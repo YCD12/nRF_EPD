@@ -69,7 +69,7 @@ def board_default_config():
     define = '#define EPD_BOARD_DEFAULT_CONFIG' + match.group(1)
     define = define.replace('\\\n', ' ').replace('\\', '')
     # fixture 里用裸数值，避免依赖它的型号宏定义形式。
-    define = define.replace('EPD_UC8179_750_BWR', '0x07')
+    define = define.replace('EPD_BOARD_DEFAULT_MODEL', '0x07')
     assert '\\' not in define, define
     return define + '\n'
 retry_reset = ('static volatile uint8_t s_display_retry_step;\n' +

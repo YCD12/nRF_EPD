@@ -792,8 +792,10 @@ test('migration export reads the saved config and rejects stale or changed conne
   context.Blob = class { constructor(parts) { exported = JSON.parse(parts.join('')); } };
   context.setTimeout = (fn, ms) => setTimeout(fn, Math.min(ms, 5));
   context.document.createElement = () => ({ click() {} });
+  const deviceAnnotations = [{ date: '2026-11-24', label: '设备' }];
   context.window.CalendarAnnotations = {
-    async loadFromDevice() { return true; }, pack() { return Uint8Array.of(1, 2); },
+    async readDeviceAnnotations() { return deviceAnnotations; },
+    pack(records) { assert.equal(records, deviceAnnotations); return Uint8Array.of(1, 2); },
     cancelCommitWait() {},
   };
   run(`appVersion = NEW_WEB_MIN_FIRMWARE_VERSION; lastDeviceConfig = new Uint8Array(14);
@@ -808,15 +810,15 @@ test('migration export reads the saved config and rejects stale or changed conne
   assert.equal(Buffer.from(exported.epd_config_hex, 'hex')[12], 1);
 
   exported = null;
-  context.window.CalendarAnnotations.loadFromDevice = async () => {
+  context.window.CalendarAnnotations.readDeviceAnnotations = async () => {
     run('connectionGeneration++; epdCharacteristic = {};');
-    return true;
+    return deviceAnnotations;
   };
   assert.equal(await run('exportMigrationBundle()'), false);
   assert.equal(exported, null);
 
   exported = null;
-  context.window.CalendarAnnotations.loadFromDevice = async () => true;
+  context.window.CalendarAnnotations.readDeviceAnnotations = async () => deviceAnnotations;
   run(`appVersion = NEW_WEB_MIN_FIRMWARE_VERSION - 1;
     lastDeviceConfig = new Uint8Array(14); legacyConfigDirty = true;`);
   assert.equal(await run('exportMigrationBundle()'), false);

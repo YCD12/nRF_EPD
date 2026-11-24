@@ -29,12 +29,11 @@ ifeq ($(wildcard $(PROFILE_FILE)),)
 $(error unknown PROFILE '$(PROFILE)': $(PROFILE_FILE) does not exist)
 endif
 include $(PROFILE_FILE)
-# lite currently produces application-only development artifacts. Reject release
-# and programming entry points before building (also with multiple/-j goals).
-ifeq ($(PROFILE),lite)
+# Lite variants cannot use the Full release/programming entry points.
+ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
 LITE_UNSUPPORTED_GOALS := $(filter merge_full ota flash flash_full,$(MAKECMDGOALS))
 ifneq ($(strip $(LITE_UNSUPPORTED_GOALS)),)
-$(error PROFILE=lite does not support release/programming targets: $(LITE_UNSUPPORTED_GOALS); use firmware/build for application-only artifacts)
+$(error PROFILE=$(PROFILE) does not support release/programming targets: $(LITE_UNSUPPORTED_GOALS); use the matching build_lite wrapper)
 endif
 endif
 OUTPUT_DIRECTORY ?= $(PROFILE_OUTPUT_DIR)
@@ -420,7 +419,7 @@ ifeq ($(DEBUG_LAYOUT),0)
 # Default_Handler, which would hang the device on the first interrupt.
 .PHONY: flash_budget irq_handlers
 nrf52811_xxaa: flash_budget irq_handlers
-ifeq ($(PROFILE),lite)
+ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
 .PHONY: lite_symbols
 nrf52811_xxaa: lite_symbols
 lite_symbols: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
@@ -444,12 +443,18 @@ KEIL_BOOTLOADER_HEX := $(PROJ_DIR)/Keil/_build_DFU52/bl_nrf52811_xxaa_s112.hex
 GCC_BOOTLOADER_HEX := $(PROJ_DIR)/output/bootloader-8k/bl_nrf52811_xxaa_s112_8k.hex
 TOOLS_BOOTLOADER_HEX := $(TOOLS_DIR)/bootloader/bl_nrf52811_xxaa_s112_8k.hex
 FIRMWARE_PREFIX := $(OUTPUT_DIRECTORY)/nrf52811_xxaa
+ifeq ($(PROFILE):$(OS),lite-420-ssd1619:Windows_NT)
+NRFUTIL ?= $(or $(wildcard tools/windows_tools/nrfutil.exe),nrfutil)
+MERGEHEX ?= $(or $(wildcard tools/windows_tools/mergehex.exe),mergehex)
+endif
 NRFUTIL ?= nrfutil
 MERGEHEX ?= mergehex
 
 # DFU application version comes from the firmware APP_VERSION (overridable with
 # the DFU_APPLICATION_VERSION environment variable). Release names carry it.
+ifneq ($(PROFILE),lite-420-ssd1619)
 DFU_APPLICATION_VERSION := $(shell $(BUILD_PYTHON) tools/dfu_release.py --print-application-version 2>/dev/null)
+endif
 FULL_HEX_FILE := $(FIRMWARE_PREFIX)-v$(DFU_APPLICATION_VERSION)-full.hex
 SETTINGS_HEX_FILE := $(FIRMWARE_PREFIX)-v$(DFU_APPLICATION_VERSION)-settings.hex
 
@@ -465,6 +470,16 @@ firmware: host_test nrf52811_xxaa
 	@echo "=== Build completed (PROFILE=$(PROFILE)) ==="
 	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) size
 	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) memory
+
+ifeq ($(PROFILE):$(DEBUG_LAYOUT),lite-420-ssd1619:0)
+DFU_420_PYTHON ?= $(BUILD_PYTHON)
+.PHONY: build_420 release_420
+build_420: firmware
+release_420: nrf52811_xxaa
+build_420 release_420:
+	"$(DFU_420_PYTHON)" tools/dfu_420.py --application "$(FIRMWARE_PREFIX).hex" \
+		--release-dir "$(OUTPUT_DIRECTORY)" --nrfutil "$(NRFUTIL)" --mergehex "$(MERGEHEX)"
+endif
 
 # 编译并生成可直接烧录的 full HEX（CRC 校验，不审计签名、不生成 OTA ZIP）。
 build: firmware

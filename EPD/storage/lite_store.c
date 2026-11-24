@@ -17,7 +17,11 @@ static uint8_t phase, next_phase, copy_index, pending_type;
 static volatile bool waiting, event_ready, event_ok;
 static bool compacting, result_ready, result_ok;
 static bool stage_leased;
-static const uint16_t max_length[LITE_STORE_TYPES]={14,5,9,748,8};
+static const uint16_t max_length[LITE_STORE_TYPES] = {14, 5, 9, 748, 8
+#if defined(EPD_PROFILE_SSD1619_420)
+    , LITE_ANNO_MAX, LITE_TODO_MAX
+#endif
+};
 
 static uint16_t u16(const uint8_t *p) { return p[0] | ((uint16_t)p[1] << 8); }
 static uint32_t u32(const uint8_t *p) {

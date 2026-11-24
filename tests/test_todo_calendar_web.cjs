@@ -90,6 +90,44 @@ function item(id, overrides = {}) {
 }
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 
+test('4.2 editor adds resident tasks, previews one 400x300 column and preserves the offline layout', async () => {
+  const { api, context, element, field } = fixture({ dom: true });
+  const rectangles = [], painter = { fillStyle: '', fillRect(...bounds) { rectangles.push([this.fillStyle, ...bounds]); } };
+  const canvas = element('todoCalendarResourceCanvas');
+  canvas.getContext = () => painter;
+  context.EPDFontStoreTool = { loadDefault: async () => [new Uint8Array(fs.readFileSync('html/resources/fonts/u8g2_font_wqy9_t_lunar.bin'))] };
+  context.litePersonalCodepoints = () => [];
+  context.litePersonalGlyphs = () => new Map();
+  context.deviceUsesLitePersonal = (bit) => bit === 3;
+  api.items = [item(1)];
+  api.controls();
+  assert.equal(element('todoCalendarResident').checked, true);
+  assert.equal(element('todoCalendarResident').disabled, true);
+  assert.equal(element('todoCalendarSchedule').hidden, true);
+  assert.equal(element('todoCalendarLayout').value, '5');
+  assert.equal(api.previewMode, 4);
+  field('todoCalendarText', 'Read the log');
+  assert.equal(api.addOrUpdate(), true);
+  assert.equal(api.items.find(entry => entry.text === 'Read the log').resident, true);
+  assert.equal(await api.save(), false);
+  assert.equal(api.items.find(entry => entry.id === 1).resident, false);
+  await api.renderResourcePreview(start);
+  assert.deepEqual([canvas.width, canvas.height, canvas.hidden], [400, 300, false]);
+  assert.ok(rectangles.some(row => row.join() === '#000,0,0,400,26'));
+  assert.deepEqual(rectangles.filter(row => row[3] === 6 && row[4] === 6).at(-1), ['#000', 8, 34, 6, 6]);
+  assert.equal(api.visibleItems(start).length, 1);
+  api.items = api.items.filter(entry => entry.resident);
+  let stored;
+  context.litePersonalSave = async (record, bytes) => { assert.equal(record, 5); stored = bytes; return true; };
+  assert.equal(await api.save(), true);
+  assert.equal(stored[9], 9);
+  context.deviceUsesLitePersonal = () => false;
+  api.controls();
+  assert.equal(element('todoCalendarResident').disabled, false);
+  assert.equal(element('todoCalendarResident').checked, false);
+  assert.equal(element('todoCalendarLayout').value, '4');
+});
+
 // Legacy wire fixtures exercise readback; production saves always use v4.
 function legacyPack(api, config = api) {
   const modern = api.pack(config), trailer = 16 + new DataView(modern.buffer).getUint16(6, true) * 80;

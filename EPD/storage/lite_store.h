@@ -3,11 +3,22 @@
 #include <stdbool.h>
 #include <stdint.h>
 #define LITE_STORE_PAGE 4096U
+#if defined(EPD_PROFILE_SSD1619_420)
+#define LITE_ANNO_TYPE 6U
+#define LITE_TODO_TYPE 7U
+#define LITE_ANNO_MAX 1048U
+#define LITE_TODO_MAX 1548U
+#define LITE_STORE_MAX LITE_TODO_MAX
+#define LITE_STORE_TYPES 7U
+#define LITE_PERSONAL_SNAPSHOT_BYTES (20U + LITE_ANNO_MAX + 20U + LITE_TODO_MAX)
+#else
 #define LITE_STORE_MAX 748U
 #define LITE_STORE_TYPES 5U
+#define LITE_PERSONAL_SNAPSHOT_BYTES 0U
+#endif
 /* Aligned records: config, broadcast, date anchor, annual HOL1, format metadata.
  * Compaction must leave room for the complete latest snapshot and slack. */
-#define LITE_STORE_SNAPSHOT_BYTES (36U + 28U + 32U + 768U + 28U)
+#define LITE_STORE_SNAPSHOT_BYTES (36U + 28U + 32U + 768U + 28U + LITE_PERSONAL_SNAPSHOT_BYTES)
 #define LITE_STORE_COMPACTION_SLACK 512U
 typedef char lite_store_snapshot_fits_page[
     (16U + LITE_STORE_SNAPSHOT_BYTES + LITE_STORE_COMPACTION_SLACK <= LITE_STORE_PAGE) ? 1 : -1];

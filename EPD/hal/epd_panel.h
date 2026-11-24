@@ -18,6 +18,7 @@
 /* 驱动 IC 类型（面板实现内部使用） */
 typedef enum {
     EPD_DRIVER_IC_UC8179 = 0x12,
+    EPD_DRIVER_IC_SSD1619 = 0x20,
 } epd_driver_ic_t;
 
 /* 颜色模式 */
@@ -29,6 +30,7 @@ typedef enum {
 
 /* 型号 ID：对外/持久化/网页协议共享，不要修改已有编号 */
 typedef enum {
+    EPD_SSD1619_420_BWR = 2,
     EPD_UC8179_750_BWR = 7, /* 7.5 寸 800x480 黑白红（UC8179） */
 } epd_model_id_t;
 

@@ -1,4 +1,6 @@
 #include "lite_holiday.h"
+#include "epd_features.h"
+#include "epd_ext_protocol.h"
 #include "lite_holiday_transfer.h"
 #include "lite_nvm.h"
 #include "resource_store.h"
@@ -6,6 +8,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#if EPD_FEATURE_LITE_PERSONAL
+#include "lite_personal.h"
+#endif
 
 static uint32_t flash[2048];
 static const uint32_t *source;
@@ -52,7 +57,10 @@ static void pump(void) {
     }
     if(owner && !finished) finished=lite_store_take_result(NULL,&success,&revision,&checksum);
 }
-static uint8_t blob[20], response[20], command[244];
+static uint8_t blob[20], response[LITE_HOLIDAY_REPLY_BYTES], command[244];
+static uint8_t command_reply(uint16_t length) {
+    return lite_holiday_command(command, length, now, response, sizeof(response));
+}
 static void make_blob(unsigned ordinal,bool work) {
     memset(blob,0,sizeof(blob)); memcpy(blob,"HOL1",4);blob[4]=1;
     put16(blob+6,2027);put16(blob+8,2);put16(blob+10,20);
@@ -65,19 +73,19 @@ static void request(unsigned op,unsigned token) {
 static void begin(unsigned token) {
     request(2,token);put16(command+5,u16(blob+6));put16(command+7,2);put16(command+9,20);
     resource_put_u32(command+11,crc32(blob,20));
-    assert(lite_holiday_command(command,15,now,response)==7 && response[4]==RS_OK);
+    assert(command_reply(15)==7 && response[4]==RS_OK);
 }
 static unsigned data(unsigned token,unsigned offset,unsigned length) {
     request(3,token);put16(command+5,offset);command[7]=length;
     memcpy(command+10,blob+offset,length);put16(command+8,crc16(command+10,length));
-    return lite_holiday_command(command,10+length,now,response);
+    return command_reply(10+length);
 }
 static void upload(unsigned token) {
     begin(token);
     assert(data(token,0,10)==7 && u16(response+5)==10);
     assert(data(token,0,10)==7 && u16(response+5)==10); /* duplicate */
     assert(data(token,10,10)==7 && u16(response+5)==20);
-    request(4,token);assert(!lite_holiday_command(command,5,now,response));
+    request(4,token);assert(!command_reply(5));
 }
 static void complete(bool expected) {
     bool changed=false; unsigned count=100, n=0;
@@ -91,6 +99,82 @@ static unsigned reply(void) {
     if(n) { assert(gen==generation);memcpy(response,p,n);lite_holiday_reply_sent(); }
     return n;
 }
+#if EPD_FEATURE_LITE_PERSONAL
+static void personal_upload(uint8_t record, uint8_t token, const uint8_t *payload, uint16_t size)
+{
+    request(2, token); command[2] = record;
+    memset(command + 5, 0, 4);
+    put16(command + 9, size);
+    resource_put_u32(command + 11, crc32(payload, size));
+    assert(command_reply(15) == 7);
+    assert(response[2] == record && response[4] == RS_OK);
+    request(3, token); command[2] = record;
+    put16(command + 5, 0);
+    command[7] = size;
+    put16(command + 8, crc16(payload, size));
+    memcpy(command + 10, payload, size);
+    assert(command_reply(size + 10) == 7);
+    request(4, token); command[2] = record;
+    assert(!command_reply(5));
+    complete(true);
+    assert(response[2] == record && resource_get_u32(response + 9) == crc32(payload, size));
+}
+
+static void personal_scenario(const lite_store_io_t *io)
+{
+    uint8_t annotation[54] = {32, 0, 'A','N','N','O',1,16,1,0};
+    put16(annotation + 18, 2026);
+    annotation[20] = 11; annotation[21] = 21; annotation[22] = 1; annotation[23] = 3;
+    annotation[24] = 0xe4; annotation[25] = 0xb8; annotation[26] = 0xad;
+    assert(!lite_personal_valid(LITE_ANNO_TYPE, annotation, sizeof(annotation) - 20));
+    put16(annotation + 34, 0x4e2d);
+    assert(lite_personal_valid(LITE_ANNO_TYPE, annotation, sizeof(annotation)));
+    personal_upload(EPD_EXT_RECORD_ANNOTATIONS, 21, annotation, sizeof(annotation));
+
+    uint8_t todo[103] = {101, 0, 'T','O','D','O',4,80,1,0,5,9};
+    todo[18] = 1; todo[30] = 1; todo[31] = 4; memcpy(todo + 32, "Test", 4);
+    assert(lite_personal_valid(LITE_TODO_TYPE, todo, sizeof(todo)));
+    todo[30] = 0;
+    assert(!lite_personal_valid(LITE_TODO_TYPE, todo, sizeof(todo)));
+    todo[30] = 1;
+    personal_upload(EPD_EXT_RECORD_TODO, 22, todo, sizeof(todo));
+    lite_store_init(io);
+    request(0, 23); command[2] = EPD_EXT_RECORD_TODO;
+    assert(command_reply(5) == 13);
+    assert(u16(response + 5) == LITE_TODO_MAX && u16(response + 7) == sizeof(todo));
+
+    const uint16_t mtu_payloads[] = {20, 37, 244};
+    for (unsigned i = 0; i < sizeof(mtu_payloads) / sizeof(*mtu_payloads); ++i) {
+        uint16_t mtu_payload = mtu_payloads[i];
+        uint16_t reply_limit = mtu_payload < sizeof(response) ? mtu_payload : sizeof(response);
+        command[3] = EPD_EXT_PERSONAL_READ_SCHEMA;
+        for (unsigned offset = 0; offset < sizeof(todo);) {
+            put16(command + 5, offset);
+            send(7);
+            assert(!lite_holiday_transfer_process(now, mtu_payload));
+            unsigned size = reply();
+            unsigned remaining = sizeof(todo) - offset;
+            unsigned bytes = reply_limit - 9;
+            if (bytes > remaining) bytes = remaining;
+            assert(response[4] == RS_OK && size == 9 + bytes);
+            assert(u16(response + 5) == offset && u16(response + 7) == sizeof(todo));
+            assert(!memcmp(response + 9, todo + offset, bytes));
+            offset += bytes;
+        }
+    }
+    command[3] = EPD_EXT_SCHEMA_V1;
+    put16(command + 5, 0);
+    send(7);
+    assert(!lite_holiday_transfer_process(now, 244));
+    assert(reply() == 20 && !memcmp(response + 9, todo, 11));
+
+    uint16_t length;
+    const uint8_t *saved = lite_personal_data(LITE_ANNO_TYPE, &length);
+    assert(saved && length == 32 && !memcmp(saved, annotation + 2, length));
+    saved = lite_personal_data(LITE_TODO_TYPE, &length);
+    assert(saved && length == 101 && !memcmp(saved, todo + 2, length));
+}
+#endif
 int main(void) {
     memset(flash,0xFF,sizeof(flash));
     const lite_store_io_t io={(const uint8_t *)flash,write_io,erase_io};lite_store_init(&io);
@@ -101,7 +185,7 @@ int main(void) {
     bool work=false;assert(lite_holiday_lookup(2027,1,1,&work)==-1);
     begin(1);assert(data(1,10,10)==5 && response[4]==RS_INVALID); /* gap */
     assert(data(1,0,10)==7);command[10]^=1;put16(command+8,crc16(command+10,10));
-    assert(lite_holiday_command(command,20,now,response)==5); /* conflicting retry */
+    assert(command_reply(20)==5); /* conflicting retry */
     now+=30;bool changed;assert(!lite_holiday_process(now,response,&changed));
     assert(!lite_store_busy()); /* expired lease */
     upload(2);assert(!lite_holiday_process(now,response,&changed));complete(true);
@@ -111,12 +195,12 @@ int main(void) {
     assert(!calendar_resource_holiday(2027,1,2,&work));
     assert(calendar_resource_holiday(2026,1,1,&work) && !work);
     assert(lite_holiday_lookup(2026,1,1,&work)==-1);
-    request(4,2);assert(lite_holiday_command(command,5,now,response)==13); /* durable idempotence */
+    request(4,2);assert(command_reply(5)==13); /* durable idempotence */
     assert(!owner && !lite_store_busy());
-    request(0,3);assert(lite_holiday_command(command,5,now,response)==20 && u16(response+11)==20);
+    request(0,3);assert(command_reply(5)==20 && u16(response+11)==20);
     uint8_t readback[20];
     for(unsigned offset=0;offset<20;) {
-        put16(command+5,offset);unsigned n=lite_holiday_command(command,7,now,response);
+        put16(command+5,offset);unsigned n=command_reply(7);
         assert(n<=20 && n>9 && u16(response+5)==offset && u16(response+7)==20);
         memcpy(readback+offset,response+9,n-9);offset+=n-9;
     }
@@ -127,25 +211,25 @@ int main(void) {
     make_blob(2,false);upload(5);complete(true);
     lite_store_init(&io);assert(lite_holiday_lookup(2027,1,2,&work)==1 && !work); /* compaction/reboot */
     lite_holiday_cancel();
-    request(0,6);send(5);assert(!lite_holiday_transfer_process(now));
+    request(0,6);send(5);assert(!lite_holiday_transfer_process(now,20));
     /* A queued BUSY response cannot replace the accepted GET, even if HVX stalls. */
-    request(0,7);send(5);assert(!lite_holiday_transfer_process(now));
+    request(0,7);send(5);assert(!lite_holiday_transfer_process(now,20));
     assert(reply()==20 && response[3]==6);assert(reply()==5 && response[3]==7 && response[4]==RS_BUSY);
     make_blob(3,true);upload(8); /* inject its completion into the broker */
     complete(true);lite_holiday_cancel();
     /* Real broker COMMIT, disconnect while Flash is pending, then reconnect. */
     make_blob(4,true);begin(9);assert(data(9,0,20)==7);request(4,9);send(5);
-    assert(!lite_holiday_transfer_process(now) && !reply());
+    assert(!lite_holiday_transfer_process(now,20) && !reply());
     lite_holiday_disconnected();generation++;
-    assert(!lite_holiday_transfer_process(now));
-    request(0,10);send(5);lite_holiday_transfer_process(now);
+    assert(!lite_holiday_transfer_process(now,20));
+    request(0,10);send(5);lite_holiday_transfer_process(now,20);
     assert(reply()==5 && response[4]==RS_BUSY);
     unsigned limit=100;bool updated=false;
-    while(owner && limit--) { pump();updated|=lite_holiday_transfer_process(now); }
+    while(owner && limit--) { pump();updated|=lite_holiday_transfer_process(now,20); }
     assert(limit && updated && !reply()); /* old ACK is never sent to new generation */
-    request(4,9);send(5);lite_holiday_transfer_process(now);
+    request(4,9);send(5);lite_holiday_transfer_process(now,20);
     assert(reply()==5 && response[4]==RS_INVALID); /* old token cache cleared */
-    request(0,11);send(5);lite_holiday_transfer_process(now);
+    request(0,11);send(5);lite_holiday_transfer_process(now,20);
     assert(reply()==20 && response[4]==RS_OK);
     /* A complete override suppresses built-in rows absent from its own year. */
     make_blob(3,true);put16(blob+6,2026);upload(12);complete(true);
@@ -154,49 +238,52 @@ int main(void) {
     /* New token/same content: durable ACK without Flash or calendar refresh. */
     unsigned before=submissions;
     begin(13);assert(data(13,0,20)==7);request(4,13);send(5);
-    assert(!lite_holiday_transfer_process(now));
+    assert(!lite_holiday_transfer_process(now,20));
     assert(reply()==13 && response[4]==RS_OK && submissions==before && !lite_store_busy());
     /* An unsent BEGIN ACK must not hold the staging lease past its deadline. */
     request(2,14);put16(command+5,2026);put16(command+7,2);put16(command+9,20);
     resource_put_u32(command+11,crc32(blob,20));send(15);
-    assert(!lite_holiday_transfer_process(now) && lite_store_busy());
+    assert(!lite_holiday_transfer_process(now,20) && lite_store_busy());
     assert(lite_holiday_transfer_busy());
-    now+=31;assert(!lite_holiday_transfer_process(now) && !lite_store_busy());
+    now+=31;assert(!lite_holiday_transfer_process(now,20) && !lite_store_busy());
     assert(reply()==7 && response[3]==14); /* old ACK remains immutable */
     /* COMMIT finishes even if a subsequent BUSY reply cannot be notified. */
     make_blob(5,true);begin(15);assert(data(15,0,20)==7);request(4,15);send(5);
-    assert(!lite_holiday_transfer_process(now));
-    request(0,16);send(5);assert(!lite_holiday_transfer_process(now));
+    assert(!lite_holiday_transfer_process(now,20));
+    request(0,16);send(5);assert(!lite_holiday_transfer_process(now,20));
     limit=100;updated=false;
-    while(owner && limit--) { pump();updated|=lite_holiday_transfer_process(now); }
+    while(owner && limit--) { pump();updated|=lite_holiday_transfer_process(now,20); }
     assert(limit && !owner && updated && !lite_store_busy());
     /* Another owner can write before the deferred COMMIT ACK is consumed. */
     uint8_t other=1;assert(lite_nvm_submit(5,&other,1));
     assert(reply()==5 && response[3]==16 && response[4]==RS_BUSY);
-    assert(!lite_holiday_transfer_process(now));
+    assert(!lite_holiday_transfer_process(now,20));
     assert(reply()==13 && response[3]==15 && response[4]==RS_OK);
     assert(!lite_holiday_transfer_busy());
     limit=100;while(!finished && limit--) pump();
     assert(limit && lite_nvm_take(5,&success,&revision,&checksum));
     /* A completion deferred behind HVX must be dropped on reconnect too. */
     make_blob(6,true);begin(17);assert(data(17,0,20)==7);request(4,17);send(5);
-    assert(!lite_holiday_transfer_process(now));
-    request(0,18);send(5);lite_holiday_transfer_process(now);
-    limit=100;while(owner && limit--) { pump();lite_holiday_transfer_process(now); }
+    assert(!lite_holiday_transfer_process(now,20));
+    request(0,18);send(5);lite_holiday_transfer_process(now,20);
+    limit=100;while(owner && limit--) { pump();lite_holiday_transfer_process(now,20); }
     assert(limit && !owner);
-    lite_holiday_disconnected();++generation;lite_holiday_transfer_process(now);
-    assert(!reply());request(4,17);send(5);lite_holiday_transfer_process(now);
+    lite_holiday_disconnected();++generation;lite_holiday_transfer_process(now,20);
+    assert(!reply());request(4,17);send(5);lite_holiday_transfer_process(now,20);
     assert(reply()==5 && response[4]==RS_INVALID);
     /* CCCD off cancels within the SAME connection generation. An accepted
      * COMMIT remains durable, with no undeliverable ACK holding idle busy. */
     make_blob(7,true);begin(19);assert(data(19,0,20)==7);request(4,19);send(5);
-    assert(!lite_holiday_transfer_process(now) && owner);
-    lite_holiday_disconnected();lite_holiday_transfer_process(now);
+    assert(!lite_holiday_transfer_process(now,20) && owner);
+    lite_holiday_disconnected();lite_holiday_transfer_process(now,20);
     limit=100;updated=false;
-    while(owner && limit--) { pump();updated|=lite_holiday_transfer_process(now); }
+    while(owner && limit--) { pump();updated|=lite_holiday_transfer_process(now,20); }
     assert(limit && updated && !reply() && !lite_holiday_transfer_busy());
     assert(calendar_resource_holiday(2027,1,7,&work) && work);
-    request(0,20);send(5);lite_holiday_transfer_process(now);
+    request(0,20);send(5);lite_holiday_transfer_process(now,20);
     assert(reply()==20 && response[3]==20 && response[4]==RS_OK);
+#if EPD_FEATURE_LITE_PERSONAL
+    personal_scenario(&io);
+#endif
     puts("PASS: holiday framing/CRC/retries, leased staging, durable ACK, failures, compaction, MTU20, disconnect/CCCD");
 }

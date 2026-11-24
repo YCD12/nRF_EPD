@@ -448,7 +448,68 @@
         image.data[at + 2] = color === 1 ? 255 : 0;
         image.data[at + 3] = 255;
     } ctx.putImageData(image, 0, 0); return pixels; }
-    const api = { render, draw, lunar, jieqi, festival, selection };
+    function drawLiteTodo(canvas, font, items, limit, bitmaps) {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('浏览器无法绘制 4.2 寸预览');
+        canvas.width = 400;
+        canvas.height = 300;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, 400, 300);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, 400, 26);
+        const glyphs = fontMaps([font])[0];
+
+        function putAscii(glyph, x, baseline) {
+            const top = baseline - glyph.y - glyph.height;
+            for (let y = 0; y < glyph.height; ++y) {
+                for (let col = 0; col < glyph.width; ++col) {
+                    if (glyph.pixels[y * glyph.width + col]) ctx.fillRect(x + glyph.x + col, top + y, 1, 1);
+                }
+            }
+        }
+
+        function putHeader(text, x, y) {
+            for (const char of text) {
+                const glyph = glyphs.get(char.codePointAt(0));
+                if (!glyph) continue;
+                putAscii(glyph, x, y);
+                x += glyph.advance;
+            }
+        }
+
+        ctx.fillStyle = '#fff';
+        putHeader('TODO', 10, 17);
+        ctx.fillStyle = '#000';
+        if (!items.length) putHeader('NO TASKS', 172, 151);
+        items.forEach((item, index) => {
+            let baseline = 42 + index * Math.floor(264 / limit), used = 0, wrapped = false;
+            ctx.fillRect(8, baseline - 8, 6, 6);
+            for (const char of item.text) {
+                const code = char.codePointAt(0);
+                const glyph = code < 127 ? glyphs.get(code) : null;
+                let advance = code >= 127 ? 13 : (glyph?.advance || 0);
+                if (glyph?.width) advance = glyph.x + glyph.width;
+                if (used + advance > 368) {
+                    if (wrapped) break;
+                    baseline += 16;
+                    used = 0;
+                    wrapped = true;
+                }
+                const x = 22 + used;
+                if (glyph) putAscii(glyph, x, baseline);
+                const bitmap = bitmaps.get(code);
+                if (bitmap) {
+                    for (let pixel = 0; pixel < 144; ++pixel) {
+                        if (bitmap[pixel >> 3] & (128 >> (pixel & 7)))
+                            ctx.fillRect(x + pixel % 12, baseline - 10 + Math.floor(pixel / 12), 1, 1);
+                    }
+                }
+                used += advance;
+            }
+        });
+    }
+
+    const api = { render, draw, drawLiteTodo, lunar, jieqi, festival, selection };
     if (node)
         module.exports = api;
     else

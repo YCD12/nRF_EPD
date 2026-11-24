@@ -1,14 +1,21 @@
 #include "lite_holiday.h"
+#include "epd_features.h"
 #include "lite_nvm.h"
 #include "epd_ext_protocol.h"
 #include "resource_store.h"
 #include "builtin_calendar_resources.h"
 #include <string.h>
+#if EPD_FEATURE_LITE_PERSONAL
+#include "lite_personal.h"
+#endif
 
 static uint8_t *stage;
 static uint16_t total, received, session_year, session_count;
 static uint32_t expected_crc, last_activity, committed_crc, committed_revision;
 static uint8_t token, committed_token;
+#if EPD_FEATURE_LITE_PERSONAL
+static uint8_t session_record, committed_record;
+#endif
 static bool writing;
 /* Re-validate on content/revision changes, rather than CRC-scanning up to
  * 748 bytes for every day on every GUI page. Never cache a Flash pointer. */
@@ -60,7 +67,7 @@ void lite_holiday_cancel(void) {
     /* An accepted Flash commit must still complete after disconnect. */
 }
 static uint8_t header(uint8_t *r,uint8_t op,uint8_t t,uint8_t result) {
-    r[0]=EPD_RSP_EXT; r[1]=op; r[2]=3; r[3]=t; r[4]=result; return 5;
+    r[0]=EPD_RSP_EXT; r[1]=op; r[3]=t; r[4]=result; return 5;
 }
 static uint8_t committed(uint8_t *r,uint8_t t) {
     header(r,EPD_EXT_OP_COMMIT,t,RS_OK);
@@ -70,26 +77,53 @@ uint8_t lite_holiday_process(uint32_t now,uint8_t *r,bool *changed) {
     *changed=false;
     if(stage && (uint32_t)(now-last_activity)>=30U) lite_holiday_cancel();
     if(!writing) return 0;
+    uint8_t type = 4U;
+    r[2] = EPD_EXT_RECORD_HOLIDAY;
+#if EPD_FEATURE_LITE_PERSONAL
+    r[2] = session_record;
+    if (session_record != EPD_EXT_RECORD_HOLIDAY) type = session_record + 2U;
+#endif
     bool ok;
-    if(!lite_nvm_take(4,&ok,&committed_revision,&committed_crc)) return 0;
+    if(!lite_nvm_take(type,&ok,&committed_revision,&committed_crc)) return 0;
     writing=false; *changed=ok;
     if(!ok) return header(r,EPD_EXT_OP_COMMIT,token,RS_IO);
     committed_token=token;
+#if EPD_FEATURE_LITE_PERSONAL
+    committed_record=session_record;
+#endif
     return committed(r,token);
 }
-uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r) {
+uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r,uint8_t reply_limit) {
     if(n<5) return 0;
-    uint8_t op=q[1], t=q[4];
+    uint8_t op=q[1], record=q[2], t=q[4], type=4U;
+    bool personal=false;
+    uint16_t max_size=EPD_HOLIDAY_MAX_BYTES;
+    r[2]=record;
     header(r,op,t,RS_INVALID);
-    if(q[0]!=EPD_CMD_EXT || q[2]!=3 || q[3]!=1 || !t || n>244) return 5;
+#if EPD_FEATURE_LITE_PERSONAL
+    if (record == EPD_EXT_RECORD_ANNOTATIONS || record == EPD_EXT_RECORD_TODO) {
+        personal=true;
+        type=record+2U;
+        max_size=record==EPD_EXT_RECORD_ANNOTATIONS ? LITE_ANNO_MAX : LITE_TODO_MAX;
+    }
+#endif
+    bool wide_read = personal && q[3]==EPD_EXT_PERSONAL_READ_SCHEMA && op==EPD_EXT_OP_GET && n==7U;
+    if(q[0]!=EPD_CMD_EXT || (!personal && record!=EPD_EXT_RECORD_HOLIDAY) ||
+        (q[3]!=EPD_EXT_SCHEMA_V1 && !wide_read) || !t || n>244) return 5;
     if(writing) return header(r,op,t,RS_BUSY);
     if(stage && (uint32_t)(now-last_activity)>=30U) lite_holiday_cancel();
     if(op==EPD_EXT_OP_GET && (n==5 || n==7)) {
         uint16_t len=0; uint32_t rev=0,crc=0;
-        const uint8_t *p=lite_store_view(4,&len,&rev,&crc);
-        if(!p || !lite_holiday_validate(p,len)) { p=NULL; len=0; rev=crc=0; }
+        const uint8_t *p=lite_store_view(type,&len,&rev,&crc);
+        if(!p || (!personal && !lite_holiday_validate(p,len))) { p=NULL; len=0; rev=crc=0; }
         header(r,op,t,RS_OK);
         if(n==5) {
+#if EPD_FEATURE_LITE_PERSONAL
+            if(personal) {
+                put16(r+5,max_size); put16(r+7,len); resource_put_u32(r+9,crc);
+                return 13;
+            }
+#endif
             put16(r+5,BUILTIN_CALENDAR_YEAR_MIN); put16(r+7,BUILTIN_CALENDAR_YEAR_MAX);
             put16(r+9,p?u16(p+6):0); put16(r+11,len); resource_put_u32(r+13,crc);
             put16(r+17,(uint16_t)rev); r[19]=stage!=NULL; return 20;
@@ -97,14 +131,16 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
         uint16_t offset=u16(q+5);
         if(offset>len) return header(r,op,t,RS_INVALID);
         put16(r+5,offset); put16(r+7,len);
-        uint16_t chunk=len-offset; if(chunk>11) chunk=11;
+        uint8_t maximum = wide_read && reply_limit > 20U ? reply_limit - 9U : 11U;
+        uint16_t chunk=len-offset; if(chunk>maximum) chunk=maximum;
         if(chunk) memcpy(r+9,p+offset,chunk);
         return 9+chunk;
     }
     if(op==EPD_EXT_OP_BEGIN && n==15) {
         uint16_t y=u16(q+5), count=u16(q+7), size=u16(q+9);
         uint32_t crc=resource_get_u32(q+11);
-        if(y<BUILTIN_CALENDAR_YEAR_MIN || y>BUILTIN_CALENDAR_YEAR_MAX || count>366 || size!=16+count*2) return 5;
+        if (size>max_size || (personal ? (y || count || size<18U) :
+            (y<BUILTIN_CALENDAR_YEAR_MIN || y>BUILTIN_CALENDAR_YEAR_MAX || count>366 || size!=16+count*2))) return 5;
         if(stage) {
             if(t!=token || size!=total || y!=session_year || count!=session_count || crc!=expected_crc)
                 return header(r,op,t,RS_BUSY);
@@ -112,14 +148,29 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
             stage=lite_store_stage_acquire();
             if(!stage) return header(r,op,t,RS_BUSY);
             total=size; received=0; session_year=y; session_count=count; expected_crc=crc; token=t; committed_token=0;
+#if EPD_FEATURE_LITE_PERSONAL
+            session_record=record;
+#endif
         }
+#if EPD_FEATURE_LITE_PERSONAL
+        if (session_record!=record) return header(r,op,t,RS_BUSY);
+#endif
     } else if(op==EPD_EXT_OP_ABORT && n==5) {
+#if EPD_FEATURE_LITE_PERSONAL
+        if(stage && session_record!=record) return header(r,op,t,RS_BUSY);
+#endif
         if(stage && t!=token) return header(r,op,t,RS_BUSY);
         lite_holiday_cancel(); return header(r,op,t,RS_OK);
     } else if(op==EPD_EXT_OP_COMMIT && n==5 && t==committed_token && !stage) {
+#if EPD_FEATURE_LITE_PERSONAL
+        if(committed_record!=record) return 5;
+#endif
         return committed(r,t);
     } else {
         if(!stage || t!=token) return 5;
+#if EPD_FEATURE_LITE_PERSONAL
+        if(session_record!=record) return 5;
+#endif
         if(op==EPD_EXT_OP_DATA && n>=10) {
             uint16_t offset=u16(q+5), bytes=q[7];
             if(!bytes || n!=10+bytes || offset>received || bytes>total-offset ||
@@ -128,17 +179,26 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
                 if(offset+bytes>received || memcmp(stage+offset,q+10,bytes)) return 5;
             } else { memcpy(stage+offset,q+10,bytes); received+=bytes; }
         } else if(op==EPD_EXT_OP_COMMIT && n==5) {
-            if(received!=total || crc32(stage,total)!=expected_crc || !lite_holiday_validate(stage,total) ||
+            if(received!=total || crc32(stage,total)!=expected_crc) return 5;
+#if EPD_FEATURE_LITE_PERSONAL
+            if(personal) {
+                if(!lite_personal_valid(type,stage,total)) return 5;
+            } else
+#endif
+            if(!lite_holiday_validate(stage,total) ||
                u16(stage+6)!=session_year || u16(stage+8)!=session_count) return 5;
             uint16_t saved_length;
-            const uint8_t *saved=lite_store_view(4,&saved_length,&committed_revision,&committed_crc);
+            const uint8_t *saved=lite_store_view(type,&saved_length,&committed_revision,&committed_crc);
             if(saved && saved_length==total && committed_crc==expected_crc && !memcmp(saved,stage,total)) {
                 /* A new upload of identical bytes is already durable. Avoid
                  * both another Flash record and an unnecessary panel refresh. */
                 lite_holiday_cancel(); committed_token=t;
+#if EPD_FEATURE_LITE_PERSONAL
+                committed_record=record;
+#endif
                 return committed(r,t);
             }
-            if(!lite_nvm_submit(4,stage,total)) return header(r,op,t,RS_BUSY);
+            if(!lite_nvm_submit(type,stage,total)) return header(r,op,t,RS_BUSY);
             writing=true; stage=NULL; return 0;
         } else return 5;
     }

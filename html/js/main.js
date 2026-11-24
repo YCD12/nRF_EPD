@@ -166,21 +166,26 @@ function encodeHolidayTable(value, minimum, maximum) {
   view.setUint32(12, holidayCrc32(bytes.subarray(16)), true);
   return bytes;
 }
-async function holidayRequest(op, payload, token, owner, timeoutMs = op === 4 ? 30000 : 5000) {
+async function holidayRequest(op, payload, token, owner, timeoutMs = op === 4 ? 30000 : 5000, record = 3, schema = 1) {
   const generation = connectionGeneration;
+  const subject = record === 3 ? '年度表' : record === 4 ? '日期标注' : '待办';
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (generation !== connectionGeneration) throw new Error('连接已更换，请重新读取年度表');
-    const waiter = { generation, op, token,
+    if (generation !== connectionGeneration) throw new Error(`连接已更换，请重新读取${subject}`);
+    const waiter = { generation, op, token, record,
       offset: op === 0 && payload.length === 2 ? payload[0] | payload[1] << 8 : null,
       received: op === 3 ? (payload[0] | payload[1] << 8) + payload[2] : null };
     waiter.promise = new Promise(resolve => { waiter.resolve = resolve; });
     holidayWaiter = waiter;
     try {
-      if (!await write(0x27, [op, 3, 1, token, ...payload], true, true, true, owner)) throw new Error('年度表请求发送失败');
-      const response = await withTimeout(waiter.promise, timeoutMs, '年度表回复超时');
-      if (!response) throw new Error('年度表连接已断开');
+      if (!await write(0x27, [op, record, schema, token, ...payload], true, true, true, owner)) throw new Error(`${subject}请求发送失败`);
+      const response = await withTimeout(waiter.promise, timeoutMs, `${subject}回复超时`);
+      if (!response) throw new Error(`${subject}连接已断开`);
       if (response[4] === 2 && attempt < 2) { await new Promise(resolve => setTimeout(resolve, 250)); continue; }
-      if (response[4]) throw new Error(`年度表请求失败（状态 ${response[4]}）`);
+      if (response[4]) {
+        const error = new Error(`${subject}请求失败（状态 ${response[4]}）`);
+        error.status = response[4];
+        throw error;
+      }
       return response;
     } catch (error) {
       if (attempt === 2 || !String(error.message).includes('超时')) throw error;
@@ -188,7 +193,7 @@ async function holidayRequest(op, payload, token, owner, timeoutMs = op === 4 ? 
       if (holidayWaiter === waiter) holidayWaiter = null;
     }
   }
-  throw new Error('年度表请求失败');
+  throw new Error(`${subject}请求失败`);
 }
 function nextHolidayToken() { return (holidayToken = holidayToken % 255 + 1); }
 async function loadHolidayStatus(owner, timeoutMs) {
@@ -304,6 +309,7 @@ function applyDeviceIdentity(data) {
 
 function deviceProfileLabel() {
   if (!(deviceCapabilitiesKnown || deviceCapabilities)) return '旧版固件（类型未上报）';
+  if (deviceUsesLitePersonal(3)) return 'Lite · 4.2 寸 SSD1619';
   return ['Full 完整版', 'Lite 精简版', '未知产品类型', '类型 3'][deviceCapabilities >>> 14];
 }
 
@@ -313,7 +319,143 @@ function deviceOnDemandWakeSupported() {
 
 function deviceModeSupported(mode) {
   const bit = [1, 0, 2, 2, 3, 3][mode];
+  if (mode === 4 && deviceUsesLitePersonal(3)) return false;
   return Number.isInteger(mode) && mode >= 0 && mode <= 5 && deviceSupports(bit);
+}
+
+function deviceUsesLitePersonal(bit) {
+  return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 &&
+    deviceSupports(8) && deviceSupports(bit);
+}
+
+async function litePersonalState(record, owner) {
+  const bytes = await holidayRequest(0, [], nextHolidayToken(), owner, 45000, record);
+  if (bytes.length !== 13) throw new Error('内置存储状态长度错误');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const max = view.getUint16(5, true), length = view.getUint16(7, true);
+  if (!max || max > 1548 || length > max) throw new Error('内置存储容量不兼容');
+  return { max, length, crc: view.getUint32(9, true) };
+}
+
+const LITE_PERSONAL_READ_SCHEMA = 2;
+const LITE_PERSONAL_REPLY_MAX = 64;
+let litePersonalReadCache = { deviceId: '', records: new Map() };
+
+async function litePersonalRead(record, owner) {
+  const deviceId = bleDevice?.id || '', generation = connectionGeneration;
+  const { length, crc } = await litePersonalState(record, owner);
+  if (generation !== connectionGeneration) throw new Error('连接已更换，请重新读取内置存储');
+  if (deviceId !== litePersonalReadCache.deviceId) litePersonalReadCache = { deviceId, records: new Map() };
+  const cache = deviceId ? litePersonalReadCache.records : null;
+  if (!length) {
+    cache?.delete(record);
+    return null;
+  }
+  const cached = cache?.get(record);
+  if (cached?.length === length && cached.crc === crc) return cached.data.slice();
+  const bytes = new Uint8Array(length);
+  let token = nextHolidayToken();
+  let schema = currentMtuValue() > 20 ? LITE_PERSONAL_READ_SCHEMA : 1;
+  for (let offset = 0; offset < length;) {
+    const payload = [offset & 255, offset >> 8];
+    let reply;
+    try {
+      reply = await holidayRequest(0, payload, token, owner, 5000, record, schema);
+    } catch (error) {
+      if (offset !== 0 || schema !== LITE_PERSONAL_READ_SCHEMA || error.status !== 1) throw error;
+      schema = 1; // Older firmware only understands schema 1.
+      token = nextHolidayToken();
+      continue;
+    }
+    if (reply.length <= 9 || reply.length > (schema === 1 ? 20 : LITE_PERSONAL_REPLY_MAX) ||
+        (reply[5] | reply[6] << 8) !== offset ||
+        (reply[7] | reply[8] << 8) !== length || offset + reply.length - 9 > length)
+      throw new Error('内置存储回读分块不一致');
+    bytes.set(reply.subarray(9), offset);
+    offset += reply.length - 9;
+  }
+  const dataLength = bytes[0] | bytes[1] << 8;
+  if (holidayCrc32(bytes) !== crc || dataLength < 16 || dataLength + 2 > length)
+    throw new Error('内置存储回读校验失败');
+  const data = bytes.slice(2, 2 + dataLength);
+  if (cache) cache.set(record, { length, crc, data: data.slice() });
+  return data;
+}
+
+function litePersonalCodepoints(texts) {
+  return [...new Set([...texts.join('')].map(char => char.codePointAt(0))
+    .filter(code => code > 126))].sort((first, second) => first - second);
+}
+
+function litePersonalGlyphs(codes) {
+  const glyphs = new Map();
+  if (!codes.length) return glyphs;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 12;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('浏览器无法生成中文字模');
+  context.font = '12px sans-serif';
+  context.textBaseline = 'alphabetic';
+  for (const code of codes) {
+    const char = String.fromCodePoint(code);
+    if (code > 0xfffd || /[\p{C}]/u.test(char)) throw new Error('仅支持基本多文种平面内的可显示文字');
+    const bitmap = new Uint8Array(18);
+    context.clearRect(0, 0, 12, 12);
+    context.fillText(char, 0, 10, 12);
+    const { data: pixels } = context.getImageData(0, 0, 12, 12);
+    let nonempty = false;
+    for (let pixel = 0; pixel < 144; pixel++) {
+      if (pixels[pixel * 4 + 3] < 64) continue;
+      bitmap[pixel >> 3] |= 128 >> (pixel & 7);
+      nonempty = true;
+    }
+    if (!nonempty && !/\s/u.test(char)) throw new Error(`无法生成字符“${char}”的字模`);
+    glyphs.set(code, bitmap);
+  }
+  return glyphs;
+}
+
+function litePersonalPack(data, texts, capacity) {
+  const codes = litePersonalCodepoints(texts);
+  const length = 2 + data.length + 20 * codes.length;
+  if (length > capacity) throw new Error(`文字和字模需要 ${length} B，设备上限 ${capacity} B；请缩短文字或减少不同汉字。`);
+  const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
+  view.setUint16(0, data.length, true);
+  bytes.set(data, 2);
+  let offset = 2 + data.length;
+  for (const [code, bitmap] of litePersonalGlyphs(codes)) {
+    view.setUint16(offset, code, true);
+    bytes.set(bitmap, offset + 2);
+    offset += 20;
+  }
+  return bytes;
+}
+
+async function litePersonalSave(record, data, texts, owner) {
+  const state = await litePersonalState(record, owner);
+  const bytes = litePersonalPack(data, texts, state.max), crc = holidayCrc32(bytes);
+  const token = nextHolidayToken(), begin = new Uint8Array(10), fields = new DataView(begin.buffer);
+  fields.setUint16(4, bytes.length, true);
+  fields.setUint32(6, crc, true);
+  const request = (op, payload) => holidayRequest(op, payload, token, owner, undefined, record);
+  let done = false;
+  try {
+    await request(2, begin);
+    const step = Math.max(10, Math.min(244, currentMtuValue() || 20) - 10);
+    for (let offset = 0; offset < bytes.length; offset += step) {
+      const chunk = bytes.subarray(offset, offset + step), crc16 = holidayCrc16(chunk);
+      const reply = await request(3, [offset & 255, offset >> 8, chunk.length, crc16 & 255, crc16 >> 8, ...chunk]);
+      if (reply.length !== 7 || (reply[5] | reply[6] << 8) !== offset + chunk.length)
+        throw new Error('内置存储写入分块不一致');
+    }
+    const reply = await request(4, []);
+    if (reply.length !== 13 || new DataView(reply.buffer, reply.byteOffset).getUint32(9, true) !== crc)
+      throw new Error('设备未确认写入内置 Flash');
+    done = true;
+    return true;
+  } finally {
+    if (!done) { try { await request(5, []); } catch (_) {} }
+  }
 }
 
 function deviceWorkspaceAvailable(id) {
@@ -328,10 +470,11 @@ function devicePacketSupported(packet) {
     case 0x22: return deviceModeSupported(packet[1]);
     case 0x20: return packet.length < 7 || deviceModeSupported(packet[6]);
     case 0x90: return packet.length < 13 || deviceModeSupported(packet[12]);
-    case 0x24: return deviceSupports(4);
+    case 0x24: return deviceSupports(4) && (!deviceUsesLitePersonal(4) || packet[1] === 2);
     case 0x26: return deviceSupports(5);
     case 0x27: {
       if (packet[2] === 2 && packet[1] === 1 && packet[5] === 1 && !deviceOnDemandWakeSupported()) return false;
+      if (packet[2] === 4 || packet[2] === 5) return deviceUsesLitePersonal(packet[2] === 4 ? 4 : 3);
       const bit = {1: 11, 2: 10, 3: 9}[packet[2]];
       return bit !== undefined && deviceSupports(bit);
     }
@@ -440,8 +583,8 @@ async function runDeviceOperation(kind, action, parent = null) {
 }
 
 // APP版本号 (便于调试)
-const APP_VERSION = '2.3.12';
-const APP_BUILD_DATE = '2026-11-18';
+const APP_VERSION = '2.3.14';
+const APP_BUILD_DATE = '2026-11-24';
 const EPD_DEVICE_NAME_PREFIX = 'NRF_EPD';
 const SCAN_DURATION_MS = 5000;
 const LOG_CONSOLE_STORAGE_KEY = 'epd_log_to_console';
@@ -564,10 +707,12 @@ async function exportMigrationOperation(owner) {
     checkConnection();
     let annotations = Uint8Array.from([65,78,78,79,1,16,0,0,0,0,0,0,0,0,0,0]);
     if (deviceSupports(4)) {
-      if (!window.CalendarAnnotations || !await window.CalendarAnnotations.loadFromDevice(owner))
+      const editor = window.CalendarAnnotations;
+      const deviceAnnotations = editor && await editor.readDeviceAnnotations(owner);
+      if (!deviceAnnotations)
         throw new Error('标注读取失败，未生成迁移备份');
       checkConnection();
-      annotations = window.CalendarAnnotations.pack();
+      annotations = editor.pack(deviceAnnotations);
     }
     const bundle = {
       format: 'EPD-MIG1',
@@ -1320,6 +1465,7 @@ function updateButtonStatus(forceDisabled = false) {
   for (const button of document.querySelectorAll('[data-device-capability]'))
     button.disabled = !!status || !deviceSupports(Number(button.dataset.deviceCapability));
   if (window.TodoCalendar?.controls) window.TodoCalendar.controls(forceDisabled);
+  window.CalendarAnnotations?.setCompactPreview?.(connected && deviceUsesLitePersonal(4));
   updateModeButtons(!!status);
   updateFirmwareVersionDisplay(appVersion);
   const lite = gattServer?.connected && (deviceCapabilities >>> 14) === 1;
@@ -1874,7 +2020,7 @@ function handleNotify(value) {
     if (data.length >= 5 && data[2] === 2 && broadcastWaiter &&
         broadcastWaiter.generation === connectionGeneration && broadcastWaiter.token === data[3] &&
         broadcastWaiter.op === data[1]) broadcastWaiter.resolve(Uint8Array.from(data));
-    if (data.length >= 5 && data[2] === 3 && holidayWaiter &&
+    if (data.length >= 5 && holidayWaiter && data[2] === holidayWaiter.record &&
         holidayWaiter.generation === connectionGeneration && holidayWaiter.token === data[3] &&
         holidayWaiter.op === data[1]) {
       /* A delayed retry ACK may share a session token with the next DATA/GET.
@@ -2258,7 +2404,7 @@ async function connect() {
     ensureConnected();
 
     if (window.CalendarAnnotations && deviceSupports(4) && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
-      await window.CalendarAnnotations.loadFromDevice(setupOperation);
+      await window.CalendarAnnotations.loadFromDevice(setupOperation, { automatic: true });
       ensureConnected();
     }
     if (window.ExternalResourceInstaller && deviceSupports(5) && EpdFirmwarePolicy.isNewFirmware(appVersion)) {

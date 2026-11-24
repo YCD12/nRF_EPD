@@ -9,7 +9,10 @@
 
 /* 面板实现（driver/ 目录）；新增面板时在此追加 extern 与表项。
  * lite 只链接 full-refresh-only 虚表，不保留 partial 函数与 LUT。 */
-#if EPD_FEATURE_PARTIAL_REFRESH
+#if defined(EPD_PROFILE_SSD1619_420)
+extern const epd_model_t epd_ssd1619_420_bwr;
+#define EPD_DEFAULT_MODEL (&epd_ssd1619_420_bwr)
+#elif EPD_FEATURE_PARTIAL_REFRESH
 extern const epd_model_t epd_uc8179_750_Partial_bwr;
 #define EPD_DEFAULT_MODEL (&epd_uc8179_750_Partial_bwr)
 #else

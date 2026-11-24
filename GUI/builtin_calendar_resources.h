@@ -14,10 +14,10 @@
  *
  * Generator version : 1.2.0
  * Output format     : 1 (generated data layout)
- * Input SHA-256     : 1dab0457d9868871366a01bc704cff334f4ca4a6c87ef99899b6a0cec85dea33
- * CAL1              : 1425 B, format 1, years 2026..2027, holiday year 2026, SHA-256 46c1655b180f5f00be8d45a68562c35ae02d94e6147bec2e06584a3697904eee
+ * Input SHA-256     : f30586c2be36b311b5304e41e8917318d3303fc33eaeadd31ee9ca111619b5fd
+ * CAL1              : 1447 B, format 1, years 2026..2029, holiday year 2026, SHA-256 1571a94afc9c29bf3d217c10e589dac253cd29c86abba5bf33c9fbb78b4550b2
  * UI table          : 10 components (ids 1,2,3,24,25,26,27,42,43,44), data 228 B, SHA-256 6dba6c50b3a76ad6520758c6fe1a9309ec1ab52c7d83f9aa4107c258b47c09d9
- * Read-only payload : 1973 B
+ * Read-only payload : 1995 B
  */
 #ifndef GUI_BUILTIN_CALENDAR_RESOURCES_H
 #define GUI_BUILTIN_CALENDAR_RESOURCES_H
@@ -29,15 +29,15 @@
 
 #define BUILTIN_CALENDAR_GENERATOR_VERSION "1.2.0"
 #define BUILTIN_CALENDAR_FORMAT_VERSION 1U
-#define BUILTIN_CALENDAR_INPUT_SHA256 "1dab0457d9868871366a01bc704cff334f4ca4a6c87ef99899b6a0cec85dea33"
+#define BUILTIN_CALENDAR_INPUT_SHA256 "f30586c2be36b311b5304e41e8917318d3303fc33eaeadd31ee9ca111619b5fd"
 
 #define BUILTIN_CALENDAR_CAL1_MAGIC 0x314c4143UL
 #define BUILTIN_CALENDAR_CAL1_FORMAT_VERSION 1U
-#define BUILTIN_CALENDAR_CAL1_BYTES 1425U
+#define BUILTIN_CALENDAR_CAL1_BYTES 1447U
 #define BUILTIN_CALENDAR_YEAR_MIN 2026U
-#define BUILTIN_CALENDAR_YEAR_MAX 2027U
+#define BUILTIN_CALENDAR_YEAR_MAX 2029U
 #define BUILTIN_CALENDAR_HOLIDAY_YEAR 2026U
-#define BUILTIN_CALENDAR_CAL1_SHA256 "46c1655b180f5f00be8d45a68562c35ae02d94e6147bec2e06584a3697904eee"
+#define BUILTIN_CALENDAR_CAL1_SHA256 "1571a94afc9c29bf3d217c10e589dac253cd29c86abba5bf33c9fbb78b4550b2"
 
 #define BUILTIN_CALENDAR_COMPONENT_COUNT 10U
 #define BUILTIN_CALENDAR_UI_DATA_BYTES 228U
@@ -52,7 +52,7 @@
 /* CAL1 payload, byte-compatible with GUI/calendar_resources.c. */
 extern const uint8_t builtin_calendar_cal1_blob[BUILTIN_CALENDAR_CAL1_BYTES];
 /* Trusted lite data: validated at generation, no runtime CAL1 directory parser. */
-#define BUILTIN_CALENDAR_DATA_BYTES 1153U
+#define BUILTIN_CALENDAR_DATA_BYTES 1175U
 #define BUILTIN_CALENDAR_SECTION_COUNT 16U
 typedef struct { uint16_t offset, item_size, count; } builtin_calendar_section_t;
 extern const uint8_t builtin_calendar_data[BUILTIN_CALENDAR_DATA_BYTES];

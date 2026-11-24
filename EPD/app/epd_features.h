@@ -32,6 +32,12 @@
 /* ------------------------------------------------------------------------- */
 /* 功能开关：full 保持现状，lite 目标范围按产品决策 D1-D7。                  */
 /* ------------------------------------------------------------------------- */
+#if defined(EPD_PROFILE_SSD1619_420) && EPD_IS_LITE
+#define EPD_FEATURE_LITE_PERSONAL 1
+#else
+#define EPD_FEATURE_LITE_PERSONAL 0
+#endif
+
 #if EPD_IS_LITE
 #define EPD_FEATURE_CALENDAR            1
 #define EPD_FEATURE_IMAGE               1
@@ -101,8 +107,8 @@
     (EPD_FEATURE_CALENDAR           * EPD_CAP_CALENDAR)          |          \
     (EPD_FEATURE_IMAGE              * EPD_CAP_IMAGE)             |          \
     (EPD_FEATURE_CLOCK_MODES        * EPD_CAP_CLOCK_MODES)       |          \
-    (EPD_FEATURE_TODO               * EPD_CAP_TODO)              |          \
-    (EPD_FEATURE_ANNOTATIONS        * EPD_CAP_ANNOTATIONS)       |          \
+    ((EPD_FEATURE_TODO || EPD_FEATURE_LITE_PERSONAL) * EPD_CAP_TODO) |      \
+    ((EPD_FEATURE_ANNOTATIONS || EPD_FEATURE_LITE_PERSONAL) * EPD_CAP_ANNOTATIONS) | \
     (EPD_FEATURE_EXTERNAL_RESOURCES * EPD_CAP_EXTERNAL_RESOURCES)|          \
     (EPD_FEATURE_PARTIAL_REFRESH    * EPD_CAP_PARTIAL_REFRESH)   |          \
     (EPD_FEATURE_EXTERNAL_FLASH     * EPD_CAP_EXTERNAL_FLASH)    |          \
@@ -119,7 +125,7 @@
  * 完整存储诊断/维护接口尚未提供，不宣告 INTERNAL_STORAGE 能力位。 */
 #if EPD_IS_LITE
 #define EPD_IMPLEMENTED_CAPABILITY_MASK \
-    (EPD_CAP_CALENDAR | EPD_CAP_IMAGE | EPD_CAP_DFU | EPD_CAP_TIME_STATUS | EPD_CAP_BROADCAST_CONFIG | EPD_CAP_HOLIDAY_TABLE | EPD_CAP_IDLE_DISCONNECT | EPD_CAP_PRODUCT_MASK)
+    (EPD_CAP_CALENDAR | EPD_CAP_IMAGE | EPD_CAP_DFU | EPD_CAP_TIME_STATUS | EPD_CAP_BROADCAST_CONFIG | EPD_CAP_HOLIDAY_TABLE | EPD_CAP_IDLE_DISCONNECT | EPD_CAP_PRODUCT_MASK | (EPD_FEATURE_LITE_PERSONAL * (EPD_CAP_INTERNAL_STORAGE | EPD_CAP_TODO | EPD_CAP_ANNOTATIONS)))
 #else
 #define EPD_IMPLEMENTED_CAPABILITY_MASK 0xFFFFU
 #endif

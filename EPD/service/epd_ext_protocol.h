@@ -46,9 +46,12 @@
 #define EPD_EXT_RECORD_TIME_STATUS 1U
 #define EPD_EXT_RECORD_BROADCAST   2U
 #define EPD_EXT_RECORD_HOLIDAY     3U
+#define EPD_EXT_RECORD_ANNOTATIONS 4U
+#define EPD_EXT_RECORD_TODO        5U
 
 /* schema 版本。 */
 #define EPD_EXT_SCHEMA_V1 1U
+#define EPD_EXT_PERSONAL_READ_SCHEMA 2U /* Offset GET with notification-sized chunks. */
 
 /* token：请求 1..255，0 保留给设备主动通知。 */
 #define EPD_EXT_TOKEN_PUSH 0U

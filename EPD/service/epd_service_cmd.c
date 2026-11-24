@@ -479,7 +479,7 @@ static void cmd_set_mode(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
 {
     if (length < 2) return;
 #if EPD_IS_LITE
-    if (p_data[1] > 1U) { epd_command_ack(p_epd,p_data,length,RS_INCOMPATIBLE); return; }
+    if (!epd_display_mode_valid(p_data[1])) { epd_command_ack(p_epd,p_data,length,RS_INCOMPATIBLE); return; }
 #endif
     uint32_t generation = p_epd->connection_generation;
     if (length != EPD_MODE_REQUEST_SIZE ||

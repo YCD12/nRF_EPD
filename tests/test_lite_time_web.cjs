@@ -116,7 +116,7 @@ test('holiday replies match record, token, operation and connection before confi
     const bytes = new Uint8Array(14);bytes.set([0xad,op,record,token,0]);
     context.packet = new DataView(bytes.buffer);
     vm.runInContext(`lastDeviceConfig = new Uint8Array([42]);globalThis.received = null;
-      holidayWaiter = {generation:connectionGeneration+${gen},token:9,op:4,resolve:value=>{received=value;}};
+      holidayWaiter = {generation:connectionGeneration+${gen},token:9,op:4,record:3,resolve:value=>{received=value;}};
       handleNotify(packet);`, context);
     assert.equal(!!context.received, expected);
     assert.equal(vm.runInContext('lastDeviceConfig[0]', context),42);
@@ -163,6 +163,59 @@ function holidayUploadFixture() {
   `, context);
   return context;
 }
+
+test('personal reads use wider packets, fall back for earlier firmware and cache only verified records', async () => {
+  for (const [mtu, modern, expectedReads] of [[20, true, 11], [244, true, 3], [244, false, 12]]) {
+    const context = fixture();
+    context.mtu = mtu;
+    context.modern = modern;
+    vm.runInContext(`
+      globalThis.requests = [];
+      globalThis.saved = Uint8Array.from({ length: 114 }, (_, index) => index);
+      saved[0] = 112; saved[1] = 0;
+      bleDevice = { id: 'one' };
+      document.getElementById = id => id === 'mtusize' ? { value: mtu } : null;
+      write = async (cmd, payload) => {
+        const [, record, schema, token] = payload;
+        requests.push(payload.slice());
+        let reply;
+        if (payload.length === 4) {
+          reply = new Uint8Array(13);
+          const fields = new DataView(reply.buffer);
+          fields.setUint16(5, 1548, true);
+          fields.setUint16(7, saved.length, true);
+          fields.setUint32(9, holidayCrc32(saved), true);
+        } else if (schema === 2 && !modern) {
+          reply = Uint8Array.of(0xad, 0, record, token, 1);
+        } else {
+          const offset = payload[4] | payload[5] << 8;
+          const chunk = saved.slice(offset, offset + (schema === 2 ? 55 : 11));
+          reply = new Uint8Array(9 + chunk.length);
+          new DataView(reply.buffer).setUint16(5, offset, true);
+          new DataView(reply.buffer).setUint16(7, saved.length, true);
+          reply.set(chunk, 9);
+        }
+        reply.set([0xad, 0, record, token]);
+        handleNotify(new DataView(reply.buffer));
+        return true;
+      };`, context);
+    const read = () => vm.runInContext('litePersonalRead(5, null)', context);
+    const data = await read();
+    assert.deepEqual(data, context.saved.slice(2));
+    assert.equal(context.requests.filter(request => request.length > 4).length, expectedReads);
+    data[0] ^= 1;
+    vm.runInContext('connectionGeneration++', context);
+    context.requests.length = 0;
+    assert.deepEqual(await read(), context.saved.slice(2));
+    assert.equal(context.requests.length, 1);
+    vm.runInContext("bleDevice = { id: 'two' }; connectionGeneration++", context);
+    context.requests.length = 0;
+    assert.deepEqual(await read(), context.saved.slice(2));
+    assert.equal(context.requests.length, expectedReads + 1);
+    context.saved[8] ^= 1;
+    assert.deepEqual(await read(), context.saved.slice(2));
+  }
+});
 test('holiday upload at MTU20 verifies committed data by complete readback', async () => {
   const context=holidayUploadFixture();
   assert.equal(await vm.runInContext('uploadHolidayTable()',context),true);
@@ -227,12 +280,12 @@ test('lite never binds the external resource client; legacy full keeps fallback'
 test('delayed holiday DATA/GET retry replies cannot resolve the next offset', () => {
   const context=fixture();
   vm.runInContext(`globalThis.received=null;
-    holidayWaiter={generation:connectionGeneration,token:9,op:3,received:20,resolve:value=>{received=value;}};
+    holidayWaiter={generation:connectionGeneration,token:9,op:3,record:3,received:20,resolve:value=>{received=value;}};
     handleNotify(new DataView(Uint8Array.from([0xad,3,3,9,0,10,0]).buffer));`,context);
   assert.equal(context.received,null);
   vm.runInContext('handleNotify(new DataView(Uint8Array.from([0xad,3,3,9,0,20,0]).buffer))',context);
   assert.equal(context.received[5],20);
-  vm.runInContext(`received=null;holidayWaiter={generation:connectionGeneration,token:9,op:0,offset:11,resolve:value=>{received=value;}};
+  vm.runInContext(`received=null;holidayWaiter={generation:connectionGeneration,token:9,op:0,record:3,offset:11,resolve:value=>{received=value;}};
     handleNotify(new DataView(Uint8Array.from([0xad,0,3,9,0,0,0,20,0,1]).buffer));`,context);
   assert.equal(context.received,null);
 });

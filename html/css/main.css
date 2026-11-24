@@ -758,6 +758,8 @@ dialog.device-modal::backdrop { background: rgba(12, 24, 45, .5); backdrop-filte
 }
 
 .todo-resource-canvas { display:block; width:100%; height:auto; aspect-ratio:5 / 3; border:1px solid var(--canvas-border); border-radius: 4px; box-shadow: var(--shadow-raised); image-rendering:pixelated; background:#fff; }
+.todo-resource-canvas[width='400'] { aspect-ratio: 4 / 3; }
+.todo-calendar-preview-controls[hidden], .todo-preview-settings .field[hidden], .todo-calendar-options [hidden] { display: none; }
 #todoCalendarResourceCanvas { image-rendering: auto; }
 .todo-calendar-screen[hidden], .annotation-preview[hidden] { display:none; }
 

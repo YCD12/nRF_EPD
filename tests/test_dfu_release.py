@@ -489,6 +489,30 @@ class DfuReleaseTests(unittest.TestCase):
             with self.assertRaises(release.ReleaseError):
                 release.resolve_application_version(None)
 
+    def test_420_release_version_matches_compiled_ble_identity(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {'DFU_APPLICATION_VERSION': ''}):
+            args, tool, state = build_fixture(Path(directory), application_version=DEFAULT_APPLICATION_VERSION)
+            identity = b'EPD420ID' + bytes((DEFAULT_APPLICATION_VERSION, 1, 0x1B, 0x7F))
+            write_hex(args.application, identity, start=release.APP_START, uicr=False)
+            with mock.patch.object(release, 'run', side_effect=tool):
+                args.application_version += 1
+                with self.assertRaisesRegex(release.ReleaseError, 'must match firmware APP_VERSION'):
+                    release.build_release(args)
+                args.application_version = None
+                with mock.patch.dict(os.environ, {'DFU_APPLICATION_VERSION': hex(DEFAULT_APPLICATION_VERSION + 1)}):
+                    with self.assertRaisesRegex(release.ReleaseError, 'must match firmware APP_VERSION'):
+                        release.build_release(args)
+                self.assertEqual(state['commands'], [])
+                result = release.build_release(args, require_ssd1619_identity=True)
+                self.assertEqual(result['application_version'], DEFAULT_APPLICATION_VERSION)
+
+            stale = identity[:8] + bytes((DEFAULT_APPLICATION_VERSION - 1,)) + identity[9:]
+            with self.assertRaisesRegex(release.ReleaseError, 'rebuild the application'):
+                release.application_version_for_binary(args, stale)
+            for payload in (b'no identity', identity + identity):
+                with self.assertRaisesRegex(release.ReleaseError, 'missing or ambiguous'):
+                    release.application_version_for_binary(args, payload, require_ssd1619_identity=True)
+
     def test_release_artifact_names_include_application_version(self):
         with tempfile.TemporaryDirectory() as directory:
             args, tool, state = build_fixture(Path(directory), application_version=0x2A)

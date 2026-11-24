@@ -236,21 +236,56 @@ test('late cancelled annotation request cannot settle or cancel a replacement re
   const annotations = load({ addLog() {}, epdCharacteristic: {}, EpdCmd: {SET_ANNOTATIONS: 0x24},
     write: () => ++writes === 1 ? new Promise(resolve => { completeOldWrite = resolve; }) : Promise.resolve(true) });
   annotations.persist = annotations.render = () => {};
-  const old = annotations._loadFromDeviceOnce(null);
+  const old = annotations.readDeviceAnnotations(null);
   annotations.cancelLoad();
-  const current = annotations._loadFromDeviceOnce(null), currentTimer = annotations._loadTimer;
+  const current = annotations.readDeviceAnnotations(null), currentTimer = annotations._loadTimer;
   completeOldWrite(false);
   assert.equal(await old, false);
   assert.equal(annotations._loadTimer, currentTimer);
   assert.equal(typeof annotations._resolveLoad, 'function');
   const payload = annotations.pack();
   annotations.handleNotification(Uint8Array.of(0xa2, 0, 0, payload.length, 0, ...payload));
-  assert.equal(await current, true);
+  assert.equal((await current).length, 0);
   assert.equal(annotations._resolveLoad, null);
   assert.equal(annotations._loadTimer, null);
   annotations.annotations = [{ date: '2026-10-01', label: 'local' }];
   annotations.handleNotification(Uint8Array.of(0xa2, 0, 0, payload.length, 0, ...payload));
   assert.equal(annotations.annotations[0].label, 'local');
+});
+
+test('automatic Lite read preserves a local draft, including an intentional empty list', async () => {
+  let stored = '[{"date":"2026-11-25","label":"本地"}]', reads = 0;
+  const annotations = load({ epdCharacteristic: {}, write() {}, deviceUsesLitePersonal: () => true,
+    localStorage: { getItem: () => stored, setItem: (key, value) => { stored = value; } },
+    litePersonalRead: async () => { ++reads; return null; } });
+  annotations.render = () => {};
+  annotations.loadLocal();
+  await annotations.loadFromDevice(null, { automatic: true });
+  assert.equal(annotations.annotations[0].label, '本地');
+  assert.match(stored, /本地/);
+  stored = '[]'; annotations.loadLocal();
+  await annotations.loadFromDevice(null, { automatic: true });
+  assert.equal(reads, 0);
+});
+
+test('manual Lite read confirms replacement and protects changes made during readback', async () => {
+  let approve = false, completeRead;
+  const annotations = load({ epdCharacteristic: {}, write() {}, deviceUsesLitePersonal: () => true,
+    confirm: () => approve, litePersonalRead: () => new Promise(resolve => { completeRead = resolve; }) });
+  annotations.render = () => {};
+  annotations.annotations = [{ date: '2026-11-24', label: '草稿' }];
+  assert.equal(await annotations.loadFromDevice(), false);
+  assert.equal(completeRead, undefined);
+  approve = true;
+  const reading = annotations.loadFromDevice();
+  annotations.annotations[0].label = '期间修改';
+  completeRead(null);
+  assert.equal(await reading, false);
+  assert.equal(annotations.annotations[0].label, '期间修改');
+  const confirmed = annotations.loadFromDevice();
+  completeRead(null);
+  assert.equal(await confirmed, true);
+  assert.equal(annotations.annotations.length, 0);
 });
 
 function editorFixture(saved = [], today = null) {
@@ -300,6 +335,7 @@ function editorFixture(saved = [], today = null) {
     'calendarAnnotationPreviewDate', 'calendarAnnotationPreviewMonth', 'calendarAnnotationPreviewWeekday',
     'calendarAnnotationPreviewLabel', 'calendarAnnotationPreviewDot', 'calendarAnnotationPreviewLunar',
     'calendarAnnotationPreviewNote', 'calendarAnnotationColorHint',
+    'calendarAnnotationResourceCanvas',
   ];
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   ['calendarAnnotationFontSize', 'calendarAnnotationColor', 'calendarAnnotationPosition'].forEach(id => {
@@ -349,6 +385,27 @@ test('new editor starts with today and a four-column empty list without a fabric
   assert.equal(elements.calendarAnnotationPreviewDot.hidden, false);
   assert.equal(elements.calendarAnnotationPreviewLunar.hidden, false);
   assert.equal(elements.calendarAnnotationCancel.hidden, true);
+});
+
+test('4.2 uses a fixed-font annotation illustration instead of the 7.5 resource canvas', () => {
+  const { annotations, elements, field } = editorFixture();
+  let fullPreviews = 0;
+  annotations.renderResourcePreview = () => { ++fullPreviews; };
+  const pending = annotations._resourcePreviewToken || 0;
+  annotations.setCompactPreview(true);
+  field('calendarAnnotationFontSize', '12');
+  assert.equal(elements.calendarAnnotationResourceCanvas.hidden, true);
+  assert.equal(elements.calendarAnnotationPreview.hidden, false);
+  assert.equal(elements.calendarAnnotationPreview.getAttribute('data-font'), 'small');
+  assert.match(elements.calendarAnnotationPreviewNote.textContent, /固定字号/);
+  assert.equal(elements.calendarAnnotationFontSize.value, '12');
+  assert.ok(annotations._resourcePreviewToken > pending);
+  assert.equal(fullPreviews, 0);
+  annotations.setCompactPreview(false);
+  assert.equal(elements.calendarAnnotationResourceCanvas.hidden, false);
+  assert.equal(elements.calendarAnnotationPreview.hidden, true);
+  assert.equal(elements.calendarAnnotationPreview.getAttribute('data-font'), 'large');
+  assert.equal(fullPreviews, 1);
 });
 
 test('preview follows firmware rules for below labels, corner labels and dot-only annotations', () => {

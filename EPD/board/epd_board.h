@@ -11,15 +11,19 @@
 
 #include "epd_panel.h"
 
+#if defined(EPD_PROFILE_SSD1619_420)
+#define EPD_BOARD_DEFAULT_MODEL EPD_SSD1619_420_BWR
+#else
+#define EPD_BOARD_DEFAULT_MODEL EPD_UC8179_750_BWR
+#endif
+
 /* 默认 EPD 引脚映射：MOSI/SCLK/CS/DC/RST/BUSY/BS，唤醒 0xFF=未用，LED 0x12，EN 0x07。
  * 尾部 display_mode/week_start/full_refresh_minutes 由结构体零初始化（图片/周日/每小时）。 */
 #define EPD_BOARD_DEFAULT_CONFIG                                         \
     {                                                                    \
         0x14, 0x13, 0x06, 0x05, 0x04, 0x03, 0x02,                        \
-        EPD_UC8179_750_BWR, 0xFF, 0x12, 0x07,                            \
+        EPD_BOARD_DEFAULT_MODEL, 0xFF, 0x12, 0x07,                        \
         0x00, 0x00, 0x00                                                 \
     }
-
-#define EPD_BOARD_DEFAULT_MODEL EPD_UC8179_750_BWR
 
 #endif /* EPD_BOARD_H */

@@ -59,7 +59,7 @@ int main(void) {
     assert(!calendar_resource_read(CAL_RES_SECTION_COUNT,0,invalid,1));
     struct Lunar_Date lunar;
     uint8_t jq, days;
-    for(unsigned year=2025;year<=2028;year+=3) {
+    for(unsigned year=2025;year<=2030;year+=5) {
         LUNAR_SolarToLunar(&lunar,year,1,26);
         assert(!lunar.Year && !lunar.Month && !lunar.Date && !lunar.IsLeap);
         assert(!GetJieQi(year,1,26,&jq));
@@ -69,12 +69,13 @@ int main(void) {
     }
     LUNAR_SolarToLunar(&lunar,2026,1,26);
     assert(lunar.Year==2025 && lunar.Month && lunar.Date); /* valid previous lunar year */
-    render(2026,true);render(2027,true);
+    for (unsigned year = 2026; year <= 2029; ++year) render(year,true);
     /* Do not use January of the same year for a December countdown. */
     assert(GetJieQiStr(2026,12,31,&days)==24 && days>0);
-    assert(GetJieQiStr(2027,12,31,&days)==0xFF);
+    assert(GetJieQiStr(2028,12,31,&days)==24 && days>0);
+    assert(GetJieQiStr(2029,12,31,&days)==0xFF);
     /* All calendar months, both SYNC states and week-start variants. */
-    for(unsigned y=2026;y<=2027;y++) for(unsigned m=0;m<12;m++) {
+    for(unsigned y=2026;y<=2029;y++) for(unsigned m=0;m<12;m++) {
         /* transformTimeStruct expects absolute year and one-based month. */
         tm_t tm={.tm_year=y,.tm_mon=m+1,.tm_mday=15};
         gui_data_t data={.mode=MODE_CALENDAR,.color=2,.width=800,.height=480,

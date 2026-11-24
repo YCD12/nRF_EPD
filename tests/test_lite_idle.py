@@ -30,6 +30,7 @@ fixture = r'''
 #include "epd_offline.h"
 #include "epd_ext_protocol.h"
 #define EPD_IS_LITE 1
+#define EPD_FEATURE_LITE_PERSONAL 0
 #define BLE_CONN_HANDLE_INVALID UINT16_MAX
 #define BLE_GATT_ATT_MTU_DEFAULT 23U
 #define NRF_SUCCESS 0U
