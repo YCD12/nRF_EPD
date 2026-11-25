@@ -27,17 +27,6 @@ static volatile bool m_ready;
 static volatile bool m_snapshot_valid;
 static todo_selection_t m_snapshot;
 
-static uint16_t get_u16(const uint8_t *p)
-{
-    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
-}
-
-static uint32_t get_u32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 static bool bytes_zero(const uint8_t *bytes, size_t length)
 {
     for (size_t i = 0; i < length; i++) {
@@ -101,9 +90,9 @@ static bool text_valid(const uint8_t *bytes, uint8_t length)
 
 static bool record_valid(const uint8_t *raw)
 {
-    uint32_t start = get_u32(raw + 4U), end = get_u32(raw + 8U);
+    uint32_t start = resource_decode_u32(raw + 4U), end = resource_decode_u32(raw + 8U);
     uint8_t flags = raw[12], length = raw[13];
-    if (get_u32(raw) == 0U || (flags & ~(TODO_ITEM_PERMANENT | TODO_ITEM_COMPLETED)) != 0U ||
+    if (resource_decode_u32(raw) == 0U || (flags & ~(TODO_ITEM_PERMANENT | TODO_ITEM_COMPLETED)) != 0U ||
         !text_valid(raw + 14U, length)) return false;
     if ((flags & TODO_ITEM_PERMANENT) != 0U) {
         if (start != 0U || end != 0U) return false;
@@ -159,7 +148,7 @@ bool todo_items_init(void)
     if (result != RS_OK || length < TODO_ITEMS_HEADER_SIZE ||
         resource_store_read(RS_PART_TODO_ITEMS, 0U, header, sizeof(header)) != RS_OK)
         return false;
-    count = get_u16(header + 6U);
+    count = resource_decode_u16(header + 6U);
     uint8_t version = header[4];
     bool timing = version == TODO_ITEMS_TIMING_VERSION;
     bool typography = version == TODO_ITEMS_TYPOGRAPHY_VERSION;
@@ -167,14 +156,14 @@ bool todo_items_init(void)
     uint8_t tail_size = timing ? TODO_ITEMS_TIMING_TAIL_SIZE : (typography ? 1U : 0U);
     const u8g2_font_placeholder_t *metrics = todo_font_metrics_for_size(header[9]);
     uint32_t tail = TODO_ITEMS_HEADER_SIZE + (uint32_t)count * TODO_ITEMS_RECORD_SIZE;
-    if (get_u32(header) != TODO_ITEMS_MAGIC || version < TODO_ITEMS_VERSION || version > TODO_ITEMS_TIMING_VERSION ||
+    if (resource_decode_u32(header) != TODO_ITEMS_MAGIC || version < TODO_ITEMS_VERSION || version > TODO_ITEMS_TIMING_VERSION ||
         header[5] != TODO_ITEMS_RECORD_SIZE || count > TODO_ITEMS_MAX_RECORDS ||
         header[8] < 1U || header[8] > TODO_ITEMS_MAX_VISIBLE ||
         header[11] > TODO_ITEMS_TEXT_MAX ||
         (version == TODO_ITEMS_VERSION && !bytes_zero(header + 10U, 6U)) ||
         (!timing && version != TODO_ITEMS_VERSION && !custom) ||
         (!custom && !bytes_zero(header + 10U, 6U)) ||
-        (custom && get_u32(header + 12U) == 0U) ||
+        (custom && resource_decode_u32(header + 12U) == 0U) ||
         length != tail + header[11] + tail_size)
         return false;
     if (tail_size != 0U) {
@@ -183,7 +172,7 @@ bool todo_items_init(void)
         style = raw[0];
         tail += tail_size;
         if (timing) {
-            lead = get_u16(raw + 1U); retain = get_u16(raw + 3U);
+            lead = resource_decode_u16(raw + 1U); retain = resource_decode_u16(raw + 3U);
             if (lead > TODO_ITEMS_MAX_TIMING_MINUTES || retain > TODO_ITEMS_MAX_TIMING_MINUTES) return false;
         }
     }
@@ -200,13 +189,13 @@ bool todo_items_init(void)
         if (resource_store_read(RS_PART_TODO_ITEMS,
                 TODO_ITEMS_HEADER_SIZE + (uint32_t)i * TODO_ITEMS_RECORD_SIZE,
                 raw, sizeof(raw)) != RS_OK || !record_valid(raw)) return false;
-        uint32_t id = get_u32(raw);
+        uint32_t id = resource_decode_u32(raw);
         for (uint16_t j = 0U; j < i; j++) {
             if (m_items[j].id == id) return false;
         }
         m_items[i].id = id;
-        m_items[i].start = get_u32(raw + 4U);
-        m_items[i].end = get_u32(raw + 8U);
+        m_items[i].start = resource_decode_u32(raw + 4U);
+        m_items[i].end = resource_decode_u32(raw + 8U);
         m_flags[i] = raw[12];
         uint8_t at = (uint8_t)i;
         while (at > 0U && item_before((uint8_t)i, m_order[at - 1U])) {
@@ -218,7 +207,7 @@ bool todo_items_init(void)
     m_limit = header[8];
     m_font_size = header[9];
     m_font_slot = custom ? 3U : (m_font_size == 9U ? 0U : 1U);
-    m_font_key = custom ? get_u32(header + 12U) : 0U;
+    m_font_key = custom ? resource_decode_u32(header + 12U) : 0U;
     m_extended_font = extended;
     m_font_style = style;
     m_lead_minutes = lead; m_retain_minutes = retain;
@@ -249,8 +238,8 @@ bool todo_items_read(uint8_t index, todo_item_t *item)
         resource_store_read(RS_PART_TODO_ITEMS,
             TODO_ITEMS_HEADER_SIZE + (uint32_t)index * TODO_ITEMS_RECORD_SIZE,
             raw, sizeof(raw)) != RS_OK || !record_valid(raw) ||
-        get_u32(raw) != m_items[index].id || get_u32(raw + 4U) != m_items[index].start ||
-        get_u32(raw + 8U) != m_items[index].end || raw[12] != m_flags[index])
+        resource_decode_u32(raw) != m_items[index].id || resource_decode_u32(raw + 4U) != m_items[index].start ||
+        resource_decode_u32(raw + 8U) != m_items[index].end || raw[12] != m_flags[index])
         return false;
     item->id = m_items[index].id;
     item->start = m_items[index].start;

@@ -7,7 +7,7 @@
 static uint16_t m_count;
 static bool m_render_valid = true;
 static struct {
-    rs_partition_t partition;
+    uint32_t offset;
     uint32_t length;
     uint16_t id;
     bool valid;
@@ -24,13 +24,16 @@ static struct {
 
 uint32_t resource_get_u32(const uint8_t *p)
 {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    return resource_decode_u32(p);
 }
 
 void resource_put_u32(uint8_t *p, uint32_t v)
 {
+#if defined(__GNUC__) && defined(__ARMEL__) && defined(__ARM_FEATURE_UNALIGNED)
+    __builtin_memcpy(p, &v, sizeof(v));
+#else
     for (unsigned i = 0; i < 4U; ++i) p[i] = (uint8_t)(v >> (8U * i));
+#endif
 }
 
 void resource_store_render_begin(void)
@@ -60,12 +63,12 @@ static rs_result_t entry_read(unsigned index, rs_partition_t *p)
     uint8_t b[RS_ENTRY_SIZE];
     rs_result_t r = read_flash(RS_HEADER_SIZE + index * RS_ENTRY_SIZE, b, sizeof(b));
     if (r != RS_OK) return r;
-    p->id = b[0] | ((uint16_t)b[1] << 8);
-    p->type = b[2] | ((uint16_t)b[3] << 8);
+    p->id = resource_decode_u16(b);
+    p->type = resource_decode_u16(b + 2);
     p->offset = resource_get_u32(b + 4);
     p->size = resource_get_u32(b + 8);
-    p->schema = b[12] | ((uint16_t)b[13] << 8);
-    p->flags = b[14] | ((uint16_t)b[15] << 8);
+    p->schema = resource_decode_u16(b + 12);
+    p->flags = resource_decode_u16(b + 14);
     return RS_OK;
 }
 
@@ -116,9 +119,9 @@ static rs_result_t package_header(uint16_t id, rs_partition_t *partition, uint8_
     return r == RS_OK ? header_read(partition, header) : r;
 }
 
-static void cache_package(uint16_t id, const rs_partition_t *partition, uint32_t length)
+static void cache_package(uint16_t id, uint32_t offset, uint32_t length)
 {
-    m_read_cache.partition = *partition;
+    m_read_cache.offset = offset;
     m_read_cache.length = length;
     m_read_cache.id = id;
     m_read_cache.valid = true;
@@ -165,7 +168,7 @@ static rs_result_t package_info(uint16_t id, rs_package_info_t *info, bool verif
             r = resource_crc32_flash(p.offset + RS_HEADER_SIZE, payload_length, resource_get_u32(header + 16));
         if (r == RS_IO) render_error(r);
         if (r == RS_OK) {
-            if (verify) cache_package(id, &p, payload_length);
+            if (verify) cache_package(id, p.offset, payload_length);
             info->revision = resource_get_u32(header + 8);
             info->length = payload_length;
             info->crc32 = resource_get_u32(header + 16);
@@ -195,23 +198,23 @@ rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 
 rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t length)
 {
-    rs_partition_t p;
-    uint8_t b[RS_HEADER_SIZE];
     if ((!data && length) || m_update.active == id) return render_error(RS_INVALID);
-    if (m_read_cache.valid && m_read_cache.id == id) {
-        if (offset > m_read_cache.length || length > m_read_cache.length - offset)
-            return render_error(RS_INVALID);
-        return read_flash(m_read_cache.partition.offset + RS_HEADER_SIZE + offset,
-                          data, length);
+    bool cached = m_read_cache.valid && m_read_cache.id == id;
+    uint32_t base = m_read_cache.offset, payload_length = m_read_cache.length;
+    if (!cached) {
+        rs_partition_t p;
+        uint8_t header[RS_HEADER_SIZE];
+        rs_result_t r = package_header(id, &p, header);
+        if (r != RS_OK) return render_error(r);
+        base = p.offset;
+        payload_length = resource_get_u32(header + 12);
     }
-    rs_result_t r = package_header(id, &p, b);
-    if (r != RS_OK) return render_error(r);
-    uint32_t n = resource_get_u32(b + 12);
-    if (offset > n || length > n - offset) return render_error(RS_INVALID);
+    if (offset > payload_length || length > payload_length - offset)
+        return render_error(RS_INVALID);
     /* Cache only validated metadata. Consumers must still open (full CRC)
      * once before using a package; a cache hit never bypasses open(). */
-    cache_package(id, &p, n);
-    return read_flash(p.offset + RS_HEADER_SIZE + offset, data, length);
+    if (!cached) cache_package(id, base, payload_length);
+    return read_flash(base + RS_HEADER_SIZE + offset, data, length);
 }
 
 static rs_result_t fail_io(void)

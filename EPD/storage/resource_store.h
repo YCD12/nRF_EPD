@@ -57,6 +57,39 @@ uint32_t resource_store_accepted(void);
 uint32_t resource_crc32(uint32_t crc, const uint8_t *data, size_t length);
 /* Validate a physical Flash range using a bounded page-sized scratch buffer. */
 rs_result_t resource_crc32_flash(uint32_t address, uint32_t length, uint32_t expected);
+/* Resource fields are little-endian and may be unaligned. Allow the ARM
+ * compiler to use a single load without casting a byte buffer to a word pointer. */
+static inline uint16_t resource_decode_u16(const uint8_t *p)
+{
+#if defined(__GNUC__) && defined(__ARMEL__) && defined(__ARM_FEATURE_UNALIGNED)
+    uint16_t value;
+    __builtin_memcpy(&value, p, sizeof(value));
+    return value;
+#else
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+#endif
+}
+
+static inline uint32_t resource_decode_u32(const uint8_t *p)
+{
+#if defined(__GNUC__) && defined(__ARMEL__) && defined(__ARM_FEATURE_UNALIGNED)
+    uint32_t value;
+    __builtin_memcpy(&value, p, sizeof(value));
+    return value;
+#else
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+#endif
+}
+
+static inline bool resource_text_terminated(const char *text, size_t length)
+{
+    while (length--) {
+        if (*text++ == '\0') return true;
+    }
+    return false;
+}
+
 uint32_t resource_get_u32(const uint8_t *p);
 void resource_put_u32(uint8_t *p, uint32_t value);
 

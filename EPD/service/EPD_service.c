@@ -641,6 +641,10 @@ bool ble_epd_take_offline_request(ble_epd_t *p_epd)
     return true;
 }
 
+/* The GNU release check follows the worker call from main without DWARF. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
 void ble_epd_process(ble_epd_t* p_epd) {
     epd_connection_process(p_epd);
     epd_init_process(p_epd);

@@ -354,6 +354,25 @@ static void annotation_prepare_style(const calendar_annotation_t* anno, bool lar
     }
 }
 
+static void DrawGridLine(Adafruit_GFX *gfx, int16_t x, int16_t y, int16_t length,
+                         uint16_t color, uint8_t dots, uint8_t gap, bool vertical)
+{
+    /* A zero-size grid cell produces reversed adjacent endpoints in the
+     * general line routine. Preserve its pattern and starting pixel. */
+    if (length == 0) {
+        if (vertical) --y;
+        else --x;
+        length = 2;
+    }
+    int step = dots + (gap != 0U ? gap : 1U);
+    for (int offset = 0; offset < length; offset += step) {
+        int span = length - offset;
+        if (span > dots) span = dots;
+        if (vertical) GFX_drawFastVLine(gfx, x, y + offset, span, color);
+        else GFX_drawFastHLine(gfx, x + offset, y, span, color);
+    }
+}
+
 /**
  * @brief 在给定矩形内绘制月历格（全屏与分屏共用）
  */
@@ -375,12 +394,14 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
     struct Lunar_Date dayLunar;
 
     if (s[UI_GRID_GRID_DOT] > 0) {
+        uint16_t color = ui_color(s[UI_GRID_GRID_COLOR]);
+        uint8_t dots = s[UI_GRID_GRID_DOT], gap = s[UI_GRID_GRID_GAP];
         for (uint8_t i = 1; i < m.month_day_rows; i++)
-            GFX_drawDottedLine(gfx, rect.x, rect.y + i * m.cell_h, rect.x + 7 * m.cell_w - 1,
-                               rect.y + i * m.cell_h, ui_color(s[UI_GRID_GRID_COLOR]), s[UI_GRID_GRID_DOT], s[UI_GRID_GRID_GAP]);
+            DrawGridLine(gfx, rect.x, rect.y + i * m.cell_h, 7 * m.cell_w,
+                         color, dots, gap, false);
         for (uint8_t i = 1; i < 7; i++)
-            GFX_drawDottedLine(gfx, rect.x + i * m.cell_w, rect.y, rect.x + i * m.cell_w,
-                               rect.y + m.month_day_rows * m.cell_h - 1, ui_color(s[UI_GRID_GRID_COLOR]), s[UI_GRID_GRID_DOT], s[UI_GRID_GRID_GAP]);
+            DrawGridLine(gfx, rect.x + i * m.cell_w, rect.y, m.month_day_rows * m.cell_h,
+                         color, dots, gap, true);
     }
 
     for (uint8_t i = 0; i < m.month_max_days; i++) {
@@ -400,10 +421,15 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
             continue;
         }
 
-        calendar_cell_pos_t cell = calendar_grid_cell(&rect, &m, i);
-        cell.cr = s[UI_GRID_DATE_HALF];
-        cell.bx = cell_x + (m.cell_w - 2 * cell.cr) / 2;
-        cell.by = cell_y + (m.cell_h - 2 * cell.cr) / 2 + s[UI_GRID_CELL_Y];
+        int16_t half_date = s[UI_GRID_DATE_HALF];
+        uint8_t weekday = (m.first_day_week + i) % 7U;
+        calendar_cell_pos_t cell = {
+            .cr = half_date,
+            .bx = cell_x + (m.cell_w - 2 * half_date) / 2,
+            .by = cell_y + (m.cell_h - 2 * half_date) / 2 + s[UI_GRID_CELL_Y],
+            .actual_week = weekday,
+            .weekend = weekday == 0U || weekday == 6U,
+        };
 
         LUNAR_SolarToLunar(&dayLunar, year, month, day);
         calendar_annotation_t anno;

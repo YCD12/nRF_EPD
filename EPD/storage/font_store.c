@@ -50,19 +50,6 @@ static uint32_t m_data_base;
 static fm25q04b_region_t m_regions[FONT_STORE_MAX_SLOTS];
 static u8g2_font_source_t m_sources[FONT_STORE_MAX_SLOTS];
 
-static uint16_t get_u16(const uint8_t* p)
-{
-    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
-}
-
-static uint32_t get_u32(const uint8_t* p)
-{
-    return (uint32_t)p[0] |
-           ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
-}
-
 static bool slot_valid(font_store_slot_t slot)
 {
     return slot < FONT_STORE_MAX_SLOTS;
@@ -124,10 +111,10 @@ static bool resource_font_pack_load(void)
         resource_store_open_info(RS_PART_FONTS, &package) != RS_OK ||
         package.length < FONT_PACK_HEADER_SIZE ||
         resource_store_read(RS_PART_FONTS, 0U, raw, FONT_PACK_HEADER_SIZE) != RS_OK ||
-        get_u32(raw) != FONT_PACK_MAGIC || get_u16(&raw[4]) != FONT_PACK_VERSION ||
-        (get_u16(&raw[6]) != FONT_STORE_SLOT_COUNT && get_u16(&raw[6]) != FONT_STORE_MAX_SLOTS)) return false;
+        resource_decode_u32(raw) != FONT_PACK_MAGIC || resource_decode_u16(&raw[4]) != FONT_PACK_VERSION ||
+        (resource_decode_u16(&raw[6]) != FONT_STORE_SLOT_COUNT && resource_decode_u16(&raw[6]) != FONT_STORE_MAX_SLOTS)) return false;
 
-    uint16_t count = get_u16(&raw[6]);
+    uint16_t count = resource_decode_u16(&raw[6]);
     uint32_t directory_size = FONT_PACK_HEADER_SIZE + count * FONT_PACK_RECORD_SIZE;
     if (package.length < directory_size ||
         resource_store_read(RS_PART_FONTS, FONT_PACK_HEADER_SIZE, raw + FONT_PACK_HEADER_SIZE,
@@ -138,10 +125,10 @@ static bool resource_font_pack_load(void)
     for (uint8_t slot = 0U; slot < count; slot++) {
         uint32_t base = FONT_PACK_HEADER_SIZE + slot * FONT_PACK_RECORD_SIZE;
         font_record_t *record = &m_records[slot];
-        record->offset = get_u32(&raw[base]);
-        record->length = get_u32(&raw[base + 4U]);
-        record->crc32 = get_u32(&raw[base + 8U]);
-        uint32_t key = get_u32(&raw[base + 12U]);
+        record->offset = resource_decode_u32(&raw[base]);
+        record->length = resource_decode_u32(&raw[base + 4U]);
+        record->crc32 = resource_decode_u32(&raw[base + 8U]);
+        uint32_t key = resource_decode_u32(&raw[base + 12U]);
         if ((slot < FONT_STORE_SLOT_COUNT && key != 0U) ||
             (slot == FONT_STORE_SLOT_TODO && ((record->length != 0U) != (key != 0U))) ||
             (record->length == 0U && (record->offset != 0U || record->crc32 != 0U)) ||

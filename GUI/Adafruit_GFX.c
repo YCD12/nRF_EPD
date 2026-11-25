@@ -844,21 +844,14 @@ void GFX_drawCircleHelper(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, 
         x++;
         ddF_x += 2;
         f += ddF_x;
-        if (cornername & 0x4) {
-            GFX_drawPixel(gfx, x0 + x, y0 + y, color);
-            GFX_drawPixel(gfx, x0 + y, y0 + x, color);
-        }
-        if (cornername & 0x2) {
-            GFX_drawPixel(gfx, x0 + x, y0 - y, color);
-            GFX_drawPixel(gfx, x0 + y, y0 - x, color);
-        }
-        if (cornername & 0x8) {
-            GFX_drawPixel(gfx, x0 - y, y0 + x, color);
-            GFX_drawPixel(gfx, x0 - x, y0 + y, color);
-        }
-        if (cornername & 0x1) {
-            GFX_drawPixel(gfx, x0 - y, y0 - x, color);
-            GFX_drawPixel(gfx, x0 - x, y0 - y, color);
+        for (uint8_t remaining = cornername & 0x0fU; remaining; remaining &= remaining - 1U) {
+            uint8_t corner = remaining & (0U - remaining); /* Lowest selected bit. */
+            int16_t dx1 = corner & 0x9U ? -x : x;
+            int16_t dx2 = corner & 0x9U ? -y : y;
+            int16_t dy1 = corner & 0x3U ? -y : y;
+            int16_t dy2 = corner & 0x3U ? -x : x;
+            GFX_drawPixel(gfx, x0 + dx1, y0 + dy1, color);
+            GFX_drawPixel(gfx, x0 + dx2, y0 + dy2, color);
         }
     }
 }

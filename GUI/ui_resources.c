@@ -7,7 +7,6 @@ static ui_component_t m_components[UI_MAX_COMPONENTS];
 static uint32_t m_revision;
 static uint8_t m_count;
 static bool m_attempted, m_ready;
-static uint16_t u16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
 bool ui_resource_params(const ui_component_t *c, int16_t *v) {
     return c && v &&
            resource_store_read(RS_PART_UI_RESOURCES, c->params_offset, v, c->params_count * 2U) ==
@@ -29,7 +28,7 @@ bool ui_resource_text(const ui_component_t *c, uint8_t index, char *text, uint16
         n = size;
     if (!n || resource_store_read(RS_PART_UI_RESOURCES, c->text_offset + at, text, n) != RS_OK)
         return false;
-    return memchr(text, 0, n) != NULL;
+    return resource_text_terminated(text, n);
 }
 static bool valid_text(const ui_component_t *c) {
     uint16_t at = 0;
@@ -151,11 +150,11 @@ bool ui_resources_init(void) {
         resource_store_open_info(RS_PART_UI_RESOURCES, &info) != RS_OK ||
         info.length < 16 || info.length > 65504 ||
         resource_store_read(RS_PART_UI_RESOURCES, 0, raw, 16) != RS_OK ||
-        resource_get_u32(raw) != 0x32524955UL || u16(raw + 4) != 2 || !u16(raw + 6) ||
-        u16(raw + 6) > UI_MAX_COMPONENTS || u16(raw + 8) != 800 || u16(raw + 10) != 480 ||
-        u16(raw + 12) != 32 || u16(raw + 14))
+        resource_get_u32(raw) != 0x32524955UL || resource_decode_u16(raw + 4) != 2 || !resource_decode_u16(raw + 6) ||
+        resource_decode_u16(raw + 6) > UI_MAX_COMPONENTS || resource_decode_u16(raw + 8) != 800 || resource_decode_u16(raw + 10) != 480 ||
+        resource_decode_u16(raw + 12) != 32 || resource_decode_u16(raw + 14))
         return false;
-    m_count = (uint8_t)u16(raw + 6);
+    m_count = (uint8_t)resource_decode_u16(raw + 6);
     uint32_t tail = 16U + 32U * m_count;
     for (uint8_t i = 0; i < m_count; i++) {
         ui_component_t *c = &m_components[i];

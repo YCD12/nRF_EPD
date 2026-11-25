@@ -1,11 +1,6 @@
 #include "persistent_record.h"
 #include <string.h>
 
-static uint16_t get_u16(const uint8_t *p)
-{
-    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
-}
-
 static void put_u16(uint8_t *p, uint16_t value)
 {
     p[0] = (uint8_t)value;
@@ -25,10 +20,10 @@ static rs_result_t decode_header(const uint8_t header[PERSISTENT_RECORD_HEADER_S
                                  uint16_t capacity, bool *tombstone,
                                  persistent_record_info_t *info)
 {
-    uint16_t length = get_u16(header + 8);
-    uint16_t flags = get_u16(header + 10);
-    if (resource_get_u32(header) != magic || get_u16(header + 4) != PERSISTENT_RECORD_SCHEMA ||
-        get_u16(header + 6) != PERSISTENT_RECORD_HEADER_SIZE ||
+    uint16_t length = resource_decode_u16(header + 8);
+    uint16_t flags = resource_decode_u16(header + 10);
+    if (resource_get_u32(header) != magic || resource_decode_u16(header + 4) != PERSISTENT_RECORD_SCHEMA ||
+        resource_decode_u16(header + 6) != PERSISTENT_RECORD_HEADER_SIZE ||
         (flags & (uint16_t)~PERSISTENT_RECORD_FLAG_TOMBSTONE) != 0U ||
         package_length != PERSISTENT_RECORD_HEADER_SIZE + length || length > capacity ||
         ((flags & PERSISTENT_RECORD_FLAG_TOMBSTONE) != 0U && length != 0U))

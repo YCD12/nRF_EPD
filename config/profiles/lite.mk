@@ -2,8 +2,8 @@
 # Output is isolated from the full build; build_lite.bat/.sh wraps this profile.
 PROFILE_OUTPUT_DIR ?= _build_lite
 PROFILE_CFLAGS += -DEPD_PROFILE_LITE=1
-# Keep application Flash headroom for the calendar sync path on GCC Lite builds.
-PROFILE_OPT += -fno-inline-small-functions -fipa-pta
+# Save Flash without -fipa-pta, which cannot see output writes in SoftDevice SVC stubs.
+PROFILE_OPT += -fno-inline-small-functions
 
 # P1 scaffold: the model registry is profile-conditioned inside epd_models.c.
 # Sources that become exclusive to full (external Flash/resource/animation

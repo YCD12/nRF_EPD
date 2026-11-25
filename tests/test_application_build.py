@@ -70,6 +70,85 @@ class ApplicationBuildTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I', self.payload)[0], 0x20006000)
         self.assertIn(' / 57344 bytes', self.run_make())
 
+    def test_rejected_elf_does_not_generate_application_images(self):
+        directory = Path(self.directory.name) / 'rejected-elf'
+        directory.mkdir()
+        prefix = directory / self.prefix.name
+        shutil.copyfile(self.prefix.with_suffix('.out'), prefix.with_suffix('.out'))
+        relative = prefix.relative_to(ROOT)
+        for target in ('nrf52811_xxaa', relative.with_suffix('.hex').as_posix(),
+                       relative.with_suffix('.bin').as_posix()):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(AssertionError, 'irq_handlers'):
+                    self.run_make(f'OUTPUT_DIRECTORY={relative.parent.as_posix()}', 'CHECK_APP_ELF=false',
+                                  '-o', relative.with_suffix('.out').as_posix(), target=target)
+                self.assertFalse(prefix.with_suffix('.hex').exists())
+                self.assertFalse(prefix.with_suffix('.bin').exists())
+
+    def test_direct_merge_checks_elf_and_uses_private_hex(self):
+        # Treat the ELF as newer to expose any recipe that rebuilds the shared HEX.
+        output = self.run_make('-n', '-W', f'{self.out}/nrf52811_xxaa.out', target='merge_full')
+        snapshot = output.index('cp --')
+        check = output.index('tools/check_irq_handlers.py', snapshot)
+        regenerate = output.index('-O ihex "$elf" "$app"', check)
+        audit = output.index('dfu_release.py" --audit-only --application "$app"', regenerate)
+        self.assertNotIn(f'{self.out}/nrf52811_xxaa.hex', output)
+        self.assertIn('--application "$app"', output[output.index('settings generate', audit):])
+        self.assertIn('"$app" "$settings" -o "$full"', output)
+
+    def test_merge_rejects_output_directories_before_replacing_artifacts(self):
+        for blocked in ('settings', 'full'):
+            with self.subTest(blocked=blocked):
+                directory = Path(self.directory.name) / f'merge-blocked-{blocked}'
+                directory.mkdir()
+                paths = {name: directory / f'{name}.hex' for name in ('settings', 'full')}
+                paths[blocked].mkdir()
+                previous = paths['full' if blocked == 'settings' else 'settings']
+                previous.write_bytes(b'previous image')
+                with self.assertRaisesRegex(AssertionError, 'is a directory'):
+                    self.run_make('-o', self.prefix.relative_to(ROOT).with_suffix('.out').as_posix(),
+                                  'DFU_APPLICATION_VERSION=0x21',
+                                  f'SETTINGS_HEX_FILE={paths["settings"].relative_to(ROOT).as_posix()}',
+                                  f'FULL_HEX_FILE={paths["full"].relative_to(ROOT).as_posix()}',
+                                  target='merge_full')
+                self.assertEqual(list(paths[blocked].iterdir()), [])
+                self.assertEqual(previous.read_bytes(), b'previous image')
+
+    def test_compiler_generated_thumb_tables_reach_main_loop(self):
+        tools = {name: str(self.compiler.with_name(f'arm-none-eabi-{name}{self.compiler.suffix}'))
+                 for name in ('nm', 'objdump')}
+        handlers = ('GPIOTE_IRQHandler', 'RTC1_IRQHandler', 'WDT_IRQHandler',
+                    'SPIM0_SPIS0_SPI0_IRQHandler', 'TWIM0_TWIS0_TWI0_SPIM1_SPIS1_SPI1_IRQHandler',
+                    'SWI2_IRQHandler', 'Default_Handler')
+        shared = [
+            '#define KEEP __attribute__((noinline, used))',
+            'volatile unsigned boot_mode = 1;',
+            'volatile unsigned ticks;',
+            'KEEP void app_error_handler_bare(void) { for (;;) {} }',
+            'KEEP void ble_epd_process(void) { ticks++; }',
+        ] + [f'KEEP void {name}(void) {{ __asm__ volatile ("nop"); }}' for name in handlers]
+        shared += [f'KEEP void mode_{i}(void) {{ ticks += {i + 1}U; }}' for i in range(12)]
+        nops = r'nop\n' * 40
+        for table in ('tbb', 'tbh'):
+            with self.subTest(table=table):
+                cases = []
+                for i in range(12):
+                    # Force offsets beyond a byte for TBH without common case tails.
+                    padding = f'__asm__ volatile ("{nops}@ case {i}");' if table == 'tbh' else ''
+                    cases.append(f'case {i}: mode_{i}(); {padding} break;')
+                source = Path(self.directory.name) / f'{table}.c'
+                elf = source.with_suffix('.elf')
+                source.write_text('\n'.join(shared + ['int main(void) { switch (boot_mode) {'] + cases + [
+                    'default: app_error_handler_bare(); }', 'for (;;) { ble_epd_process(); } }',
+                ]), encoding='ascii')
+                subprocess.run([self.compiler, '-mcpu=cortex-m4', '-mthumb', '-Os',
+                                '-fno-inline-small-functions', '-flto', '-ffreestanding', '-nostdlib',
+                                '-Wl,-e,main', source, '-o', elf], check=True)
+                disassembly = subprocess.check_output([tools['objdump'], '-d', '--disassemble=main', elf])
+                self.assertRegex(disassembly, rb'\b' + table.encode('ascii') + rb'\s+\[pc,')
+                subprocess.run([sys.executable, ROOT / 'tools/check_irq_handlers.py',
+                                '--nm', tools['nm'], '--objdump', tools['objdump'], elf], check=True)
+
     def test_project_flags_disable_internal_storage_without_changing_sdk_defaults(self):
         flags = shlex.split(self.prefix.with_suffix('.build-options').read_text().split('|')[1])
         command = [str(self.compiler), *flags, '-E', '-dM', '-x', 'c',
@@ -135,6 +214,7 @@ class ApplicationBuildTests(unittest.TestCase):
             self.assertNotIn('Compiling file:', output)
             self.assertNotIn('Assembling file:', output)
             self.assertNotIn('Linking target:', output)
+            self.assertNotIn('Preparing:', output)
         self.assertEqual(self.prefix.with_suffix('.out').stat().st_mtime_ns, stamp)
 
     def test_parallel_rebuild_cleans_before_starting_the_build(self):
