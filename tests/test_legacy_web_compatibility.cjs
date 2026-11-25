@@ -45,6 +45,7 @@ function fixture(version = 0x20, choice = 'legacy', options = {}) {
   };
   const device = {
     name: 'NRF_EPD_COMPAT',
+    id: 'app-id',
     addEventListener(type, callback) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(callback);
@@ -188,15 +189,16 @@ test('the changed page boundary permits its exact version without changing proto
   assert.equal(state.location.href, undefined);
 });
 
-test('an unavailable upgrade choice cancels the legacy connection without entering DFU', async () => {
+test('upgrade choice disconnects the legacy application and hands off its identity', async () => {
   const state = fixture(0x20, 'upgrade', { emitDisconnect: true });
   await state.run('connect()');
   assertNoInitialization(state);
-  assert.equal(state.location.href, undefined);
-  assert.equal(state.device.gatt.connected, false);
-  assert.equal(state.stored.size, 0);
-  assert.deepEqual(state.events.map(event => event.type), ['version', 'dialog', 'disconnect']);
-  assert.match(state.elements.get('toast').innerText, /开发中/);
+  assert.deepEqual(state.events.map(event => event.type), ['version', 'dialog', 'disconnect', 'navigate']);
+  assert.deepEqual(state.events.at(-1), { type: 'navigate', page: 'dfu.html', connected: false, clean: true });
+  const handoff = JSON.parse(state.stored.get('epd_dfu_page_handoff'));
+  assert.equal(handoff.deviceName, state.device.name);
+  assert.equal(handoff.deviceId, state.device.id);
+  assert.equal(handoff.disconnectedBeforeNavigate, true);
 });
 
 for (const choice of ['cancel', '']) {
@@ -235,65 +237,74 @@ for (const version of [0x21, 0x22, 0x31, 0x32, 0x36, 0x37, 0x38]) {
 }
 
 for (const mode of ['disconnectThrows', 'disconnectStaysConnected']) {
-  test(`disabled DFU navigation never attempts Bluetooth disconnect (${mode})`, async () => {
+  test(`DFU navigation keeps the current page if Bluetooth cannot disconnect (${mode})`, async () => {
     const state = fixture(0x20, 'upgrade', { [mode]: true });
-    assert.equal(await state.run("navigateToDevicePage('dfu.html')"), false);
+    assert.equal(await state.run('openDfuPage()'), false);
     assert.equal(state.location.href, undefined);
-    assert.equal(state.events.some(event => event.type === 'disconnect'), false);
+    assert.equal(state.events.some(event => event.type === 'disconnect'), true);
     assert.equal(state.stored.size, 0);
     assert.equal(state.run('internalDisconnectInProgress'), false);
-    assert.match(state.elements.get('toast').innerText, /开发中/);
+    assert.match(state.elements.get('toast').innerText, /蓝牙断开失败/);
   });
 }
 
-test('calling the disabled upgrade entry reports development status without touching Bluetooth', async () => {
+test('the upgrade entry can open the standalone page without an active connection', async () => {
   const state = fixture(0x40);
-  assert.equal(await state.run('openDfuPage()'), false);
-  assert.equal(state.location.href, undefined);
-  assert.equal(state.events.length, 0);
-  assert.equal(state.stored.size, 0);
-  assert.match(state.elements.get('toast').innerText, /开发中/);
+  state.run('bleDevice = null');
+  assert.equal(await state.run('openDfuPage()'), true);
+  assert.equal(state.location.href, 'dfu.html');
+  assert.equal(state.events.some(event => event.type === 'disconnect'), false);
 });
 
-test('connection and operation state updates keep the upgrade button disabled', () => {
+test('a disconnected cached device does not pin the target on the upgrade page', async () => {
   const state = fixture(0x40);
-  for (const setup of [
-    'gattServer = null; isConnecting = false; DeviceOperations.current = null;',
-    'gattServer = device.gatt; isConnecting = false; DeviceOperations.current = null;',
-    'gattServer = device.gatt; isConnecting = true; DeviceOperations.current = null;',
-    'gattServer = device.gatt; isConnecting = false; DeviceOperations.current = {kind: "control"};',
+  state.device.gatt.connected = false;
+  assert.equal(await state.run('openDfuPage()'), true);
+  const handoff = JSON.parse(state.stored.get('epd_dfu_page_handoff'));
+  assert.equal(handoff.hadConnectedDevice, false);
+  assert.equal(handoff.deviceId, '');
+  assert.equal(handoff.deviceName, '');
+});
+
+test('connection and operation state updates gate the upgrade button', () => {
+  const state = fixture(0x40);
+  for (const [setup, disabled] of [
+    ['gattServer = null; isConnecting = false; DeviceOperations.current = null;', false],
+    ['gattServer = device.gatt; isConnecting = false; DeviceOperations.current = null;', false],
+    ['gattServer = device.gatt; isConnecting = true; DeviceOperations.current = null;', true],
+    ['gattServer = device.gatt; isConnecting = false; DeviceOperations.current = {kind: "control"};', true],
   ]) {
     state.run(setup + 'updateButtonStatus();');
-    assert.equal(state.elements.get('openDfuPageButton').disabled, true);
+    assert.equal(state.elements.get('openDfuPageButton').disabled, disabled);
   }
 });
 
-test('the home page prioritizes the legacy page and presents upgrade controls as unavailable', () => {
+test('the home page offers an upgrade while the legacy page remains the default for old firmware', () => {
   const html = fs.readFileSync(path.join(root, 'html/index.html'), 'utf8');
   const firstScript = html.match(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/)?.[0];
   assert.match(firstScript, /\bsrc="js\/main\.js(?:\?|\")/);
   assert.match(firstScript, /\sdefer(?:[\s=>])/);
   const header = html.match(/<button\b[^>]*\bid="openDfuPageButton"[^>]*>[\s\S]*?<\/button>/)?.[0];
-  assert.ok(header);
-  assert.match(header, /\sdisabled(?:[\s=>])/);
-  assert.match(header, /开发中/);
+  assert.match(header, />固件升级</);
   const dialog = html.match(/<dialog\b[^>]*\bid="legacyFirmwareDialog"[^>]*>([\s\S]*?)<\/dialog>/)?.[1];
-  assert.ok(dialog);
   const legacy = dialog.match(/<button\b[^>]*\bvalue="legacy"[^>]*>/)?.[0];
   const upgrade = dialog.match(/<button\b[^>]*\bvalue="upgrade"[^>]*>[\s\S]*?<\/button>/)?.[0];
   assert.match(legacy, /\bclass="[^"]*\bprimary\b/);
   assert.match(legacy, /\sautofocus(?:[\s=>])/);
-  assert.match(upgrade, /\sdisabled(?:[\s=>])/);
-  assert.match(upgrade, /开发中/);
+  assert.match(upgrade, />升级设备</);
+  assert.match(upgrade, /\btype="submit"/);
+  assert.doesNotMatch(upgrade, /\sdisabled(?:[\s=>])/);
+  const css = fs.readFileSync(path.join(root, 'html/css/main.css'), 'utf8');
+  assert.doesNotMatch(css, /#openDfuPageButton\s*\{[^}]*display\s*:\s*none/);
 });
 
-test('opening the upgrade page directly shows development status without loading DFU runtimes', () => {
+test('opening the upgrade page directly loads the DFU runtime and guided steps', () => {
   const html = fs.readFileSync(path.join(root, 'html/dfu.html'), 'utf8');
-  assert.match(html, /开发中/);
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(match => match[1]);
-  assert.equal(scripts.some(script => /(?:^|\/)dfu(?:_page)?\.js(?:[?#]|$)/.test(script)), false);
-  const retiredWorkbench = html.match(/<(?:main|section|div)\b[^>]*\bhidden(?:[\s=>])[^>]*>/g) || [];
-  assert.ok(retiredWorkbench.some(tag => /\sinert(?:[\s=>])/.test(tag)));
+  assert.match(html, /<main id="dfuWorkbench" class="main dfu-page">/);
+  assert.match(html, /<script defer src="js\/dfu\.js\?v=[0-9a-z]+"><\/script>/);
+  assert.match(html, /<script defer src="js\/dfu_page\.js\?v=[0-9a-z]+"><\/script>/);
+  assert.match(html, /id="dfuTargetName"/);
+  assert.match(html, /id="dfuVerifyButton"/);
 });
 
 for (const version of [0x21, 0x22, 0x33, 0x34, 0x38]) {

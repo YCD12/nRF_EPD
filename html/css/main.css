@@ -630,11 +630,11 @@ dialog.device-modal::backdrop { background: rgba(12, 24, 45, .5); backdrop-filte
 .step-body { flex: 1; min-width: 0; }
 .step-desc { margin-bottom: 12px; font-size: 13px; color: var(--muted-color); }
 .step-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.dfu-step-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
-.dfu-step-heading h3 { margin: 0; }
+.dfu-target-row { overflow-wrap: anywhere; margin: 0 0 12px; color: var(--accent-text); }
+.dfu-target-row strong { font-family: Consolas, monospace; }
 .dfu-status-panel { padding: 16px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-soft); }
 .dfu-status { font-size: 13px; margin-bottom: 6px; }
-.dfu-status.error, .dfu-retry-info.error { color: var(--error-color); }
+.dfu-status.error { color: var(--error-color); }
 .dfu-precheck, .dfu-retry-info { color: var(--muted-color); font-size: 12px; margin-bottom: 6px; }
 .dfu-precheck.warn { color: var(--warning-color); }
 .dfu-select-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
@@ -642,8 +642,6 @@ dialog.device-modal::backdrop { background: rgba(12, 24, 45, .5); backdrop-filte
 .dfu-progress-wrap { position: relative; width: 100%; height: 26px; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; background: var(--input-bg); }
 .dfu-progress-bar { width: 0; height: 100%; background: var(--primary-color); transition: width .15s linear; }
 .dfu-progress-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: white; text-shadow: 0 1px 3px #19283f, 0 0 5px #19283f; }
-#dfuManualPickButton.manual-pick-attention { animation: dfuManualPickPulse .85s ease-in-out 3; box-shadow: 0 0 0 3px var(--accent-bg); }
-@keyframes dfuManualPickPulse { 50% { transform: scale(1.025); } }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .skip-link { position: fixed; top: -80px; left: 16px; z-index: 4000; padding: 10px 16px; border-radius: 8px; background: var(--section-bg); }
 .skip-link:focus { top: 12px; }
@@ -856,7 +854,6 @@ body.theme-dark .theme-icon-moon { display: none; }
     .image-section .options > .flex-group { flex-basis: 180px; }
 }
 @media (max-width: 600px) {
-    #openDfuPageButton { display: none; }
     #busuanzi_container_site_pv { display: none !important; }
 }
 @media (max-width: 420px) {

@@ -18,9 +18,9 @@ const CONSOLE_UI = read('html/js/console_ui.js');
 
 const EAGER_COUNT = 18;
 const LAZY_COUNT = 14;
-const PRECACHE_TOTAL = 26;
+const PRECACHE_TOTAL = 28;
 const CORE_COUNT = 9;
-const OPTIONAL_COUNT = 17;
+const OPTIONAL_COUNT = 19;
 
 function loadServiceWorker() {
   const cache = {
@@ -115,8 +115,8 @@ test('precache is the offline shell plus eager scripts, never the lazy bundle', 
   assert.equal(sw.PRECACHE.length, PRECACHE_TOTAL);
   assert.equal(new Set(sw.PRECACHE).size, sw.PRECACHE.length, 'precache has duplicates');
 
-  const eager = pageAssets(HTML);
-  const eagerPaths = eager.map(assetPath);
+  const eager = new Set([...pageAssets(HTML), ...pageAssets(DFU)]);
+  const eagerPaths = Array.from(eager, assetPath);
   for (const base of eagerPaths) {
     assert.ok(
       sw.PRECACHE.some(entry => assetPath(entry) === base && entry.includes('?v=')),

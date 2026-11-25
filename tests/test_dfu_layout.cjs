@@ -63,9 +63,11 @@ function image(size, type = 'application') {
 
 function packageFile(name, appSize, baseSize = null) {
   const manifest = { application: { dat_file: 'app.dat', bin_file: 'app.bin' } };
+  const appBytes = new Uint8Array(appSize);
+  appBytes.set([...Buffer.from('EPD750ID'), 0x21, 1, 0xff, 0x10]);
   const files = [
     { name: 'app.dat', bytes: Uint8Array.of(0x18, 1) },
-    { name: 'app.bin', bytes: new Uint8Array(appSize) },
+    { name: 'app.bin', bytes: appBytes },
   ];
   if (baseSize !== null) {
     manifest.softdevice_bootloader = { dat_file: 'base.dat', bin_file: 'base.bin' };

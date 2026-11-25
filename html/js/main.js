@@ -600,8 +600,6 @@ let lastWeekStartSent = null;
 let internalDisconnectInProgress = false;
 let internalDisconnectSuppressUntil = 0;
 const DFU_PAGE_HANDOFF_KEY = 'epd_dfu_page_handoff';
-const WEB_DFU_ENABLED = false;
-const FIRMWARE_UPGRADE_NOTICE = '固件升级开发中，暂未开放。';
 const LEGACY_PAGE_URL = 'legacy/index.html';
 
 const EpdCmd = {
@@ -1460,7 +1458,7 @@ function updateButtonStatus(forceDisabled = false) {
   const clock = document.getElementById('legacyclockbutton');
   if (clock) clock.disabled = !!status;
   const dfu = document.getElementById('openDfuPageButton');
-  if (dfu) dfu.disabled = !WEB_DFU_ENABLED || !!(forceDisabled || isConnecting || DeviceOperations.current);
+  if (dfu) dfu.disabled = !!(forceDisabled || isConnecting || DeviceOperations.current);
   for (const button of document.querySelectorAll('[data-device-operation]')) button.disabled = !!status;
   for (const button of document.querySelectorAll('[data-device-capability]'))
     button.disabled = !!status || !deviceSupports(Number(button.dataset.deviceCapability));
@@ -1540,10 +1538,6 @@ function disconnect() {
 }
 
 async function openDfuPage() {
-  if (!WEB_DFU_ENABLED) {
-    showToast(FIRMWARE_UPGRADE_NOTICE, 3600);
-    return false;
-  }
   if (isConnecting || DeviceOperations.current || document.getElementById('openDfuPageButton')?.disabled) {
     showToast('设备操作进行中，请等待完成后再进入固件升级。', 3600);
     return false;
@@ -1569,26 +1563,24 @@ function showLegacyFirmwareDialog(version) {
 }
 
 async function navigateToDevicePage(page, device = bleDevice) {
-  if (page === 'dfu.html' && !WEB_DFU_ENABLED) {
-    showToast(FIRMWARE_UPGRADE_NOTICE, 3600);
-    return false;
-  }
   if (page === LEGACY_PAGE_URL) {
     if (device !== bleDevice) throw new Error('设备已变化，已取消页面跳转');
     window.location.href = page;
     return true;
   }
+  const connectedDevice = device?.gatt?.connected ? device : null;
   const handoff = {
     source: 'index',
     fromUrl: window.location.pathname,
     createdAt: Date.now(),
-    hadConnectedDevice: !!device?.gatt?.connected,
-    deviceName: device?.name || '',
+    hadConnectedDevice: !!connectedDevice,
+    deviceName: connectedDevice?.name || '',
+    deviceId: connectedDevice?.id || '',
     disconnectedBeforeNavigate: false
   };
 
   try {
-    if (device?.gatt?.connected) {
+    if (connectedDevice) {
       internalDisconnectInProgress = true;
       internalDisconnectSuppressUntil = Date.now() + 4000;
       device.gatt.disconnect();
@@ -2349,10 +2341,9 @@ async function connect() {
     ensureConnected();
     if (appVersion < NEW_WEB_MIN_FIRMWARE_VERSION) {
       const action = await showLegacyFirmwareDialog(appVersion);
-      if (action === 'upgrade' && !WEB_DFU_ENABLED) showToast(FIRMWARE_UPGRADE_NOTICE, 3600);
-      const page = action === 'legacy' ? LEGACY_PAGE_URL : action === 'upgrade' && WEB_DFU_ENABLED ? 'dfu.html' : null;
+      const page = action === 'legacy' ? LEGACY_PAGE_URL : action === 'upgrade' ? 'dfu.html' : null;
       await navigateToDevicePage(page, targetDevice);
-      if (!page) addLog('已取消连接，请使用旧版网页；固件升级功能开发中。');
+      if (!page) addLog('已取消连接。');
       return;
     }
 

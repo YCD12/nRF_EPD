@@ -11,32 +11,15 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-  <title>固件升级开发中 · EPD 控制台</title>
+  <title>固件升级 · EPD 控制台</title>
   <link rel="shortcut icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="css/main.css?v=20261124b">
+  <link rel="stylesheet" href="css/main.css?v=20261125a">
 </head>
 
 <body>
-  <main class="main dfu-page">
+  <main id="dfuWorkbench" class="main dfu-page">
     <header class="page-header">
       <div>
-        <div class="page-kicker">EPD CONTROL</div>
-        <h1>固件升级</h1>
-        <p class="page-subtitle">固件升级开发中，暂未开放。</p>
-      </div>
-    </header>
-    <section class="section" aria-labelledby="dfuUnavailableHeading">
-      <h2 id="dfuUnavailableHeading">固件升级开发中，暂未开放</h2>
-      <p class="section-note">请返回主界面继续使用设备控制功能。</p>
-      <a id="dfuUnavailableBackLink" href="index.html">返回主界面</a>
-    </section>
-  </main>
-
-  <!-- Retain the upgrade workbench for a future release. -->
-  <main id="dfuDisabledWorkbench" class="main dfu-page" hidden inert aria-hidden="true">
-    <header class="page-header">
-      <div>
-        <div class="page-kicker">EPD CONTROL / NORDIC DFU</div>
         <h1>固件升级</h1>
         <p class="page-subtitle">选择固件、连接设备，按步骤完成蓝牙升级。</p>
       </div>
@@ -50,21 +33,18 @@
       <div class="section-heading">
         <div>
           <h2 id="dfuFlowHeading">升级工作台</h2>
-          <p class="section-note">先执行环境自检，再准备 Nordic Secure DFU 固件包。</p>
+          <p class="section-note">适用于本项目的 nRF52811 墨水屏。升级期间请保持设备供电。</p>
         </div>
         <button id="dfuSelfCheckButton" type="button" class="secondary">环境自检</button>
       </div>
-      <div class="device-info">
-        <b>当前流程</b><span id="dfuModeBadge" class="device-badge">默认流程</span>
-      </div>
-      <p id="dfuModeHint" class="dfu-hint"></p>
+      <p id="dfuEntryNotice" class="dfu-hint" hidden></p>
 
       <div class="dfu-steps-cards">
         <article class="dfu-step-card" id="stepCardPkg" aria-labelledby="dfuPackageHeading">
           <div class="step-badge step-pill">01</div>
           <div class="step-body">
             <h3 id="dfuPackageHeading">选择固件包</h3>
-            <p id="dfuPackageHint" class="step-desc">选择已打包的 Nordic Secure DFU 文件（.zip）。</p>
+            <p id="dfuPackageHint" class="step-desc">选择当前工程生成的 Nordic Secure DFU 升级包（.zip）。应用包需带有屏型和 Full / Lite 产品标识。</p>
             <div class="step-action">
               <label class="field-label" for="dfuPackageFile">本地固件文件</label>
               <input type="file" id="dfuPackageFile" accept=".zip" aria-describedby="dfuPackageHint">
@@ -75,27 +55,44 @@
         <article class="dfu-step-card" id="stepCardSwitch" aria-labelledby="dfuSwitchHeading">
           <div class="step-badge step-pill">02</div>
           <div class="step-body">
-            <div class="dfu-step-heading">
-              <h3 id="dfuSwitchHeading">进入升级模式</h3>
-              <span class="device-badge">可选</span>
-            </div>
-            <p class="step-desc">连接正常运行的设备，将它重启到 DfuTarg。设备已处于 DfuTarg 时，可直接进入下一步。</p>
+            <h3 id="dfuSwitchHeading">选择墨水屏</h3>
+            <p class="step-desc">选择平时连接的墨水屏。设备型号与固件包匹配后，网页会尝试设置专用蓝牙名称并让它重启。</p>
             <div class="step-action">
-              <button id="dfuSwitchModeButton" type="button" class="secondary">连接并进入 DFU 模式</button>
+              <button id="dfuSwitchModeButton" type="button" class="primary" disabled>选择墨水屏并切换</button>
             </div>
+            <details class="help-details">
+              <summary>旧设备切换失败</summary>
+              <p class="step-desc">若设置临时蓝牙名称时反复断开，可跳过设置，直接切到升级模式。</p>
+              <button id="dfuCompatSwitchButton" type="button" class="secondary" disabled>使用兼容方式切换</button>
+            </details>
           </div>
         </article>
 
         <article class="dfu-step-card" id="stepCardUpgrade" aria-labelledby="dfuUpgradeHeading">
           <div class="step-badge step-pill">03</div>
           <div class="step-body">
-            <h3 id="dfuUpgradeHeading">连接设备并升级</h3>
-            <p class="step-desc">按弹窗选择升级目标（通常为 DfuTarg）。连接后自动传输固件；升级过程中请保持设备供电。</p>
+            <h3 id="dfuUpgradeHeading">选择升级设备并写入</h3>
+            <p id="dfuPickHint" class="step-desc" aria-live="polite">切换完成后，点击下方按钮重新授权蓝牙设备。</p>
+            <p id="dfuTargetRow" class="dfu-target-row" hidden>本次升级名称 <strong id="dfuTargetName"></strong></p>
             <div class="step-action">
-              <button id="dfuStartButton" type="button" class="primary">选择设备并升级</button>
-              <button id="dfuManualPickButton" type="button" class="secondary" style="display:none;">手动选择 DFU 设备并继续</button>
-              <button id="dfuAbandonSessionButton" type="button" class="secondary" disabled>放弃当前会话</button>
-              <button id="dfuResetModeButton" type="button" class="secondary" disabled>恢复默认流程</button>
+              <button id="dfuStartButton" type="button" class="primary" aria-describedby="dfuPickHint dfuTargetRow" disabled>选择升级设备</button>
+              <button id="dfuAbandonSessionButton" type="button" class="secondary" hidden>放弃会话</button>
+            </div>
+            <details id="dfuRecovery" class="help-details">
+              <summary>设备已在升级模式，或找不到临时名称</summary>
+              <p id="dfuRecoveryHint" class="step-desc">有些设备仍广播为 DfuTarg。请让附近只留目标设备处于升级模式，核对实物型号后再确认。若目标已恢复正常广播，请回第 2 步。</p>
+              <button id="dfuManualPickButton" type="button" class="secondary" disabled>查找 DfuTarg</button>
+            </details>
+          </div>
+        </article>
+
+        <article class="dfu-step-card" id="stepCardVerify" aria-labelledby="dfuVerifyHeading">
+          <div class="step-badge step-pill">04</div>
+          <div class="step-body">
+            <h3 id="dfuVerifyHeading">确认设备重启</h3>
+            <p class="step-desc">按临时名称完成升级后，可在此重连原设备。使用 DfuTarg 恢复时，请在主界面连接实际升级的设备并核对版本。</p>
+            <div class="step-action">
+              <button id="dfuVerifyButton" type="button" class="secondary" disabled>重连并读取版本</button>
             </div>
           </div>
         </article>
@@ -114,11 +111,6 @@
       <details class="help-details">
         <summary>高级传输设置</summary>
         <div class="dfu-options-group">
-          <label class="dfu-checkbox-label" for="dfuEnableAutoFind">
-            <input type="checkbox" id="dfuEnableAutoFind" aria-describedby="dfuAutoFindHint">
-            自动识别 DFU 设备
-          </label>
-          <p id="dfuAutoFindHint" class="dfu-hint">默认关闭。unbonded DFU 重启后 MAC 地址会改变，通常无法自动识别；关闭此项可在重启后立即弹出设备选择框。</p>
           <div class="dfu-select-row">
             <label for="dfuPrnValue">PRN 流控分片</label>
             <select id="dfuPrnValue" aria-describedby="dfuPrnHint">
@@ -132,15 +124,6 @@
         </div>
       </details>
 
-      <details class="help-details">
-        <summary>连接与升级说明</summary>
-        <div class="device-info">
-          <b>进入方式</b><span id="dfuEntrySource" class="device-badge">检测中</span>
-        </div>
-        <p id="dfuEntryNotice" class="dfu-hint"></p>
-        <p id="dfuFlowGuide" class="dfu-hint">页面跳转不会继承浏览器中的 GATT 连接，所以从主界面跳到本页后，升级阶段会重新选择应用设备；切到 Bootloader 后，如果浏览器尚未持有 DfuTarg 授权，页面会提示你再次确认。</p>
-        <p class="dfu-hint">本页使用 Nordic 官方 unbonded buttonless DFU 流程。建议先执行“环境自检”，再选择固件包；设备已处于 DfuTarg 时可跳过步骤 2，直接连接并升级。</p>
-      </details>
     </section>
 
     <section class="section" aria-labelledby="dfuLogHeading">
@@ -167,13 +150,11 @@
     </section>
   </main>
 
-  <!-- Upgrade counter: the upgrade page keeps its own busuanzi page counter
-       (page_pv), independent from the console's site-wide totals. Each visit
-       to this URL is counted as one upgrade attempt. -->
+  <!-- The upgrade page keeps an independent page-view counter. -->
   <div class="main dfu-page">
     <footer class="footer">
       <div class="site-statistics" aria-label="升级统计">
-        <span id="busuanzi_container_page_pv" style="display:none;">升级次数 <strong id="busuanzi_value_page_pv">—</strong> 次</span>
+        <span id="busuanzi_container_page_pv" style="display:none;">升级页访问量 <strong id="busuanzi_value_page_pv">—</strong> 次</span>
       </div>
     </footer>
   </div>
@@ -186,7 +167,10 @@
     });
   }
   </script>
-  <script defer src="js/site_statistics.js?v=20261124b"></script>
+  <script defer src="js/console_ui.js?v=20261125a"></script>
+  <script defer src="js/dfu.js?v=20261125a"></script>
+  <script defer src="js/dfu_page.js?v=20261125a"></script>
+  <script defer src="js/site_statistics.js?v=20261125a"></script>
 </body>
 
 </html>

@@ -7,7 +7,7 @@
 - MCU 固件
 - Secure DFU Bootloader 工程
 - Web Bluetooth 控制台
-- 独立 Nordic DFU 升级页（保留实现，当前暂未开放）
+- 独立 Nordic Secure DFU 升级页
 - Windows GUI 模拟器
 - Keil 编译体积分析辅助工具
 - Nordic SDK 17.1.0
@@ -66,7 +66,7 @@ nRF_EPD/
 如果你是第一次看到这个仓库，可以把它理解成一套围绕电子价签开发的“发布可用工具箱”：
 
 - 固件侧已经集成 BLE 控制、图像传输、时钟/日历界面、低电量保护与 Buttonless DFU
-- 网页主控台可直接部署使用；网页固件升级暂未开放，DFU 页仅显示“开发中”提示
+- 网页主控台提供蓝牙控制与独立固件升级入口
 - 工程侧同时保留了应用固件工程和独立 DFU Bootloader 工程，方便完整交付
 - 调试侧提供 `emulator.exe`，可以在 Windows 本地快速预览 GUI 效果
 - 构建侧提供 `keil5_disp_size_bar.exe`，便于在 Keil 编译后快速观察程序体积占用
@@ -83,7 +83,7 @@ nRF_EPD/
 - `application.hex`
   适合已经完成 SoftDevice / Bootloader 基础环境的设备，仅更新应用固件
 - `ota.zip`
-  适合通过 Nordic Secure DFU 工具进行无线升级；`html/dfu.html` 的网页升级当前暂未开放
+  可在 `html/dfu.html` 或 Nordic Secure DFU 工具中使用
 - `full.hex`
   适合产线、首刷或全量恢复场景，通常包含 SoftDevice、Bootloader、Application、settings
 - `bootloader.hex`
@@ -150,7 +150,7 @@ nRF_EPD/
 
 项目内旧版页另有连接兼容修复：先监听再开启通知，按消息内容读取配置和设备信息，初始化失败时回到未连接状态。后续同步旧网页后，可运行 `node --test tests/test_legacy_connection_flow.cjs` 验证连接与重连流程。
 
-旧版页的固件升级入口也保持禁用，显示“开发中”；直接打开 `html/legacy/dfu.html` 仅显示开发中提示和返回旧版页链接，不加载升级脚本。
+需要升级旧固件时，可从新版主控台的兼容提示进入统一升级页。
 
 - 蓝牙连接、重连、设备过滤、日志查看
 - 屏幕驱动选择与引脚配置下发
@@ -164,18 +164,9 @@ nRF_EPD/
 - 支持多种画布尺寸、双色 / 三色 / 四色 / 六色模式
 - 六色模式目前用于预览和数组导出，当前固件不支持六色传图
 
-### 4. 独立 DFU 页（暂未开放）
+### 4. 独立 DFU 页
 
-页面入口：`html/dfu.html`。当前只显示“固件升级开发中，暂未开放”和返回主界面的入口，不加载升级脚本，不连接升级设备、切换 Bootloader 或选择/传输固件包。主页升级入口也已禁用。
-
-以下升级工作台与底层实现保留，待开放：
-
-- 独立于主页连接状态，避免日常控制和升级流程互相干扰
-- 按 Nordic `unbonded buttonless DFU` 流程引导升级
-- 支持 Nordic `nRF Secure DFU` 的 `.zip` 固件包
-- 支持自动切换到 Bootloader
-- 支持自动查找或手动选择 `DfuTarg`
-- 支持环境自检、升级会话恢复、手动继续和会话放弃
+新版主控台的「固件升级」打开 `html/dfu.html`。准备与设备匹配的 Nordic Secure DFU ZIP，在支持 Web Bluetooth 的浏览器中按 [升级步骤](#dfu-升级说明) 操作。
 
 ### 5. 本地模拟器
 
@@ -275,7 +266,7 @@ nRF_EPD/
 3. 如需完整 OTA 链路，再打开 `Keil/DFU-nRF52.uvprojx` 了解 Bootloader 工程。
 4. 需要看界面时，用 `Makefile.win32` 编译 `emulator.exe`。
 5. 需要日常控制设备时，打开 `html/index.html` 对应网页。
-6. 网页固件升级当前暂未开放；需要更新设备时，参考下文“固件编译与刷机”。
+6. 需要 OTA 时，在新版主控台打开固件升级页，选择设备匹配的已签名 ZIP。
 7. 需要查命令和通知格式时，查看 [docs/ble-protocol.md](docs/ble-protocol.md)。
 
 ## 固件编译与刷机
@@ -538,20 +529,19 @@ flowchart TD
     F --> G[打开 html/index.html 连接测试]
 ```
 
-### 2. 生成 OTA 包与保留的网页升级流程（待开放）
-
-OTA 包生成工具可正常使用。下图保留网页升级实现的流程说明，当前网页固件升级暂未开放，直接访问 `html/dfu.html` 只会看到开发中提示。
+### 2. 生成 OTA 包与网页升级
 
 ```mermaid
 flowchart TD
-    A[编译应用固件] --> B[显式指定新旧 DFU 版本]
-    B --> C[发布工具生成并审计 ota.zip / settings.hex / full.hex]
-    C -->|保留流程，待开放| D[打开 html/dfu.html]
-    D --> E[选择应用设备]
-    E --> F[切换到 Bootloader]
-    F --> G[自动查找或手动选择 DfuTarg]
-    G --> H[上传 nRF Secure DFU zip]
-    H --> I[完成升级]
+    A[编译应用固件] --> B[指定已部署和待发布的 DFU 版本]
+    B --> C[发布工具生成并审计 OTA ZIP]
+    C --> D[在固件升级页选择 ZIP]
+    D --> E[选择应用设备并切换]
+    E --> F[按临时名称在蓝牙列表授权]
+    E --> G[兼容模式下确认 DfuTarg]
+    F --> H[校验 DFU 服务并写入]
+    G --> H
+    H --> I[设备重启后读取应用版本]
 ```
 
 ## 模拟器编译
@@ -611,28 +601,18 @@ make -f Makefile.win32
 - `https://`
 - `http://localhost`
 
-项目已内置设备连接兼容提示。低于 `0x21` 优先使用旧版网页；当前网页固件升级暂未开放，主页升级入口已禁用，独立 DFU 页只显示开发中提示。
+主控台遇到低于 `0x21` 的应用协议版本时，会提供旧版网页和固件升级入口。
 
 ## DFU 升级说明
 
-入口：`html/dfu.html`，当前仅显示“固件升级开发中，暂未开放”和返回主界面的入口。升级工作台隐藏且不可交互，升级脚本不加载，不触发蓝牙、Bootloader 切换或固件包传输。固件侧 DFU 能力及 OTA 包生成工具保持不变。
+在支持 Web Bluetooth 的 Chrome 等浏览器中，通过 HTTPS 或 `http://localhost` 打开新版主控台。点击「固件升级」，也可直接打开 `html/dfu.html`。
 
-保留实现的流程要点（待开放）：
+1. **选择包。** 使用对应屏型和 Full / Lite 配置的已签名 Nordic Secure DFU `*-ota.zip`。网页预检 56 KiB 应用区并显示包内 DFU 版本与适用型号。应用包须带有镜像内产品标识，旧包缺少标识时请用当前工程重编译并打包。签名、硬件版本、SoftDevice 与升级版本仍由设备 Bootloader 校验。
+2. **选择墨水屏并切换。** 在浏览器的蓝牙列表中确认正常运行的墨水屏。网页读取设备能力位，核对固件包型号后设置本次专用的 `EPD-DFU-XXXXXXXX` 广播名并请求重启。旧设备只上报版本时，请按页面提示核对实物型号。
+3. **选择升级设备。** 再点一次网页上的按钮，在浏览器列表中选择本次临时名称。设备确认临时名称后，会话只接受这个名称。旧设备若使用 `DfuTarg`，或设备已在升级模式，可按兼容或恢复入口操作。先让附近只留目标设备处于升级模式，再核对实物型号并确认。网页校验控制及数据特征后开始写入。传输中断后可重连已选 Bootloader，使用同一包按偏移和 CRC 继续。
+4. **确认重启。** 按临时名称完成升级后，点击「重连并读取版本」确认原应用设备恢复运行。使用 `DfuTarg` 恢复时，网页显示所选 Bootloader 的写入结果，请在主界面连接实际升级的设备查看版本。
 
-1. 选择 `nRF Secure DFU` 固件包 `.zip`
-2. 选择应用设备
-3. 发送 Buttonless 命令切换到 Bootloader
-4. 自动查找或手动选择 `DfuTarg`
-5. 完成升级
-
-保留实现还包括（当前未开放）：
-
-- 环境自检
-- 手动选择 `DfuTarg` 时显示全部蓝牙设备，并在选择后尽量校验，正式连接时再次确认是否为 DFU Bootloader
-- 多镜像升级过程中的手动继续
-- 可恢复会话保护
-- 放弃当前会话
-- 从手动 `DfuTarg` 模式恢复到默认流程
+历史现场记录中有设备的 Bootloader 应用升级计数是 `0xAA`，应用为 `0x21`。出包时用现场升级计数确定 `DFU_APPLICATION_VERSION`，避免降级被拒绝。详见 [现场记录](docs/lite-p1-progress-20261111.md) 和 [流程设计记录](AiCoding/20260611_dfu_flow_analysis.md#2026-11-23-分步授权与设备识别)。
 
 ## 协议与低电量行为
 
@@ -671,7 +651,7 @@ BLE 协议详情见 [docs/ble-protocol.md](docs/ble-protocol.md)。
 
 ### 2.1 当前哪些内容是“已经支持”，哪些是“后续预留”？
 
-- 已支持：`nRF52811` 主线工程、应用固件、DFU Bootloader、网页控制台；独立 DFU 网页升级暂未开放，保留实现
+- 已支持：`nRF52811` 主线工程、应用固件、DFU Bootloader、网页控制台与独立 DFU 升级页
 - 主线验证中：`UC8179 / 7.5寸 / 800x480 / 三色` 这一组当前默认配置
 - 预留适配项：网页工具里仍保留的其他屏幕尺寸、驱动和颜色模式，后续可逐步接入固件主线
 
@@ -688,7 +668,7 @@ BLE 连接、真实墨水屏刷新、电源与低电量行为，仍然需要在�
 ### 5. 网页端为什么建议分成主页和独立 DFU 页？
 
 因为日常控制连接和升级连接属于两条不同流程。  
-保留的 DFU 实现拆到 `html/dfu.html`，用于避免主页的 BLE 连接状态影响升级稳定性；当前网页升级暂未开放，该页仅显示开发中提示。
+独立升级页管理固件包、两次蓝牙授权和续传会话。主页跳转前交接原设备标识并释放 GATT 连接。
 
 ### 6. Web 页面为什么要用 `https://` 或 `localhost` 打开？
 

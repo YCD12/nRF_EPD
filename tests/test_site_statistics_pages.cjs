@@ -26,13 +26,13 @@ test('console footer shows site totals without the low-contrast opacity', () => 
   assert.equal(INDEX.includes('busuanzi_container_page_pv'), false);
 });
 
-test('upgrade page counts upgrades independently with busuanzi page_pv', () => {
+test('upgrade page counts page views independently with busuanzi page_pv', () => {
   const scripts = [...DFU.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(m => m[1]);
   assert.equal(scripts.filter(src => src.startsWith('js/site_statistics.js')).length, 1);
   assert.match(DFU, /<script defer src="js\/site_statistics\.js\?v=[0-9a-z]+"><\/script>/);
   assert.ok(DFU.includes('id="busuanzi_container_page_pv"'), 'dfu.html needs a page_pv container');
   assert.ok(DFU.includes('id="busuanzi_value_page_pv"'), 'dfu.html needs a page_pv value span');
-  assert.match(DFU, /升级次数/);
+  assert.match(DFU, /升级页访问量/);
   // Independent counter: no site-wide totals on the upgrade page.
   for (const id of ['site_pv', 'site_uv']) {
     assert.equal(DFU.includes(`busuanzi_container_${id}`), false, `dfu.html must not show ${id}`);
@@ -40,16 +40,16 @@ test('upgrade page counts upgrades independently with busuanzi page_pv', () => {
   }
 });
 
-test('upgrade counter lives outside the disabled workbench and is declared once', () => {
+test('upgrade counter lives outside the workbench and is declared once', () => {
   assert.equal((DFU.match(/id="busuanzi_container_page_pv"/g) || []).length, 1);
-  const start = DFU.indexOf('id="dfuDisabledWorkbench"');
-  assert.ok(start > 0, 'retired upgrade workbench markup missing');
+  const start = DFU.indexOf('id="dfuWorkbench"');
+  assert.ok(start > 0, 'upgrade workbench markup missing');
   const end = DFU.indexOf('</main>', start);
-  assert.ok(end > start, 'retired upgrade workbench closing tag missing');
+  assert.ok(end > start, 'upgrade workbench closing tag missing');
   assert.equal(/busuanzi_/.test(DFU.slice(start, end)), false,
-    'statistics markup must stay outside the hidden workbench');
+    'statistics markup must stay outside the workbench');
   const footer = DFU.indexOf('<footer class="footer">', end);
-  assert.ok(footer > end, 'statistics footer must follow the disabled workbench');
+  assert.ok(footer > end, 'statistics footer must follow the workbench');
   assert.ok(DFU.indexOf('id="busuanzi_container_page_pv"', footer) > footer);
 });
 

@@ -870,21 +870,16 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
     ble_uuid_t ble_uuid = {0};
     ble_uuid128_t base_uuid = BLE_UUID_EPD_SVC_BASE;
     ble_add_char_params_t add_char_params;
-    /* 4 B identity: [APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI].
-     * Legacy web reads getUint8(0) only; new web (P4) uses PROTO_GEN+caps.
-     * For 4.2, the tag lets the packager read these same bytes from the HEX. */
+    /* The tag stays in the signed application image. Only the four identity
+     * bytes are exposed via BLE: [APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI]. */
     static const struct {
-#if defined(EPD_PROFILE_SSD1619_420)
         uint8_t tag[8];
-#endif
         uint8_t app_version[EPD_VERSION_CHAR_LEN];
-    } identity
-#if defined(EPD_PROFILE_SSD1619_420)
-        __attribute__((used))
-#endif
-        = {
+    } identity __attribute__((used)) = {
 #if defined(EPD_PROFILE_SSD1619_420)
         .tag = "EPD420ID",
+#else
+        .tag = "EPD750ID",
 #endif
         .app_version = {
             (uint8_t)APP_VERSION,

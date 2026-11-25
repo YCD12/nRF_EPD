@@ -4,18 +4,15 @@
   const CONTROL_UUID = '8ec90001-f315-4f60-9fb8-838830daea50';
   const PACKET_UUID = '8ec90002-f315-4f60-9fb8-838830daea50';
   const BUTTON_UUID = '8ec90003-f315-4f60-9fb8-838830daea50';
+  const EPD_VERSION_UUID = '62750003-d828-918d-fb46-b6c11c675aec';
   const EPD_APP_SERVICE_UUID = '62750001-d828-918d-fb46-b6c11c675aec';
   const DFU_SERVICE_UUID = 0xFE59;
   const LITTLE_ENDIAN = true;
   const DEFAULT_PACKET_SIZE = 20;
-  const INITIAL_DFU_DISCOVERY_TIMEOUT_MS = 8000;
-  const NEXT_STAGE_DISCOVERY_TIMEOUT_MS = 12000;
-  const DFU_REBOOT_SETTLE_MS = 2000;
   const DFU_RESPONSE_TIMEOUT_MS = 10000;
   const CONNECT_TIMEOUT_MS = 5000;
   const SERVICE_TIMEOUT_MS = 6000;
   const CHARS_TIMEOUT_MS = 5000;
-  const DFU_SERVICE_DISCOVERY_RETRY_MS = 900;
   const DFU_OBJECT_EXECUTE_SETTLE_MS = 180;
   const APP_FLASH_START_ADDR = 0x19000;
   const APP_FLASH_SIZE_BYTES = 0xE000;
@@ -23,18 +20,17 @@
   // This is only a heuristic for combo-package precheck and should be kept
   // aligned with the linker/bootloader layout when the project changes.
   const DFU_APP_CACHE_ESTIMATE_BYTES = 0xE000;
-  const AUTO_FIND_RETRY_INTERVAL_MS = 2500;
-  const MANUAL_PICK_REQUIRED_ERROR = 'DFU_MANUAL_PICK_REQUIRED';
-  const MANUAL_DFU_MODE_REQUIRED_ERROR = 'DFU_MANUAL_MODE_REQUIRED';
-  const DFU_BOOTLOADER_PICK_CANCELLED_ERROR = 'DFU_BOOTLOADER_PICK_CANCELLED';
-  const DFU_BOOTLOADER_VALIDATION_ERROR = 'DFU_BOOTLOADER_VALIDATION_ERROR';
   const DFU_APP_FILTERS = [
     { services: [EPD_APP_SERVICE_UUID] },
     { namePrefix: 'NRF_EPD' }
   ];
+  const PROFILE_420 = '4.2 寸 SSD1619 Lite';
+  const PRODUCT_LITE = 1;
+  const LITE_PERSONAL_TODO = (1 << 8) | (1 << 3);
 
   const OP = {
     BUTTON_COMMAND: [0x01],
+    BUTTON_SET_NAME: 0x02,
     SET_PRN: [0x02],
     CREATE_COMMAND: [0x01, 0x01],
     CREATE_DATA: [0x01, 0x02],
@@ -42,8 +38,8 @@
     EXECUTE: [0x04],
     SELECT_COMMAND: [0x06, 0x01],
     SELECT_DATA: [0x06, 0x02],
-    GET_MTU: [0x07],
-    RESPONSE: [0x60, 0x20]
+    RESPONSE: 0x60,
+    BUTTON_RESPONSE: 0x20
   };
 
   const RESPONSE_MSG = {
@@ -80,42 +76,38 @@
   let packageLoadGeneration = 0;
   let dfuBusy = false;
   let pendingManualSession = null;
-  let packageVersionHint = null;
-  let manualBootloaderEntryRequired = true;
+  let packageReady = false;
+  let appHandoff = null;
+  let verificationDevice = null;
+  const pendingNames = new Map();
 
   function getDfuPageState() {
     return {
-      busy: !!dfuBusy,
+      busy: dfuBusy,
+      packageReady,
       hasPendingSession: !!pendingManualSession,
-      manualBootloaderEntryRequired: !!manualBootloaderEntryRequired
+      applicationName: pendingManualSession?.appDevice?.name || appHandoff?.deviceName || '',
+      expectedName: pendingManualSession?.expectedName || '',
+      bootloaderName: pendingManualSession?.device?.name || '',
+      hasBootloader: !!pendingManualSession?.device,
+      nameConfirmed: !!pendingManualSession?.nameConfirmed,
+      canVerify: !!verificationDevice
     };
   }
 
   function getDfuOptions() {
-    const enableAutoFindEl = document.getElementById('dfuEnableAutoFind');
-    const prnValueEl = document.getElementById('dfuPrnValue');
-    return {
-      enableAutoFind: enableAutoFindEl ? !!enableAutoFindEl.checked : true,
-      prn: prnValueEl ? parseInt(prnValueEl.value, 10) : 0
-    };
+    const prn = document.getElementById('dfuPrnValue');
+    return { prn: prn ? Number(prn.value) : 12 };
   }
 
   function notifyDfuPageStateChange() {
     const fileEl = document.getElementById('dfuPackageFile');
     if (fileEl) fileEl.disabled = !!(dfuBusy || pendingManualSession);
-    if (typeof window.onDfuPageStateChange !== 'function') return;
-    try {
-      window.onDfuPageStateChange(getDfuPageState());
-    } catch (_) { }
+    window.onDfuPageStateChange?.(getDfuPageState());
   }
 
   function setPendingManualSession(session) {
-    pendingManualSession = session || null;
-    notifyDfuPageStateChange();
-  }
-
-  function setManualBootloaderEntryRequired(required) {
-    manualBootloaderEntryRequired = !!required;
+    pendingManualSession = session;
     notifyDfuPageStateChange();
   }
 
@@ -124,11 +116,6 @@
     if (typeof err === 'string') return err;
     if (err.message) return err.message;
     return String(err);
-  }
-
-  function isUserGestureError(err) {
-    const msg = getErrorMessage(err);
-    return /gesture|user activation|must be handling a user gesture|NotAllowedError/i.test(msg);
   }
 
   function isPickerCancelled(err) {
@@ -150,18 +137,16 @@
     statusEl.classList.toggle('error', !!isError);
   }
 
-  function setDfuRetryInfo(text, isError) {
+  function setDfuRetryInfo(text) {
     const el = document.getElementById('dfuRetryInfo');
     if (!el) return;
     if (!text) {
       el.style.display = 'none';
       el.textContent = '';
-      el.classList.remove('error');
       return;
     }
     el.style.display = 'block';
     el.textContent = text;
-    el.classList.toggle('error', !!isError);
   }
 
   function setDfuPrecheck(text, warn = false) {
@@ -190,21 +175,13 @@
     return `${v} B`;
   }
 
-  function readCurrentDeviceVersion() {
-    try {
-      if (typeof appVersion !== 'undefined' && Number.isFinite(appVersion)) {
-        return Number(appVersion);
-      }
-    } catch (_) { }
-    return null;
-  }
-
   function parseVarint(u8, start) {
     let value = 0;
     let shift = 0;
     let i = start;
     while (i < u8.length) {
       const b = u8[i++];
+      if (shift === 28 && b > 0x0f) break;
       value |= (b & 0x7f) << shift;
       if ((b & 0x80) === 0) {
         return { value: value >>> 0, next: i };
@@ -215,66 +192,99 @@
     return null;
   }
 
-  function collectField3Varints(u8, depth = 0, out = []) {
-    if (!u8 || !u8.length || depth > 5) return out;
-    let i = 0;
-    while (i < u8.length) {
-      const keyRes = parseVarint(u8, i);
-      if (!keyRes) break;
-      i = keyRes.next;
-      const key = keyRes.value;
-      const fieldNum = key >>> 3;
-      const wire = key & 0x07;
-      if (wire === 0) {
-        const v = parseVarint(u8, i);
-        if (!v) break;
-        if (fieldNum === 3) out.push(v.value >>> 0);
-        i = v.next;
-      } else if (wire === 1) {
-        i += 8;
-      } else if (wire === 2) {
-        const lenRes = parseVarint(u8, i);
-        if (!lenRes) break;
-        i = lenRes.next;
-        const len = lenRes.value >>> 0;
-        if (i + len > u8.length) break;
-        const chunk = u8.slice(i, i + len);
-        if (len > 0 && len <= 96) {
-          collectField3Varints(chunk, depth + 1, out);
+  function readProtoField(bytes, field, wireType) {
+    for (let offset = 0; offset < bytes.length;) {
+      const key = parseVarint(bytes, offset);
+      if (!key) return null;
+      offset = key.next;
+      const wire = key.value & 7;
+      if (wire === 0 || wire === 2) {
+        const value = parseVarint(bytes, offset);
+        if (!value) return null;
+        offset = value.next;
+        if (wire === 2 && value.value > bytes.length - offset) return null;
+        if ((key.value >>> 3) === field && wire === wireType) {
+          return wire === 0 ? value.value : bytes.subarray(offset, offset + value.value);
         }
-        i += len;
-      } else if (wire === 5) {
-        i += 4;
+        if (wire === 2) offset += value.value;
+      } else if (wire === 1 || wire === 5) {
+        offset += wire === 1 ? 8 : 4;
       } else {
-        break;
+        return null;
       }
     }
-    return out;
+    return null;
   }
 
-  function estimatePackageVersion(initData) {
-    if (!initData) return null;
-    try {
-      const u8 = new Uint8Array(initData);
-      const vars = collectField3Varints(u8, 0, []);
-      const candidates = vars.filter(v => v > 0 && v < 0x100000);
-      if (!candidates.length) return null;
-      return Math.max(...candidates);
-    } catch (_) {
-      return null;
+  function readPackageVersion(initData) {
+    // SDK dfu-cc.proto: Packet → SignedCommand → Command → InitCommand.fw_version.
+    const signed = readProtoField(new Uint8Array(initData), 2, 2);
+    const command = signed && readProtoField(signed, 1, 2);
+    const init = command && readProtoField(command, 2, 2);
+    return init ? readProtoField(init, 1, 0) : null;
+  }
+
+  function applicationProfile(identity) {
+    if (identity.byteLength < 4 || identity.getUint8(1) !== 1) return null;
+    const capabilities = identity.getUint16(2, true);
+    const product = capabilities >>> 14;
+    if (product === 0) return '7.5 寸 UC8179 Full';
+    if (product !== PRODUCT_LITE) return null;
+    return (capabilities & LITE_PERSONAL_TODO) === LITE_PERSONAL_TODO
+      ? PROFILE_420 : '7.5 寸 UC8179 Lite';
+  }
+
+  function readPackageProfile(image) {
+    // These ASCII tags precede the actual BLE identity in the signed BIN.
+    const contents = new TextDecoder('latin1').decode(image.imageData);
+    const tag420 = 'EPD420ID';
+    const tag750 = 'EPD750ID';
+    const position420 = contents.indexOf(tag420);
+    const position750 = contents.indexOf(tag750);
+    if (position420 < 0 && position750 < 0) {
+      throw new Error('应用镜像缺少产品标识，请选用当前工程重新构建的 OTA 包');
     }
+    const tag = position420 >= 0 ? tag420 : tag750;
+    const position = Math.max(position420, position750);
+    const offset = position + tag.length;
+    if ((position420 >= 0 && position750 >= 0) || contents.includes(tag, position + 1) ||
+        offset + 4 > image.imageData.byteLength) {
+      throw new Error('固件包的产品标识不完整或重复');
+    }
+    const profile = applicationProfile(new DataView(image.imageData, offset, 4));
+    if (!profile || (profile === PROFILE_420) !== (tag === tag420)) {
+      throw new Error('固件包的产品标识与能力位不一致');
+    }
+    return profile;
   }
 
-  function updateVersionPrecheck(baseImage, appImage) {
-    const current = readCurrentDeviceVersion();
-    const source = appImage || baseImage;
-    const pkg = source ? estimatePackageVersion(source.initData) : packageVersionHint;
-    if (source) packageVersionHint = pkg;
-    const currentText = current == null ? '设备版本: 当前页未读取（仅校验包版本）' : `设备版本: ${formatVersionValue(current)}`;
-    const pkgText = pkg == null ? '包内应用版本: 未解析' : `包内应用版本(推测): ${formatVersionValue(pkg)}`;
-    let downgradeWarn = false;
+  async function readApplicationIdentity(server) {
+    const service = await withTimeout(server.getPrimaryService(EPD_APP_SERVICE_UUID), SERVICE_TIMEOUT_MS, '未发现墨水屏应用服务');
+    const characteristic = await withTimeout(service.getCharacteristic(EPD_VERSION_UUID), CHARS_TIMEOUT_MS, '未发现应用版本特征');
+    const value = await withTimeout(characteristic.readValue(), CHARS_TIMEOUT_MS, '读取应用版本超时');
+    if (!value.byteLength) throw new Error('设备返回的应用版本为空');
+    return value;
+  }
+
+  function confirmApplicationTarget(device, identity) {
+    const packageProfile = dfuPackage.profile;
+    const deviceProfile = applicationProfile(identity);
+    if (packageProfile && deviceProfile) {
+      if (packageProfile !== deviceProfile) {
+        throw new Error(`固件包与设备型号不匹配。固件包为 ${packageProfile}，设备为 ${deviceProfile}`);
+      }
+      return true;
+    }
+    const name = device.name || '已选墨水屏';
+    const packageDescription = packageProfile || '基础固件包（没有应用型号）';
+    return window.confirm(`设备 ${name}（${deviceProfile || '型号未上报'}），固件包 ${packageDescription}。网页无法自动核对型号，请确认这台设备与固件包匹配再继续。`);
+  }
+
+  function updateVersionPrecheck(baseImage, appImage, profile) {
+    const pkg = appImage ? readPackageVersion(appImage.initData) : null;
+    const pkgText = appImage ? `包内 DFU 应用版本: ${formatVersionValue(pkg)}` : '基础固件升级包';
+    const profileText = profile ? ` | 适用型号: ${profile}` : '';
     let capacityWarn = false;
-    let downgradeText = '';
     let sizeError = '';
     let sizeText = '';
     let capacityHint = '';
@@ -295,63 +305,8 @@
         capacityHint += ` | 提示: 组合包是否能放下仍取决于设备当前固件实际占用，网页只能做近似预检查`;
       }
     }
-    if (current != null && pkg != null && pkg < current) {
-      downgradeWarn = true;
-      downgradeText = ' | 预警: 包版本低于设备版本，可能被Bootloader拒绝(疑似降级)';
-    }
-    setDfuPrecheck(`${currentText} | ${pkgText}${sizeText}${capacityHint}${downgradeText}${sizeError}`, !!(downgradeWarn || capacityWarn || sizeError));
-    return { current, pkg, downgradeWarn, capacityWarn, sizeError, capacityHint };
-  }
-
-  function setManualPickVisible(visible) {
-    const btn = document.getElementById('dfuManualPickButton');
-    if (!btn) return;
-    btn.style.display = visible ? 'inline-block' : 'none';
-    if (visible) btn.disabled = false;
-  }
-
-  function ensureManualPickVisible(reason = '') {
-    const applyVisible = () => {
-      const btn = document.getElementById('dfuManualPickButton');
-      if (!btn) return;
-      btn.style.display = 'inline-block';
-      btn.hidden = false;
-      btn.disabled = false;
-      btn.classList.remove('hide');
-    };
-    applyVisible();
-    setTimeout(applyVisible, 0);
-    setTimeout(applyVisible, 300);
-    setTimeout(applyVisible, 1000);
-    const btn = document.getElementById('dfuManualPickButton');
-    if (btn) {
-      emitLog(`手动接管按钮已强制显示${reason ? ` (${reason})` : ''}，display=${btn.style.display}`);
-    }
-  }
-
-  function pulseManualPickButton() {
-    const btn = document.getElementById('dfuManualPickButton');
-    if (!btn) return;
-    btn.classList.remove('manual-pick-attention');
-    // 触发reflow，确保重复点击也能重新播放动画
-    void btn.offsetWidth;
-    btn.classList.add('manual-pick-attention');
-    setTimeout(() => {
-      btn.classList.remove('manual-pick-attention');
-    }, 3200);
-  }
-
-  function makeManualPickError(message) {
-    const err = new Error(message);
-    err.code = MANUAL_PICK_REQUIRED_ERROR;
-    return err;
-  }
-
-  function resetPendingDfuSession() {
-    setPendingManualSession(null);
-    setDfuProgress(null);
-    setManualPickVisible(false);
-    setDfuRetryInfo('');
+    setDfuPrecheck(`${pkgText}${profileText}${sizeText}${capacityHint}${sizeError}`, !!(capacityWarn || sizeError));
+    return { pkg, capacityWarn, sizeError, capacityHint };
   }
 
   function setDfuProgress(state) {
@@ -501,7 +456,7 @@
         if (!entry) continue;
         const initBytes = this.files.get(entry.dat_file);
         const imageBytes = this.files.get(entry.bin_file);
-        if (!initBytes || !imageBytes) {
+        if (!initBytes?.length || !imageBytes?.length) {
           throw new Error(`固件包缺少文件: ${entry.dat_file || ''} ${entry.bin_file || ''}`);
         }
         return {
@@ -569,17 +524,14 @@
       await new Promise(resolve => setTimeout(resolve, ms));
     }
 
-    async gattConnect(device, serviceUUID = DFU_SERVICE_UUID) {
+    async gattConnect(device, serviceUUID = DFU_SERVICE_UUID, maxAttempts = 3) {
       const safeDisconnect = () => {
         try {
-          if (device && device.gatt && device.gatt.connected) {
-            device.gatt.disconnect();
-          }
+          device.gatt.disconnect();
         } catch (_) { }
       };
 
       let lastErr = null;
-      const maxAttempts = 5;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           const server = device.gatt.connected
@@ -617,73 +569,16 @@
       throw lastErr || new Error('Unable to find DFU service');
     }
 
-    hasDfuCharacteristics(chars, uuids) {
-      const controlChar = chars.find(c => c.uuid === uuids.control);
-      const packetChar = chars.find(c => c.uuid === uuids.packet);
-      return !!(controlChar && packetChar);
-    }
-
-    async tryConnectAsDfu(device, uuids) {
-      if (!device || !device.gatt) return false;
-      const safeDisconnect = () => {
-        try {
-          if (device.gatt && device.gatt.connected) {
-            device.gatt.disconnect();
-          }
-        } catch (_) { }
-      };
-      try {
-        const chars = await this.gattConnect(device, uuids.service);
-        if (this.hasDfuCharacteristics(chars, uuids)) {
-          this.log(`auto-found DFU target: ${device.name || 'Unknown Device'}`);
-          return true;
-        }
-        safeDisconnect();
-      } catch (_) {
-        safeDisconnect();
-      }
-      return false;
-    }
-
-    async autoFindDfuTarget(preferredDevice, uuids, timeoutMs = 35000) {
-      const start = Date.now();
-      const lastTriedAt = new Map();
-      this.log('正在自动查找 DFU 设备...');
-      this.log('提示: 若设备是 unbonded buttonless DFU，切换到 Bootloader 后 MAC 地址可能会变化。根据浏览器安全策略，网页必须再次通过设备选择框授权该新设备。若您以前升级时已选择过此 DfuTarg 并授权，浏览器才可自动识别。');
-      while (Date.now() - start < timeoutMs) {
-        const candidates = [];
-        if (preferredDevice) candidates.push(preferredDevice);
-        if (this.bluetooth && typeof this.bluetooth.getDevices === 'function') {
-          try {
-            const knownDevices = await this.bluetooth.getDevices();
-            for (const dev of knownDevices) candidates.push(dev);
-          } catch (_) { }
-        }
-
-        for (const dev of candidates) {
-          if (!dev || !dev.gatt) continue;
-          const key = `${dev.id || ''}|${dev.name || ''}`;
-          const now = Date.now();
-          const prev = lastTriedAt.get(key) || 0;
-          if (now - prev < AUTO_FIND_RETRY_INTERVAL_MS) continue;
-          lastTriedAt.set(key, now);
-          if (await this.tryConnectAsDfu(dev, uuids)) return dev;
-        }
-        await this.delayPromise(600);
-      }
-      return null;
-    }
-
     handleNotification = (event) => {
       const view = event.target.value;
-      if (OP.RESPONSE.indexOf(view.getUint8(0)) < 0) {
-        throw new Error('Unrecognised control characteristic response notification');
-      }
+      if (view.byteLength < 3) return;
+      const response = view.getUint8(0);
+      if (response !== OP.RESPONSE && response !== OP.BUTTON_RESPONSE) return;
       const operation = view.getUint8(1);
 
       // CRC_GET notifications are PRNs. Object verification uses SELECT, whose
       // distinct opcode cannot be confused with a delayed packet notification.
-      if (operation === OP.CALCULATE_CHECKSUM[0]) {
+      if (response === OP.RESPONSE && operation === OP.CALCULATE_CHECKSUM[0]) {
         if (this.prnResolver) {
           const resolver = this.prnResolver;
           this.prnResolver = null;
@@ -703,14 +598,18 @@
       }
 
       const target = this.notifyFns[operation];
-      if (!target) return;
+      if (!target || (target.response != null && target.response !== response)) return;
       const result = view.getUint8(2);
       if (result === 0x01) {
         target.resolve(new DataView(view.buffer, view.byteOffset + 3, Math.max(0, view.byteLength - 3)));
       } else {
-        const err = (result === 0x0B)
-          ? `Error: ${EXTENDED_ERROR_MSG[view.getUint8(3)] || 'Unknown extended error'}`
-          : `Error: ${RESPONSE_MSG[result] || 'Unknown response error'}`;
+        const extended = result === 0x0B && view.byteLength > 3 ? view.getUint8(3) : null;
+        const err = response === OP.BUTTON_RESPONSE
+          ? `Buttonless DFU 响应 0x${result.toString(16)}`
+          : extended === 0x05
+            ? '固件包的 DFU 应用版本低于设备 Bootloader 记录的版本，请更换升级包'
+            : `Error: ${extended != null ? EXTENDED_ERROR_MSG[extended] || 'Unknown extended error'
+              : RESPONSE_MSG[result] || 'Unknown response error'}`;
         this.log(`notify: ${err}`);
         const error = new Error(err);
         error.dfuResult = result;
@@ -744,8 +643,13 @@
         this.packetSize = DEFAULT_PACKET_SIZE;
         this.forceWriteWithResponse = false;
         this.connectedDevice = null;
+        this.connectedControlChar?.removeEventListener('characteristicvaluechanged', this.handleNotification);
+        this.connectedButtonChar?.removeEventListener('characteristicvaluechanged', this.handleNotification);
         this.connectedControlChar = null;
         this.connectedButtonChar = null;
+        device.removeEventListener('gattserverdisconnected', handler);
+        this.disconnectDevice = null;
+        this.disconnectHandler = null;
       };
       this.disconnectHandler = handler;
       this.disconnectDevice = device;
@@ -783,14 +687,14 @@
     }
 
     async connect(device) {
-      this.bindDisconnectHandler(device);
       const chars = await this.gattConnect(device);
+      this.bindDisconnectHandler(device);
       this.log(`found ${chars.length} characteristic(s)`);
       this.packetChar = chars.find(c => c.uuid === PACKET_UUID);
-      if (!this.packetChar) throw new Error('Unable to find packet characteristic');
+      if (!this.packetChar) throw new Error('所选设备缺少 Nordic DFU 数据特征，请确认设备已进入升级模式');
       this.log('found packet characteristic');
       this.controlChar = chars.find(c => c.uuid === CONTROL_UUID);
-      if (!this.controlChar) throw new Error('Unable to find control characteristic');
+      if (!this.controlChar) throw new Error('所选设备缺少 Nordic DFU 控制特征，请确认设备已进入升级模式');
       this.log('found control characteristic');
       if (!this.controlChar.properties.notify && !this.controlChar.properties.indicate) {
         throw new Error('Control characteristic does not allow notifications');
@@ -803,20 +707,16 @@
     }
 
     async configureTransport() {
-      try {
-        const prnView = new DataView(new ArrayBuffer(4));
-        prnView.setUint32(0, this.prn, LITTLE_ENDIAN);
-        await this.sendControl(OP.SET_PRN, prnView.buffer);
-        this.log(`configured PRN=${this.prn}`);
-      } catch (err) {
-        this.log(`配置PRN失败，继续使用默认行为: ${getErrorMessage(err)}`);
-      }
+      const prnView = new DataView(new ArrayBuffer(2));
+      prnView.setUint16(0, this.prn, LITTLE_ENDIAN);
+      await this.sendControl(OP.SET_PRN, prnView.buffer);
+      this.log(`configured PRN=${this.prn}`);
 
       this.packetSize = DEFAULT_PACKET_SIZE;
       this.log(`使用 ${DEFAULT_PACKET_SIZE} 字节兼容分片进行传输`);
     }
 
-    sendOperation(characteristic, operation, buffer) {
+    sendOperation(characteristic, operation, buffer, response = OP.RESPONSE) {
       return new Promise((resolve, reject) => {
         let settled = false;
         let timeoutId = null;
@@ -836,6 +736,7 @@
         payload.set(operation);
         if (buffer) payload.set(new Uint8Array(buffer), operation.length);
         pending = {
+          response,
           resolve: value => finish(resolve, value),
           reject: err => finish(reject, err)
         };
@@ -843,7 +744,10 @@
         timeoutId = setTimeout(() => {
           finish(reject, new Error(`DFU response timeout (${DFU_RESPONSE_TIMEOUT_MS}ms)`));
         }, DFU_RESPONSE_TIMEOUT_MS);
-        characteristic.writeValue(payload).catch(async (e) => {
+        const write = () => typeof characteristic.writeValueWithResponse === 'function'
+          ? characteristic.writeValueWithResponse(payload)
+          : characteristic.writeValue(payload);
+        write().catch(async (e) => {
           if (settled) return;
           this.log(String(e));
           try {
@@ -851,7 +755,7 @@
             await this.delayPromise(500);
             if (settled) return;
             if (!sameConnection()) throw new Error('DFU connection changed');
-            await characteristic.writeValue(payload);
+            await write();
           } catch (retryErr) {
             finish(reject, retryErr);
           }
@@ -1065,132 +969,87 @@
       await this.transferObject(buffer, createType, maxSize, restartOffset, objectName, selectType);
     }
 
-    async requestDevice(buttonLess, filters, uuids, pickerOptions) {
-      const u = Object.assign({
-        service: DFU_SERVICE_UUID,
-        button: BUTTON_UUID,
-        control: CONTROL_UUID,
-        packet: PACKET_UUID
-      }, uuids || {});
-      const opts = Object.assign({
-        allowAllDevices: false
-      }, pickerOptions || {});
-      let useFilters = filters;
-      if (!buttonLess && !useFilters && !opts.allowAllDevices) {
-        useFilters = [{ services: [u.service] }];
-      }
-      const optionalServices = [u.service];
-      if (EPD_APP_SERVICE_UUID !== u.service) optionalServices.push(EPD_APP_SERVICE_UUID);
-      const options = { optionalServices: optionalServices };
-      if (useFilters) options.filters = useFilters;
-      else options.acceptAllDevices = true;
-      const device = await this.bluetooth.requestDevice(options);
-      if (!buttonLess) return device;
-      return this.setDfuMode(device, u);
-    }
-
-    async setDfuMode(device, uuids) {
-      this.bindDisconnectHandler(device);
-      const chars = await this.gattConnect(device, uuids.service);
-      this.log(`found ${chars.length} characteristic(s)`);
-      if (this.hasDfuCharacteristics(chars, uuids)) return device;
-      const buttonChar = chars.find(c => c.uuid === uuids.button);
-      if (!buttonChar) throw new Error('Unsupported device');
-      this.log('found buttonless characteristic');
-      if (!buttonChar.properties.notify && !buttonChar.properties.indicate) {
-        throw new Error('Buttonless characteristic does not allow notifications');
-      }
-      await buttonChar.startNotifications();
-      this.log('enabled buttonless notifications');
-      this.bindNotificationHandler(buttonChar, 'button');
-      await this.sendOperation(buttonChar, OP.BUTTON_COMMAND);
-      this.log('sent DFU mode');
-
-      // 等待应用模式断开。unbonded buttonless DFU 后续应重新发现/重新选择 DfuTarg。
-      await new Promise(resolve => {
-        let done = false;
-        const complete = () => {
-          if (done) return;
-          done = true;
-          this.notifyFns = {};
-          resolve();
-        };
-        device.addEventListener('gattserverdisconnected', complete, { once: true });
-        setTimeout(complete, 2500);
+    requestDevice(filters) {
+      return this.bluetooth.requestDevice({
+        filters,
+        optionalServices: [DFU_SERVICE_UUID, EPD_APP_SERVICE_UUID]
       });
-      return null;
     }
 
-    async switchToDfuModeOnly(device, uuids) {
-      this.bindDisconnectHandler(device);
-      let chars = null;
-      let connectedServiceName = '';
+    async switchToDfuMode(device, useTemporaryName, confirmTarget) {
+      let switching = false;
       try {
-        chars = await this.gattConnect(device, uuids.service);
-        connectedServiceName = 'DFU';
-      } catch (e) {
-        // 某些固件在应用态不暴露FE59，回退到应用服务尝试查找Buttonless特征。
-        this.log('应用态未发现DFU服务，尝试在应用服务中查找Buttonless特征');
-        chars = await this.gattConnect(device, EPD_APP_SERVICE_UUID);
-        connectedServiceName = 'APP';
-      }
+        const chars = await this.gattConnect(device);
+        this.bindDisconnectHandler(device);
+        const identity = await readApplicationIdentity(device.gatt).catch(error => {
+          throw new Error(`无法读取设备型号：${getErrorMessage(error)}`);
+        });
+        if (!confirmTarget(device, identity)) return null;
+        const buttonChar = chars.find(c => c.uuid === BUTTON_UUID);
+        if (!buttonChar || (!buttonChar.properties.notify && !buttonChar.properties.indicate)) {
+          throw new Error('该设备缺少 Buttonless DFU 服务。设备已在升级模式时，请使用恢复入口');
+        }
+        this.bindNotificationHandler(buttonChar, 'button');
+        await buttonChar.startNotifications();
 
-      this.log(`found ${chars.length} characteristic(s) on ${connectedServiceName} service`);
-      if (this.hasDfuCharacteristics(chars, uuids)) {
-        this.log('设备已处于 DFU 模式，跳过切换');
-        return device;
+        let name = '';
+        let nameConfirmed = false;
+        if (useTemporaryName) {
+          name = pendingNames.get(device.id);
+          if (!name) {
+            const bytes = crypto.getRandomValues(new Uint8Array(4));
+            const suffix = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+            name = `EPD-DFU-${suffix}`;
+            pendingNames.set(device.id, name);
+          }
+          const nameBytes = new TextEncoder().encode(name);
+          try {
+            await this.sendOperation(buttonChar, [OP.BUTTON_SET_NAME, nameBytes.length], nameBytes.buffer, OP.BUTTON_RESPONSE);
+            nameConfirmed = true;
+            this.log(`设备已确认临时升级名称 ${name}`);
+          } catch (error) {
+            if (error.dfuResult == null) {
+              throw new Error(`临时名称未确认：${getErrorMessage(error)}。若旧设备反复断开，可改用兼容切换。`);
+            }
+            // A previous attempt may already have set this name.
+            this.log(`设备未确认临时名称，可手动查找 DfuTarg（${getErrorMessage(error)}）`);
+          }
+        }
+
+        let switchConfirmed = true;
+        try {
+          await this.sendOperation(buttonChar, OP.BUTTON_COMMAND, null, OP.BUTTON_RESPONSE);
+        } catch (error) {
+          if (!nameConfirmed || device.gatt.connected || error.dfuResult != null) throw error;
+          switchConfirmed = false;
+        }
+        pendingNames.delete(device.id);
+        switching = true;
+        return { name, nameConfirmed, switchConfirmed };
+      } finally {
+        if (!switching) this.releaseConnection();
       }
-      const buttonChar = chars.find(c => c.uuid === uuids.button);
-      if (!buttonChar) throw new Error('Unsupported device');
-      this.log('found buttonless characteristic');
-      if (!buttonChar.properties.notify && !buttonChar.properties.indicate) {
-        throw new Error('Buttonless characteristic does not allow notifications');
-      }
-      await buttonChar.startNotifications();
-      this.log('enabled buttonless notifications');
-      this.bindNotificationHandler(buttonChar, 'button');
-      await this.sendOperation(buttonChar, OP.BUTTON_COMMAND);
-      this.log('sent DFU mode');
-      // 等待应用模式断开完成。unbonded buttonless DFU 后续需要重新发现/重连 DfuTarg。
-      await new Promise(resolve => {
-        let done = false;
-        const complete = () => {
-          if (done) return;
-          done = true;
-          this.notifyFns = {};
-          resolve();
-        };
-        device.addEventListener('gattserverdisconnected', complete, { once: true });
-        setTimeout(complete, 2500);
-      });
-      return null;
     }
 
-    async update(device, initData, firmwareData) {
-      if (!device) throw new Error('Device not specified');
-      if (!initData) throw new Error('Init not specified');
-      if (!firmwareData) throw new Error('Firmware not specified');
+    releaseConnection() {
+      const device = this.disconnectDevice;
+      // Invalidate outstanding writes even if the platform delays its event.
+      this.disconnectHandler?.();
+      if (device?.gatt.connected) device.gatt.disconnect();
+    }
+
+    async update(device, initData, firmwareData, beforeWrite) {
+      this.releaseConnection();
       try {
         await this.connect(device);
+        beforeWrite?.();
         this.log('transferring init');
         await this.transfer(initData, 'init', OP.SELECT_COMMAND, OP.CREATE_COMMAND);
         this.log('transferring firmware');
         await this.transfer(firmwareData, 'firmware', OP.SELECT_DATA, OP.CREATE_DATA);
-        this.log('complete, disconnecting...');
-      } catch (err) {
-        if (this.delay === 0) {
-          this.log('首轮高速传输未稳定，切换到兼容模式（delay=10ms）后重试');
-          try {
-            if (device && device.gatt && device.gatt.connected) {
-              device.gatt.disconnect();
-            }
-          } catch (_) { }
-          await this.delayPromise(2500);
-          this.delay = 10;
-          await this.update(device, initData, firmwareData);
-          return;
-        }
-        throw err;
+      } catch (error) {
+        this.releaseConnection();
+        throw error;
       }
     }
   }
@@ -1201,7 +1060,9 @@
     if (dfuBusy || pendingManualSession) return;
     const generation = ++packageLoadGeneration;
     dfuPackage = null;
-    packageVersionHint = null;
+    packageReady = false;
+    verificationDevice = null;
+    notifyDfuPageStateChange();
     setDfuProgress(null);
     setDfuPrecheck('');
     if (!file) {
@@ -1216,8 +1077,11 @@
       const appImage = pkg.getAppImage();
       const baseImage = pkg.getBaseImage();
       if (!appImage && !baseImage) throw new Error('固件包中未找到可升级镜像');
-      updateVersionPrecheck(baseImage, appImage);
+      pkg.profile = appImage ? readPackageProfile(appImage) : null;
+      const precheck = updateVersionPrecheck(baseImage, appImage, pkg.profile);
       dfuPackage = pkg;
+      packageReady = !precheck.sizeError;
+      notifyDfuPageStateChange();
       setDfuStatus(`固件包已就绪：${file.name}`);
       emitLog(`固件包已加载: ${file.name}`);
     } catch (err) {
@@ -1228,462 +1092,179 @@
     }
   }
 
-  async function updateOneImage(dfu, device, image) {
-    if (!image) return;
-    setDfuStatus(`正在升级 ${image.type}: ${image.imageFile}`);
-    emitLog(`开始升级 ${image.type}: ${image.imageFile}`);
-    await dfu.update(device, image.initData, image.imageData);
-  }
-
-  function finalizeDfuSession() {
-    setDfuStatus('DFU 升级完成');
-    emitLog('DFU 升级完成');
-    setDfuProgress(null);
-    setDfuRetryInfo('');
-    setManualPickVisible(false);
-    setPendingManualSession(null);
-    setManualBootloaderEntryRequired(false);
-    if (typeof showToast === 'function') showToast('DFU升级完成');
-    const fileEl = document.getElementById('dfuPackageFile');
-    if (fileEl) fileEl.value = '';
-    dfuPackage = null;
-  }
-
-  function getQueuedImages(baseImage, appImage) {
-    return [baseImage, appImage].filter(Boolean);
-  }
-
-  async function requestApplicationDevice(dfu) {
-    const connected = getConnectedMainDevice();
-    if (connected) {
-      emitLog(`复用当前已连接应用设备: ${connected.name || 'Unknown Device'}`);
-      return connected;
-    }
-    setDfuStatus('请在弹窗中选择应用设备...');
-    emitLog('未检测到现有连接，按官方 unbonded buttonless DFU 流程选择应用设备');
-    return dfu.requestDevice(false, DFU_APP_FILTERS);
-  }
-
-  async function requestBootloaderDevice(dfu) {
-    setDfuStatus('请在弹窗中选择 DFU 设备（如 DfuTarg）...');
-    emitLog('等待用户选择 DfuTarg/DFU Bootloader 设备；为兼容部分浏览器，这里会显示全部蓝牙设备');
-    const device = await dfu.requestDevice(false, null, {
-      service: DFU_SERVICE_UUID,
-      control: CONTROL_UUID,
-      packet: PACKET_UUID
-    }, {
-      allowAllDevices: true
-    });
-    const targetName = device && device.name ? device.name : 'Unknown Device';
-    if (looksLikeBootloaderName(device)) {
-      emitLog(`已选择设备 ${targetName}，名称符合 DFU Bootloader，先执行一次宽松预校验`);
-      await dfu.delayPromise(700);
-      const quickCheck = await dfu.tryConnectAsDfu(device, {
-        service: DFU_SERVICE_UUID,
-        control: CONTROL_UUID,
-        packet: PACKET_UUID
-      });
-      if (quickCheck) {
-        emitLog(`已确认 ${targetName} 为 DFU Bootloader`);
-      } else {
-        emitLog(`名称符合 ${targetName}，但预校验未稳定通过；仍将继续尝试正式 DFU 连接`);
-      }
-      return device;
-    }
-
-    emitLog(`已选择设备 ${targetName}，名称不像 DfuTarg，正在校验其是否为 DFU Bootloader...`);
-    let isDfuTarget = false;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      isDfuTarget = await dfu.tryConnectAsDfu(device, {
-        service: DFU_SERVICE_UUID,
-        control: CONTROL_UUID,
-        packet: PACKET_UUID
-      });
-      if (isDfuTarget) break;
-      emitLog(`校验 ${targetName} 不是可连接的 DFU Bootloader（第 ${attempt}/3 次）`);
-      if (attempt < 3) {
-        await dfu.delayPromise(900);
-      }
-    }
-    if (!isDfuTarget) {
-      const invalid = new Error(`所选设备 ${targetName} 不是 DFU Bootloader，请选择 DfuTarg 后重试`);
-      invalid.code = DFU_BOOTLOADER_VALIDATION_ERROR;
-      throw invalid;
-    }
-    emitLog(`已确认 ${targetName} 为 DFU Bootloader`);
-    return device;
-  }
-
-  function handleRecoverableBootloaderSelectionError(err) {
-    ensureManualPickVisible('等待DfuTarg');
-    pulseManualPickButton();
-    setDfuStatus(getErrorMessage(err), false);
-    emitLog(`DFU 设备选择仍可继续: ${getErrorMessage(err)}`);
-    if (typeof showToast === 'function') {
-      showToast('请选择名称为 DfuTarg 的 DFU 设备后重试', 3600);
-    }
-  }
-
-  function looksLikeBootloaderName(device) {
-    const name = device && device.name ? String(device.name) : '';
-    return /^DfuTarg$/i.test(name) || /^Dfu/i.test(name);
-  }
-
-  async function requestValidatedBootloaderDevice(dfu) {
-    return requestBootloaderDevice(dfu);
-  }
-
-  async function requestInitialDfuTarget(dfu) {
-    if (!manualBootloaderEntryRequired) {
-      return {
-        mode: 'application',
-        device: await requestApplicationDevice(dfu)
-      };
-    }
-
-    setDfuStatus('请先让设备进入 DfuTarg，再在弹窗中选择 DFU 设备...');
-    emitLog('当前会话已切换为“手动进入 DFU 模式”流程，直接选择 DfuTarg');
+  function newDfuSession() {
+    const dfu = new LocalSecureDfu(makeCrc32(), navigator.bluetooth, 0, getDfuOptions());
+    dfu.addEventListener('log', event => emitLog(event.message));
+    dfu.addEventListener('progress', setDfuProgress);
     return {
-      mode: 'bootloader',
-      device: await requestBootloaderDevice(dfu)
+      dfu,
+      appDevice: null,
+      matchedApplication: false,
+      expectedName: '',
+      nameConfirmed: false,
+      device: null,
+      completedImages: 0,
+      remainingImages: [dfuPackage.getBaseImage(), dfuPackage.getAppImage()].filter(Boolean)
     };
   }
 
-  async function tryResolveAuthorizedBootloaderDevice(dfu, preferredDevice, timeoutMs, phaseLabel) {
-    setDfuStatus(`正在查找已授权 DFU 设备（${phaseLabel}）...`);
-    emitLog(`尝试在当前网页已授权的设备中查找 DFU 目标（${phaseLabel}）`);
-    setDfuRetryInfo(`正在等待 DfuTarg 出现（${Math.ceil(timeoutMs / 1000)} 秒）... 如果系统里已显示“已配对”，但当前网页还未授权该 DfuTarg，稍后仍可能需要你手动再选一次。`, false);
-    const found = await dfu.autoFindDfuTarget(preferredDevice, {
-      service: DFU_SERVICE_UUID,
-      control: CONTROL_UUID,
-      packet: PACKET_UUID
-    }, timeoutMs);
-    setDfuRetryInfo('');
-    return found;
-  }
-
-  async function resolveBootloaderAfterSwitch(dfu, preferredDevice) {
-    await dfu.delayPromise(DFU_REBOOT_SETTLE_MS);
-
-    const opts = getDfuOptions();
-    if (!opts.enableAutoFind) {
-      emitLog('已配置关闭自动识别 DFU 设备，直接弹出设备选择框');
-      try {
-        return await requestValidatedBootloaderDevice(dfu);
-      } catch (err) {
-        if (isUserGestureError(err)) {
-          throw makeManualPickError('系统可能已经配对 DfuTarg，但当前网页尚未获得该设备授权，请点击“手动选择DFU设备并继续”并重新选择 DfuTarg');
-        }
-        if (isPickerCancelled(err)) {
-          const cancelled = new Error('已取消选择DFU设备，可点击“手动选择DFU设备并继续”重试');
-          cancelled.code = DFU_BOOTLOADER_PICK_CANCELLED_ERROR;
-          throw cancelled;
-        }
-        throw err;
-      }
-    }
-
-    // Optimize: Check if there are any authorized DfuTarg devices in the browser.
-    let hasAuthorizedDfu = false;
-    if (navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function') {
-      try {
-        const devices = await navigator.bluetooth.getDevices();
-        hasAuthorizedDfu = devices.some(dev => looksLikeBootloaderName(dev));
-      } catch (_) { }
-    }
-    const isPreferredLooksLikeBootloader = looksLikeBootloaderName(preferredDevice);
-
-    // Use a short timeout (3 seconds) if we don't have a pre-authorized DfuTarg,
-    // to give same-MAC devices a chance to reconnect without causing a long 8s hang.
-    const timeoutMs = (hasAuthorizedDfu || isPreferredLooksLikeBootloader)
-      ? INITIAL_DFU_DISCOVERY_TIMEOUT_MS // 8 seconds
-      : 3000; // 3 seconds
-
-    const authorized = await tryResolveAuthorizedBootloaderDevice(
-      dfu,
-      preferredDevice,
-      timeoutMs,
-      '切换到 DFU'
-    );
-    if (authorized) return authorized;
-    try {
-      return await requestValidatedBootloaderDevice(dfu);
-    } catch (err) {
-      if (isUserGestureError(err)) {
-        throw makeManualPickError('系统可能已经配对 DfuTarg，但当前网页尚未获得该设备授权，请点击“手动选择DFU设备并继续”并重新选择 DfuTarg');
-      }
-      if (isPickerCancelled(err)) {
-        const cancelled = new Error('已取消选择DFU设备，可点击“手动选择DFU设备并继续”重试');
-        cancelled.code = DFU_BOOTLOADER_PICK_CANCELLED_ERROR;
-        throw cancelled;
-      }
-      throw err;
-    }
-  }
-
-  async function resolveBootloaderForRemainingImages(dfu, preferredDevice, nextImage) {
-    await dfu.delayPromise(DFU_REBOOT_SETTLE_MS);
-    const opts = getDfuOptions();
-    if (!opts.enableAutoFind) {
-      emitLog('已配置关闭自动识别 DFU 设备，直接弹出设备选择框');
-      try {
-        return await requestValidatedBootloaderDevice(dfu);
-      } catch (err) {
-        ensureManualPickVisible(`继续${nextImage.type}`);
-        pulseManualPickButton();
-        throw makeManualPickError(`设备已重启，请点击“手动选择DFU设备并继续”继续升级 ${nextImage.type}`);
-      }
-    }
-    const authorized = await tryResolveAuthorizedBootloaderDevice(
-      dfu,
-      preferredDevice,
-      NEXT_STAGE_DISCOVERY_TIMEOUT_MS,
-      `继续 ${nextImage.type}`
-    );
-    if (authorized) return authorized;
-    ensureManualPickVisible(`继续${nextImage.type}`);
-    pulseManualPickButton();
-    throw makeManualPickError(`设备已重启，请点击“手动选择DFU设备并继续”继续升级 ${nextImage.type}`);
-  }
-
-  async function performDfuTransfer(dfu, device, images) {
-    let activeDevice = device;
-    for (let index = 0; index < images.length; index++) {
-      const image = images[index];
-      setPendingManualSession({
-        dfu: dfu,
-        remainingImages: images.slice(index)
-      });
-      if (!activeDevice) {
-        ensureManualPickVisible(`等待${image.type}`);
-        throw makeManualPickError(`请点击“手动选择DFU设备并继续”继续升级 ${image.type}`);
-      }
-      await updateOneImage(dfu, activeDevice, image);
-      if (index < images.length - 1) {
-        const nextImage = images[index + 1];
-        setPendingManualSession({
-          dfu: dfu,
-          remainingImages: images.slice(index + 1)
-        });
-        setDfuStatus(`正在等待设备重启，准备继续升级 ${nextImage.type}...`);
-        emitLog(`当前镜像已完成，准备重新连接 DFU 设备继续 ${nextImage.type}`);
-        activeDevice = await resolveBootloaderForRemainingImages(dfu, activeDevice, nextImage);
-      }
-    }
-    finalizeDfuSession();
-  }
-
-  function getConnectedMainDevice() {
-    try {
-      if (typeof bleDevice === 'undefined' || !bleDevice || !bleDevice.gatt) return null;
-      if (typeof gattServer !== 'undefined' && gattServer && gattServer.connected) return bleDevice;
-      if (bleDevice.gatt.connected) return bleDevice;
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  async function startDfuUpgrade() {
-    if (dfuBusy) {
-      setDfuStatus('DFU 正在执行，请稍候');
-      return;
-    }
-    if (pendingManualSession) {
-      setDfuStatus('检测到未完成的 DFU 会话，正在继续选择 DFU 设备...');
-      emitLog('检测到可恢复 DFU 会话，主按钮将直接继续升级流程');
-      await continueWithManualPick();
-      return;
-    }
-    if (!dfuPackage) {
-      setDfuStatus('请先选择 DFU 固件包(.zip)', true);
-      if (typeof showToast === 'function') showToast('请先选择 DFU 固件包');
-      return;
-    }
-    if (!navigator.bluetooth) {
-      setDfuStatus('当前浏览器不支持 Web Bluetooth', true);
-      return;
-    }
-
-    const startBtn = document.getElementById('dfuStartButton');
-    const manualBtn = document.getElementById('dfuManualPickButton');
-    const dfu = new LocalSecureDfu(makeCrc32(), null, 0, getDfuOptions());
-    dfuBusy = true;
+  function setBusy(busy) {
+    dfuBusy = busy;
     notifyDfuPageStateChange();
-    if (startBtn) startBtn.disabled = true;
-    if (manualBtn) manualBtn.disabled = true;
+  }
+
+  function canStartDfu() {
+    if (dfuBusy || pendingManualSession || !packageReady) return false;
+    if (!navigator.bluetooth?.requestDevice) {
+      setDfuStatus('请在支持 Web Bluetooth 的浏览器中，通过 HTTPS 或 localhost 打开本页', true);
+      return false;
+    }
+    return true;
+  }
+
+  async function switchApplicationDevice(useTemporaryName) {
+    if (!canStartDfu()) return;
+    const session = newDfuSession();
+    const filters = appHandoff?.deviceName ? [{ name: appHandoff.deviceName }] : DFU_APP_FILTERS;
+    setDfuStatus('请在蓝牙列表中选择要升级的墨水屏');
+    setDfuRetryInfo('');
+    setBusy(true);
+    try {
+      const device = await session.dfu.requestDevice(filters);
+      if (appHandoff?.deviceId && device.id !== appHandoff.deviceId) {
+        throw new Error('所选设备与主界面记录的设备不同，请重新选择原设备');
+      }
+      session.appDevice = device;
+      setDfuStatus(`正在将 ${device.name || '墨水屏'} 切换到升级模式…`);
+      const result = await session.dfu.switchToDfuMode(device, useTemporaryName, confirmApplicationTarget);
+      if (!result) {
+        setDfuStatus('已取消固件与设备匹配确认');
+        return;
+      }
+      session.expectedName = result.name;
+      session.nameConfirmed = result.nameConfirmed;
+      setPendingManualSession(session);
+      setDfuStatus(result.switchConfirmed
+        ? '切换指令已确认。请在第 3 步选择升级设备'
+        : '设备已断开。请在第 3 步查找临时名称，确认是否已进入升级模式');
+      setDfuRetryInfo(result.nameConfirmed
+        ? '列表可能需要几秒显示重启后的设备，请选择页面显示的临时名称。'
+        : '设备未确认临时名称，请在第 3 步查找 DfuTarg。');
+    } catch (error) {
+      if (isPickerCancelled(error)) {
+        setDfuStatus('已取消选择应用设备，可以重新选择');
+      } else {
+        setDfuStatus(`切换失败：${getErrorMessage(error)}`, true);
+        emitLog(getErrorMessage(error));
+      }
+    } finally {
+      setBusy(false);
+      if (pendingManualSession === session) document.getElementById('dfuStartButton').focus?.();
+    }
+  }
+
+  async function selectBootloader(session, useFallback) {
+    const expected = session.expectedName;
+    let filters;
+    if (session.nameConfirmed) {
+      filters = [{ name: expected }];
+    } else {
+      filters = [{ name: 'DfuTarg' }];
+      if (expected) filters.push({ name: expected });
+      if (useFallback && !session.appDevice) {
+        filters.push({ namePrefix: 'EPD-DFU-' }, { services: [DFU_SERVICE_UUID] });
+      }
+    }
+    const device = await session.dfu.requestDevice(filters);
+    if (expected && device.name === expected) return { device, matchedApplication: true };
+    if (session.nameConfirmed) throw new Error(`请选择本次升级的 ${expected}`);
+    if (session.appDevice && device.name !== 'DfuTarg') throw new Error('请选择本次设备广播的 DfuTarg');
+    const name = device.name || '未命名设备';
+    const packageProfile = dfuPackage.profile || '基础固件包（没有应用型号）';
+    const message = `已选择 ${name}，固件包适用 ${packageProfile}。网页无法读取此升级设备的型号或确认它与原设备相同。请确认附近只有目标设备处于升级模式，并核对实物型号后继续。`;
+    return window.confirm(message) ? { device, matchedApplication: false } : null;
+  }
+
+  async function performDfuTransfer(session, device) {
+    const { dfu, remainingImages } = session;
+    while (remainingImages.length) {
+      const image = remainingImages[0];
+      const imageCount = session.completedImages + remainingImages.length;
+      setDfuStatus(`正在写入固件 ${session.completedImages + 1}/${imageCount}（${image.imageFile}）…`);
+      await dfu.update(device, image.initData, image.imageData, () => {
+        // Only lock the session once its Control Point and Packet are present
+        // and the link is ready to start writing this image.
+        session.device = device;
+      });
+      session.completedImages++;
+      remainingImages.shift();
+      if (remainingImages.length) {
+        setDfuStatus('当前镜像已确认，正在等待同一台设备重启…');
+        await dfu.delayPromise(2200);
+      }
+    }
+
+    verificationDevice = session.matchedApplication ? session.appDevice : null;
+    dfuPackage = null;
+    packageReady = false;
+    const input = document.getElementById('dfuPackageFile');
+    if (input) input.value = '';
+    setPendingManualSession(null);
     setDfuProgress(null);
     setDfuRetryInfo('');
-    setManualPickVisible(false);
-    setPendingManualSession(null);
+    setDfuStatus(verificationDevice
+      ? 'Bootloader 已确认全部固件。设备重启后，可在第 4 步确认应用已恢复。'
+      : '所选 Bootloader 已确认全部固件。请在主界面连接实际升级的设备，核对其应用版本。');
+    emitLog('Bootloader 已确认全部固件写入');
+  }
 
-    dfu.addEventListener('log', event => {
-      if (event && event.message) emitLog(event.message);
-    });
-    dfu.addEventListener('progress', event => setDfuProgress(event || null));
-
+  async function continueDfu(useFallback = false) {
+    if (dfuBusy || (!pendingManualSession && (!useFallback || !canStartDfu()))) return;
+    const session = pendingManualSession || newDfuSession();
+    setDfuRetryInfo('');
+    setBusy(true);
     try {
-      const baseImage = dfuPackage.getBaseImage();
-      const appImage = dfuPackage.getAppImage();
-      if (!baseImage && !appImage) {
-        throw new Error('固件包中未找到可升级镜像');
+      const selection = session.device ? session : await selectBootloader(session, useFallback);
+      if (!selection) {
+        setDfuStatus('已取消设备确认，可以重新选择');
+        return;
       }
-      const precheck = updateVersionPrecheck(baseImage, appImage);
-      if (precheck.sizeError) {
-        emitLog(`预检查失败：${precheck.sizeError.replace(/^ \| 错误: /, '')}`);
-        throw new Error(`固件包应用镜像过大，超过当前工程应用区上限 ${formatBytes(APP_FLASH_SIZE_BYTES)}，请减小固件或调整Flash布局后再升级`);
-      }
-      if (precheck.capacityWarn && precheck.capacityHint) {
-        emitLog(`预检查提示：${precheck.capacityHint.replace(/^ \| /, '')}`);
-      }
-      if (precheck.downgradeWarn) {
-        emitLog('预检查提示：检测到疑似降级，设备可能拒绝升级');
-        if (typeof showToast === 'function') {
-          showToast('预警: 包版本低于设备版本，可能被拒绝', 3000);
-        }
-      }
-
-      const images = getQueuedImages(baseImage, appImage);
-      setPendingManualSession({
-        dfu: dfu,
-        remainingImages: images.slice()
-      });
-
-      const target = await requestInitialDfuTarget(dfu);
-
-      if (target.mode === 'bootloader') {
-        setManualPickVisible(false);
-        await performDfuTransfer(dfu, target.device, images);
+      session.matchedApplication = selection.matchedApplication;
+      setPendingManualSession(session);
+      await performDfuTransfer(session, selection.device);
+    } catch (error) {
+      if (isPickerCancelled(error)) {
+        setDfuStatus('未选中升级设备，可再次打开蓝牙列表');
+        setDfuRetryInfo('请保持墨水屏供电并靠近电脑或手机。若它已恢复正常广播，可放弃当前会话并从第 2 步重新切换。');
       } else {
-        setDfuStatus('正在切换到 DFU 模式...');
-        emitLog('正在按 unbonded buttonless DFU 流程切换到 Bootloader...');
-        try {
-          const maybeDfuDevice = await dfu.switchToDfuModeOnly(target.device, {
-            service: DFU_SERVICE_UUID,
-            button: BUTTON_UUID,
-            control: CONTROL_UUID,
-            packet: PACKET_UUID
-          });
-          setManualPickVisible(false);
-          const dfuTargetDevice = maybeDfuDevice || await resolveBootloaderAfterSwitch(dfu, target.device);
-          await performDfuTransfer(dfu, dfuTargetDevice, images);
-        } catch (switchErr) {
-          const switchMsg = getErrorMessage(switchErr);
-          if (switchMsg.includes('Unsupported device')) {
-            const manualModeErr = new Error(
-              '当前固件未暴露Buttonless DFU切换能力，请先手动让设备进入DFU模式(DfuTarg)后，再重新点击“选择设备并升级”。'
-            );
-            manualModeErr.code = MANUAL_DFU_MODE_REQUIRED_ERROR;
-            throw manualModeErr;
-          }
-          throw switchErr;
-        }
-      }
-    } catch (err) {
-      const errMsg = getErrorMessage(err);
-      if (err && err.code === MANUAL_DFU_MODE_REQUIRED_ERROR) {
-        resetPendingDfuSession();
-        setManualBootloaderEntryRequired(true);
-        setDfuStatus(getErrorMessage(err), true);
-        emitLog('自动切DFU失败：固件不支持Buttonless切换，请手动让设备进入DfuTarg后再升级');
-        if (typeof showToast === 'function') {
-          showToast('请先手动让设备进入DfuTarg，再重新点击升级', 3600);
-        }
-      } else if (err && err.code === MANUAL_PICK_REQUIRED_ERROR) {
-        ensureManualPickVisible('等待DfuTarg');
-        pulseManualPickButton();
-        setDfuStatus(errMsg, false);
-        emitLog(`等待用户手动选择 DFU 设备继续: ${errMsg}`);
-        if (typeof showToast === 'function') {
-          showToast(isUserGestureError(err)
-            ? '系统已配对不代表网页已授权，请手动重新选择 DfuTarg'
-            : '请手动选择 DfuTarg 继续');
-        }
-      } else if (err && err.code === DFU_BOOTLOADER_VALIDATION_ERROR) {
-        handleRecoverableBootloaderSelectionError(err);
-      } else if (err && err.code === DFU_BOOTLOADER_PICK_CANCELLED_ERROR) {
-        ensureManualPickVisible('取消选择DfuTarg');
-        setDfuStatus(errMsg, false);
-        emitLog(`DFU设备选择已取消，但会话仍可继续: ${errMsg}`);
-        if (typeof showToast === 'function') {
-          showToast('已取消DfuTarg选择，可点击“手动选择DFU设备并继续”重试');
-        }
-      } else if (isPickerCancelled(err)) {
-        resetPendingDfuSession();
-        setDfuStatus('已取消设备选择');
-        emitLog('DFU 已取消：用户关闭了设备选择窗口');
-        if (typeof showToast === 'function') showToast('已取消设备选择');
-      } else {
-        if (pendingManualSession && !isPickerCancelled(err)) {
-          ensureManualPickVisible('DFU失败重试');
-          pulseManualPickButton();
-          setDfuStatus(`DFU 失败: ${errMsg}。可尝试点击“手动选择DFU设备并继续”重试`, false);
-          emitLog(`DFU 失败: ${errMsg}。保留会话，等待用户手动重试`);
-          if (typeof showToast === 'function') showToast(`DFU失败: ${errMsg}，可手动选择设备重试`, 3600);
-        } else {
-          resetPendingDfuSession();
-          setDfuStatus(`DFU 失败: ${errMsg}`, true);
-          emitLog(`DFU 失败: ${errMsg}`);
-          if (typeof showToast === 'function') showToast(`DFU失败: ${errMsg}`, 3600);
+        const message = getErrorMessage(error);
+        setDfuStatus(`升级未完成：${message}`, true);
+        emitLog(message);
+        if (session.device) {
+          setDfuRetryInfo('“继续写入”将重连原设备，并根据 Bootloader 的偏移与 CRC 继续。同一设备已退出升级模式时，请重新进入升级模式。');
         }
       }
     } finally {
-      dfuBusy = false;
-      notifyDfuPageStateChange();
-      if (startBtn) startBtn.disabled = false;
-      if (manualBtn) manualBtn.disabled = !pendingManualSession;
+      setBusy(false);
+      if (!pendingManualSession && verificationDevice) document.getElementById('dfuVerifyButton').focus?.();
     }
   }
 
-  async function continueWithManualPick() {
-    emitLog('收到手动接管按钮点击');
-    if (dfuBusy) {
-      setDfuStatus('DFU 正在执行，请稍候后再试');
-      return;
-    }
-    if (!pendingManualSession || !pendingManualSession.dfu) {
-      setDfuStatus('没有待继续的DFU会话，请先点击“选择设备并升级”');
-      return;
-    }
-
-    const startBtn = document.getElementById('dfuStartButton');
-    const manualBtn = document.getElementById('dfuManualPickButton');
-    const { dfu, remainingImages } = pendingManualSession;
-    dfuBusy = true;
-    notifyDfuPageStateChange();
-    if (startBtn) startBtn.disabled = true;
-    if (manualBtn) manualBtn.disabled = true;
-
+  async function verifyApplication() {
+    const device = verificationDevice;
+    if (dfuBusy || !device) return;
+    setBusy(true);
+    setDfuStatus('正在重连原来的墨水屏，读取应用版本…');
     try {
-      const device = await requestValidatedBootloaderDevice(dfu);
-      await performDfuTransfer(dfu, device, remainingImages || []);
-    } catch (err) {
-      const errMsg = getErrorMessage(err);
-      if (err && err.code === DFU_BOOTLOADER_VALIDATION_ERROR) {
-        handleRecoverableBootloaderSelectionError(err);
-      } else if (isPickerCancelled(err)) {
-        ensureManualPickVisible('手动选择取消');
-        setDfuStatus('已取消手动选择，可再次点击继续');
-        emitLog('DFU 手动选择已取消，当前会话保留，可再次点击继续');
-      } else {
-        if (pendingManualSession && !isPickerCancelled(err)) {
-          ensureManualPickVisible('DFU失败重试');
-          pulseManualPickButton();
-          setDfuStatus(`DFU 失败: ${errMsg}。可尝试再次点击“手动选择DFU设备并继续”重试`, false);
-          emitLog(`DFU 失败: ${errMsg}。保留会话，等待用户手动再次重试`);
-          if (typeof showToast === 'function') showToast(`DFU失败: ${errMsg}，可再次手动选择设备重试`, 3600);
-        } else {
-          resetPendingDfuSession();
-          setDfuStatus(`DFU 失败: ${errMsg}`, true);
-          emitLog(`DFU 失败: ${errMsg}`);
-          if (typeof showToast === 'function') showToast(`DFU失败: ${errMsg}`, 3600);
-        }
-      }
+      const server = await withTimeout(device.gatt.connect(), CONNECT_TIMEOUT_MS, '设备仍在重启或暂时无法连接');
+      const value = await readApplicationIdentity(server);
+      setDfuStatus(`升级完成，已确认 ${device.name || '原设备'} 恢复运行。应用协议版本 ${formatVersionValue(value.getUint8(0))}。`);
+      emitLog('升级后已读取原设备的应用协议版本');
+      verificationDevice = null;
+    } catch (error) {
+      setDfuStatus(`固件写入已确认，应用暂未验证：${getErrorMessage(error)}。可稍后重试。`);
     } finally {
-      dfuBusy = false;
-      notifyDfuPageStateChange();
-      if (startBtn) startBtn.disabled = false;
-      if (manualBtn) manualBtn.disabled = !pendingManualSession;
+      try { device.gatt.disconnect(); } finally { setBusy(false); }
     }
   }
 
@@ -1758,118 +1339,30 @@
     }
   }
 
-  async function triggerManualDfuModeSwitch() {
-    if (dfuBusy) {
-      setDfuStatus('DFU 正在执行，请稍候');
-      return;
-    }
-    const startBtn = document.getElementById('dfuStartButton');
-    const switchBtn = document.getElementById('dfuSwitchModeButton');
-    const manualBtn = document.getElementById('dfuManualPickButton');
-    const dfu = new LocalSecureDfu(makeCrc32(), null, 0, getDfuOptions());
-    
-    dfuBusy = true;
-    notifyDfuPageStateChange();
-    if (startBtn) startBtn.disabled = true;
-    if (switchBtn) switchBtn.disabled = true;
-    if (manualBtn) manualBtn.disabled = true;
-    
-    setDfuProgress(null);
-    setDfuRetryInfo('');
-    setManualPickVisible(false);
-    setPendingManualSession(null);
-
-    dfu.addEventListener('log', event => {
-      if (event && event.message) emitLog(event.message);
-    });
-
-    try {
-      setDfuStatus('请在弹窗中选择要切换的应用设备...');
-      emitLog('开始手动切换 DFU 模式：请选择要重启到 DfuTarg 的应用设备');
-      const device = await dfu.requestDevice(false, DFU_APP_FILTERS);
-      if (!device) {
-        throw new Error('未选择设备');
-      }
-      setDfuStatus('正在连接设备并发送 DFU 切换指令...');
-      emitLog(`已选择设备: ${device.name || 'Unknown Device'}，正在发送切换指令...`);
-      await dfu.switchToDfuModeOnly(device, {
-        service: DFU_SERVICE_UUID,
-        button: BUTTON_UUID,
-        control: CONTROL_UUID,
-        packet: PACKET_UUID
-      });
-      
-      setManualBootloaderEntryRequired(true);
-      setDfuStatus('手动切换 DFU 模式成功！', false);
-      emitLog('手动切换 DFU 指令发送成功！设备应已重启进入 DfuTarg。升级流程已自动切换为“手动进入 DFU 模式”流程，请直接点击“选择设备并升级”选择 DfuTarg 设备。');
-      if (typeof showToast === 'function') {
-        showToast('切换成功，请在设备重启后点击“选择设备并升级”', 4000);
-      }
-    } catch (err) {
-      const errMsg = getErrorMessage(err);
-      if (isPickerCancelled(err)) {
-        setDfuStatus('已取消设备选择');
-        emitLog('手动切换已取消：用户关闭了设备选择窗口');
-      } else {
-        setDfuStatus(`手动切换失败: ${errMsg}`, true);
-        emitLog(`手动切换失败: ${errMsg}`);
-      }
-    } finally {
-      dfuBusy = false;
-      notifyDfuPageStateChange();
-      if (startBtn) startBtn.disabled = false;
-      if (switchBtn) switchBtn.disabled = false;
-      if (manualBtn) manualBtn.disabled = !pendingManualSession;
-    }
-  }
-
-  window.initDfuPanel = function () {
+  window.initDfuPanel = function (handoff = null) {
+    appHandoff = handoff;
     const fileEl = document.getElementById('dfuPackageFile');
-    const startBtn = document.getElementById('dfuStartButton');
-    const manualBtn = document.getElementById('dfuManualPickButton');
-    const selfCheckBtn = document.getElementById('dfuSelfCheckButton');
-    const switchBtn = document.getElementById('dfuSwitchModeButton');
-    if (!fileEl || !startBtn || !manualBtn || !selfCheckBtn) return;
-    if (startBtn.dataset.bound === '1') return;
-
-    fileEl.addEventListener('change', async event => {
-      const file = event.target && event.target.files ? event.target.files[0] : null;
-      await loadPackageFromFile(file);
-    });
-
-    startBtn.addEventListener('click', startDfuUpgrade);
-    manualBtn.addEventListener('click', continueWithManualPick);
-    selfCheckBtn.addEventListener('click', runDfuSelfCheck);
-    if (switchBtn) {
-      switchBtn.addEventListener('click', triggerManualDfuModeSwitch);
-    }
-    startBtn.dataset.bound = '1';
-    setManualPickVisible(false);
-    setDfuPrecheck('');
-    setDfuStatus('未选择 DFU 固件包');
+    if (fileEl.dataset.bound === '1') return;
+    fileEl.dataset.bound = '1';
+    fileEl.addEventListener('change', event => loadPackageFromFile(event.target.files[0]));
+    document.getElementById('dfuSwitchModeButton').addEventListener('click', () => switchApplicationDevice(true));
+    document.getElementById('dfuCompatSwitchButton').addEventListener('click', () => switchApplicationDevice(false));
+    document.getElementById('dfuStartButton').addEventListener('click', () => continueDfu());
+    document.getElementById('dfuManualPickButton').addEventListener('click', () => continueDfu(true));
+    document.getElementById('dfuVerifyButton').addEventListener('click', verifyApplication);
+    document.getElementById('dfuSelfCheckButton').addEventListener('click', runDfuSelfCheck);
+    notifyDfuPageStateChange();
   };
 
-  window.isDfuBusy = function () {
-    return !!dfuBusy;
-  };
-
-  window.getDfuPageState = function () {
-    return getDfuPageState();
-  };
-
-  window.resetDfuMode = function () {
-    if (dfuBusy || pendingManualSession) return false;
-    setManualBootloaderEntryRequired(false);
-    setDfuStatus('已恢复默认升级流程，请从应用设备重新开始');
-    emitLog('已恢复默认 DFU 流程：后续将先选择应用设备再切换到 DfuTarg');
-    return true;
-  };
+  window.getDfuPageState = getDfuPageState;
 
   window.abandonPendingDfuSession = function () {
     if (dfuBusy || !pendingManualSession) return false;
-    resetPendingDfuSession();
-    setDfuStatus('已放弃当前可恢复会话');
-    emitLog('已放弃当前可恢复的 DFU 会话');
+    pendingManualSession.dfu.releaseConnection();
+    setPendingManualSession(null);
+    setDfuProgress(null);
+    setDfuRetryInfo('');
+    setDfuStatus('已放弃当前会话。设备仍在升级模式时，可使用恢复入口');
     return true;
   };
 })();

@@ -153,3 +153,22 @@ if (objectName === 'init' && offset === buffer.byteLength && this.checkCrc(buffe
 2. 将升级过程中的交互重连等待体验大幅提升，非首次升级或无授权的查找过程缩减了 8 秒无谓挂起。
 3. 兼顾了自动升级的兼容性：在同 MAC 升级时可直接实现全自动 OTA，而在不同 MAC 且无浏览器授权时则在 3 秒重试失败后即刻显示手动唤醒按钮。
 4. 增强了无线连接 of 鲁棒性，固件已完全传输的情况下重试升级能正常进行激活执行。
+
+
+## 2026-11-23 分步授权与设备识别
+
+历史提交 `7bce985` 记录过未配对 DFU 切换后的授权限制，`a4e5155` 隐藏了网页入口，`1e94124` 修复了出包版本。仓库使用 nRF52811、S112 与 nRF5 SDK 17.1.0 的未配对 Buttonless Secure DFU。Bootloader 改变 BLE 广播地址，浏览器把它当作新设备。Chrome 的 `requestDevice()` 需要当前点击手势；已授权列表里可能同时有其他设备留下的 `DfuTarg`。
+
+- 进入 DFU 前，在 `FE59/8EC90003…` 开启 indications，发送 `0x02 + 长度 + ASCII 临时名`。临时名用 4 个随机字节生成，共 16 字节，符合默认 ATT 的 20 字节写入有效载荷。收到设备回复后发送 `0x01` 请求重启。
+- 切换后由用户点击新按钮。正常流程在浏览器选择器按完整临时名过滤，并核对返回的名称。兼容流程让用户确认 `DfuTarg`，写入前要求设备同时暴露 Secure DFU 的 Control Point 与 Packet。已进入 DFU 的设备可直接走恢复入口。遇到设置临时名会断开的旧固件时，可跳过 `0x02`。
+- 每个镜像先写入并执行 `.dat` 命令对象，再逐对象写入 `.bin`，对照设备回报的偏移和累计 CRC，最后执行激活。中断后保持原包和已校验的浏览器设备对象；组合包切换镜像后也只重连该 Bootloader。若设备已退出 DFU，可从原墨水屏重新切换；若已在 Bootloader，则使用恢复入口。
+- 写入确认与应用重启分别呈现。升级后的 GATT 读回使用原应用设备标识，显示应用协议版本。ZIP 中显示的是已签名 InitCommand 声明的 DFU 应用版本；设备最终按 Bootloader 记录校验。现场记录的 `0xAA` 与应用协议的 `0x21` 说明两者可以不同。
+- 实机验收时，覆盖附近两台同名设备、浏览器取消后重选、写入中断续传、现有 Full 与 Lite 的相容签名包，以及重启后应用版本和持久数据。
+
+资料：[nRF52811 产品页](https://www.nordicsemi.com/Products/nRF52811)、[Nordic Buttonless Secure DFU](https://docs.nordicsemi.com/r/bundle/nrf5_sdk_v17.1.0/page/service_dfu.html)、[Nordic BLE DFU Transport](https://docs.nordicsemi.com/r/bundle/nrf5_sdk_v17.1.0/page/lib_dfu_transport_ble.html)、[Nordic iOS DFU 的临时广播名](https://github.com/nordicsemi/IOS-DFU-Library/blob/main/Library/Classes/Implementation/DFUServiceInitiator.swift)、[Chrome Web Bluetooth](https://developer.chrome.com/docs/capabilities/bluetooth)、[项目 GitHub 历史流程](https://github.com/YCD12/nRF_EPD/blob/main/README.md)。
+
+## 2026-11-25 型号校验与兼容恢复
+
+4.2 寸 SSD1619 和 7.5 寸 UC8179 共用 Nordic 硬件版本 52。应用镜像内用 `EPD420ID` 或 `EPD750ID` 标记连续四字节 BLE 身份，网页在切换前将镜像身份与设备上报的屏型和 Full / Lite 类型核对。缺少标识的应用包需用当前工程重新构建。只上报协议版本的旧应用，以及已经进入 DFU 的设备，需按提示人工核对实物型号。
+
+设备确认临时名称后，本次蓝牙选择只接受该名称。未确认临时名称时，`DfuTarg` 兼容模式须人工确认，完成页报告所选 Bootloader 的写入结果，由用户重连实际升级的设备查看应用版本。主页只为仍保持连接的设备交接名称及标识。

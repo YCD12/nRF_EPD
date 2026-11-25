@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261124b">
+	<link rel="stylesheet" href="css/main.css?v=20261125a">
 </head>
 
 <body class="workspace-shell">
@@ -45,7 +45,7 @@
 			<div class="page-actions">
 				<span id="connectionBadge" class="connection-badge" data-state="disconnected" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connectionLabel">未连接</span></span>
 				<button id="themeToggle" type="button" class="secondary" aria-pressed="false" title="切换到深色主题"><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.2A8.5 8.5 0 1 1 10.8 3.4a7 7 0 0 0 9.8 9.8Z"/></svg><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg><span data-theme-label>深色主题</span></button>
-				<button id="openDfuPageButton" type="button" class="secondary" onclick="openDfuPage()" disabled title="固件升级开发中，暂未开放">固件升级（开发中）</button>
+				<button id="openDfuPageButton" type="button" class="secondary" onclick="openDfuPage()" disabled>固件升级</button>
 			</div>
 		</header>
 		<nav id="workspaceNav" class="workspace-nav" aria-label="控制台导航">
@@ -677,10 +677,10 @@
 	<dialog id="legacyFirmwareDialog" class="device-modal-content firmware-dialog" aria-labelledby="legacyFirmwareTitle" aria-describedby="legacyFirmwareMessage legacyFirmwareHint">
 		<h3 id="legacyFirmwareTitle">请使用旧版网页</h3>
 		<p id="legacyFirmwareMessage" class="device-modal-hint"></p>
-		<p id="legacyFirmwareHint" class="device-modal-hint">旧版网页可继续控制当前设备，进入后请重新连接。固件升级功能开发中，暂未开放。</p>
+		<p id="legacyFirmwareHint" class="device-modal-hint">旧版网页可继续控制当前设备。已有匹配的升级包时，也可进入固件升级。</p>
 		<form method="dialog" class="device-modal-actions">
 			<button type="submit" value="cancel" class="secondary">取消</button>
-			<button type="button" value="upgrade" class="secondary" disabled title="固件升级开发中，暂未开放">升级设备（开发中）</button>
+			<button type="submit" value="upgrade" class="secondary">升级设备</button>
 			<button type="submit" value="legacy" class="primary" autofocus>使用旧版网页</button>
 		</form>
 	</dialog>
@@ -697,24 +697,24 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261124b"></script>
-	<script defer src="js/china_holidays.js?v=20261124b"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261124b"></script>
-	<script defer src="js/dithering.js?v=20261124b"></script>
-	<script defer src="js/paint.js?v=20261124b"></script>
-	<script defer src="js/paint_schedule.js?v=20261124b"></script>
-	<script defer src="js/crop.js?v=20261124b"></script>
-	<script defer src="js/rle.js?v=20261124b"></script>
-	<script defer src="js/ble_transfer.js?v=20261124b"></script>
-	<script defer src="js/calendar_annotations.js?v=20261124b"></script>
-	<script defer src="js/resource_store.js?v=20261124b"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261124b"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261124b"></script>
-	<script defer src="js/resource_builder.js?v=20261124b"></script>
-	<script defer src="js/todo_sync.js?v=20261124b"></script>
-	<script defer src="js/todo_calendar.js?v=20261124b"></script>
-	<script defer src="js/console_ui.js?v=20261124b"></script>
-	<script defer src="js/site_statistics.js?v=20261124b"></script>
+	<script defer src="js/main.js?v=20261125a"></script>
+	<script defer src="js/china_holidays.js?v=20261125a"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261125a"></script>
+	<script defer src="js/dithering.js?v=20261125a"></script>
+	<script defer src="js/paint.js?v=20261125a"></script>
+	<script defer src="js/paint_schedule.js?v=20261125a"></script>
+	<script defer src="js/crop.js?v=20261125a"></script>
+	<script defer src="js/rle.js?v=20261125a"></script>
+	<script defer src="js/ble_transfer.js?v=20261125a"></script>
+	<script defer src="js/calendar_annotations.js?v=20261125a"></script>
+	<script defer src="js/resource_store.js?v=20261125a"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261125a"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261125a"></script>
+	<script defer src="js/resource_builder.js?v=20261125a"></script>
+	<script defer src="js/todo_sync.js?v=20261125a"></script>
+	<script defer src="js/todo_calendar.js?v=20261125a"></script>
+	<script defer src="js/console_ui.js?v=20261125a"></script>
+	<script defer src="js/site_statistics.js?v=20261125a"></script>
 </body>
 
 </html>
