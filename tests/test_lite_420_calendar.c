@@ -15,11 +15,14 @@ typedef struct {
 } frame_t;
 
 static frame_t actual, expected;
-static bool has_date = true, synced = true, show_annotation;
+static bool has_date = true, synced = true, show_annotation, downloaded_calendar;
 static uint8_t annotation_position;
 static unsigned annotation_lookups;
 static const uint8_t label_data[] = {
     16U, 0U, 'A', 'N', 'N', 'O', 1U, 16U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+};
+static const uint8_t calendar_2030[] = {
+    0xee, 0x07, 0xee, 0x07, 0xa6, 0x1a, 0x9a, 0, 190, 166, 153, 0x54, 0x0b, 0x86, 0, 156, 162, 152,
 };
 
 bool lite_time_valid(void) { return synced; }
@@ -30,6 +33,10 @@ const uint8_t *lite_store_view(uint8_t type, uint16_t *size, uint32_t *revision,
 {
     (void)revision;
     (void)crc;
+    if (downloaded_calendar && type == LITE_CALENDAR_TYPE) {
+        if (size) *size = sizeof(calendar_2030);
+        return calendar_2030;
+    }
     if (!show_annotation || type != LITE_ANNO_TYPE) return NULL;
     if (size) *size = sizeof(label_data);
     return label_data;
@@ -217,6 +224,9 @@ int main(void)
     assert(count_ink(actual.black, 130, 0, 300, 32) > 0);
     render(2030, 2, 28, 0);
     assert(count_ink(actual.black, 130, 0, 300, 32) == 0);
+    downloaded_calendar = true;
+    render(2030, 2, 28, 0);
+    assert(count_ink(actual.black, 130, 0, 300, 32) > 20);
     has_date = synced = false;
     render(2026, 8, 15, 0);
     assert(!ink(actual.red, 10, 32));

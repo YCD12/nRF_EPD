@@ -206,10 +206,14 @@ static uint16_t SolarToInt(uint16_t y, uint8_t m, uint8_t d) {
  */
 void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t solar_month, uint8_t solar_date) {
     uint8_t i, lunarM, m, d, leap, dm;
-    uint16_t year_index, lunarY, y, offset;
-    uint32_t solar_data, solar11, lunar_days, table_value;
+    uint16_t lunarY, y, offset, calc_year;
+    uint32_t solar_data, solar11, lunar_days;
+#if !EPD_IS_LITE
+    uint16_t year_index;
+    uint32_t table_value;
     /* 以下范围变量提前声明，避免 goto invalid 跳过初始化（ARMCC #546）。 */
-    uint16_t year_base, year_min, year_max, year_count, calc_year;
+    uint16_t year_base, year_min, year_max, year_count;
+#endif
 
     /* 步骤1: 参数有效性检查 */
     if (solar_month < 1 || solar_month > 12 || solar_date < 1 || solar_date > 31 ||
@@ -221,6 +225,11 @@ void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t s
         return;
     }
 
+#if EPD_IS_LITE
+    calc_year = solar_year;
+    solar_data = ((uint32_t)solar_year << 9) | ((uint32_t)solar_month << 5) | solar_date;
+    if (!calendar_lite_lunar_data(solar_year, solar_data, &solar11, &lunar_days)) goto invalid;
+#else
     /* 步骤2: 计算年份范围 */
     if (!calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, 0U, &table_value)) goto invalid;
     year_base = (uint16_t)table_value;
@@ -231,12 +240,8 @@ void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t s
     /* 步骤3: 年份范围限制处理 */
     calc_year = solar_year;
     if (calc_year < year_min || calc_year > year_max) {
-#if EPD_IS_LITE
-        goto invalid;
-#else
         /* 只保留 2025~2027 的精确数据，其余年份按 2025 年的农历数据显示 */
         calc_year = year_min;
-#endif
     }
 
     /* 步骤4: 计算数据表索引 */
@@ -256,7 +261,13 @@ void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t s
 
     /* 步骤6: 获取春节日期并解码 */
     if (!calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, year_index, &solar11)) goto invalid;
+    if (!calendar_resource_u32(CAL_RES_LUNAR_MONTH_DAYS, year_index, &lunar_days)) goto invalid;
+    lunarY = (uint16_t)(year_base + year_index - 1);
+#endif
     y = GetBitInt(solar11, 12, 9);    /* 提取春节所在公历年份 */
+#if EPD_IS_LITE
+    lunarY = y;
+#endif
     m = GetBitInt(solar11, 4, 5);     /* 提取春节所在公历月份 */
     d = GetBitInt(solar11, 5, 0);     /* 提取春节所在公历日期 */
 
@@ -264,11 +275,9 @@ void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t s
     offset = SolarToInt(calc_year, solar_month, solar_date) - SolarToInt(y, m, d);
 
     /* 步骤8: 获取该农历年的月份信息 */
-    if (!calendar_resource_u32(CAL_RES_LUNAR_MONTH_DAYS, year_index, &lunar_days)) goto invalid;
     leap = GetBitInt(lunar_days, 4, 13);    /* 提取闰月月份 (0=无闰月, 1-12=闰几月) */
 
     /* 步骤9: 计算农历年份 */
-    lunarY = (uint16_t)(year_base + year_index - 1);
     lunarM = 1;      /* 从正月开始 */
     offset += 1;     /* 偏移量加1（因为初一是第1天） */
 
@@ -484,6 +493,7 @@ uint8_t GetJieQi(uint16_t myear, uint8_t mmonth, uint8_t mday, uint8_t* JQdate) 
     /* 参数检查 */
     if ((mmonth == 0) || (mmonth > 12) || !JQdate || !calendar_resources_ready()) return 0;
 
+#if !EPD_IS_LITE
     /* 计算年份有效范围 */
     uint16_t year_base = (uint16_t)(calendar_resources_year_min() - 1U);
     uint16_t year_min = calendar_resources_year_min();
@@ -492,20 +502,21 @@ uint8_t GetJieQi(uint16_t myear, uint8_t mmonth, uint8_t mday, uint8_t* JQdate) 
     /* 年份范围限制 */
     uint16_t calc_year = myear;
     if (calc_year < year_min || calc_year > year_max) {
-#if EPD_IS_LITE
-        return 0;
-#else
         calc_year = year_min;
-#endif
     }
+#endif
 
     /* 计算节气序号 */
     JQ = (mmonth - 1) * 2;  /* 获得节气顺序标号(0～23)，每月2个节气 */
     if (mday >= 15) JQ++;   /* 判断是否是下半月，下半月取第二个节气 */
 
     /* 获取修正标志 */
+#if EPD_IS_LITE
+    if (!calendar_lite_jieqi_bits(myear, JQ / 8, &bak1)) return 0;
+#else
     uint16_t bit_index = (uint16_t)((calc_year - year_base) * 3 + JQ / 8);
     if (!calendar_resource_u8(CAL_RES_JIEQI_YEAR_BITS, bit_index, &bak1)) return 0;
+#endif
     value = ((bak1 << (JQ % 8)) & 0x80);                        /* 获得节气日期修正标志位 */
 
     /* 计算实际日期 */

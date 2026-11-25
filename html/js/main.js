@@ -1,4 +1,4 @@
-// 新旧网页及新版所有固件能力统一使用此分界，与设备端 APP_VERSION 同步。
+// 新旧网页共用此协议分界，具体功能由设备能力决定。
 const NEW_WEB_MIN_FIRMWARE_VERSION = 0x21;
 const EpdFirmwarePolicy = Object.freeze({
   newWebMinVersion: NEW_WEB_MIN_FIRMWARE_VERSION,
@@ -129,6 +129,9 @@ let broadcastWaiter = null;
 let broadcastToken = 0;
 let holidayWaiter = null;
 let holidayToken = 0;
+const LITE_CALENDAR_RECORD = 6;
+let liteCalendarSyncSupported = false;
+let liteCalendarCapacity = 0;
 
 function holidayCrc32(bytes) {
   let crc = 0xffffffff;
@@ -168,7 +171,7 @@ function encodeHolidayTable(value, minimum, maximum) {
 }
 async function holidayRequest(op, payload, token, owner, timeoutMs = op === 4 ? 30000 : 5000, record = 3, schema = 1) {
   const generation = connectionGeneration;
-  const subject = record === 3 ? '年度表' : record === 4 ? '日期标注' : '待办';
+  const subject = record === LITE_CALENDAR_RECORD ? '历法数据' : record === 3 ? '年度表' : record === 4 ? '日期标注' : '待办';
   for (let attempt = 0; attempt < 3; attempt++) {
     if (generation !== connectionGeneration) throw new Error(`连接已更换，请重新读取${subject}`);
     const waiter = { generation, op, token, record,
@@ -202,22 +205,25 @@ async function loadHolidayStatus(owner, timeoutMs) {
   const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
   const state = { min: view.getUint16(5, true), max: view.getUint16(7, true), year: view.getUint16(9, true),
     length: view.getUint16(11, true), crc: view.getUint32(13, true) };
+  liteCalendarSyncSupported = !!(response[19] & 2);
   const element = document.getElementById('liteHolidayState');
-  if (element) element.textContent = `可更新 ${state.min}–${state.max} 年；${state.length ? `已保存 ${state.year} 年覆盖表` : '使用内置年度表'}。`;
+  if (element) element.textContent = `可更新 ${state.min}–${state.max} 年中有历法数据的年份。${state.length ? `已保存 ${state.year} 年覆盖表` : '使用内置年度表'}。`;
   return state;
 }
-async function readHolidayTable(state, owner) {
+async function readLiteCalendarRecord(state, owner, record = 3) {
   if (!state.length) return null;
-  if (state.length < 16 || state.length > 748) throw new Error('年度表长度超出设备协议上限');
+  const calendar = record === LITE_CALENDAR_RECORD, subject = calendar ? '历法数据' : '年度表';
+  if (state.length < (calendar ? 18 : 16) || state.length > (calendar ? state.max : 748))
+    throw new Error(`${subject}长度超出设备协议上限`);
   const bytes = new Uint8Array(state.length), token = nextHolidayToken();
   for (let offset = 0; offset < bytes.length;) {
-    const response = await holidayRequest(0, [offset & 255, offset >> 8], token, owner);
+    const response = await holidayRequest(0, [offset & 255, offset >> 8], token, owner, undefined, record);
     if (response.length <= 9 || response.length > 20 || (response[5] | response[6] << 8) !== offset ||
         (response[7] | response[8] << 8) !== bytes.length || offset + response.length - 9 > bytes.length)
-      throw new Error('年度表回读分块不一致');
+      throw new Error(`${subject}回读分块不一致`);
     bytes.set(response.subarray(9), offset); offset += response.length - 9;
   }
-  if (holidayCrc32(bytes) !== state.crc) throw new Error('年度表回读 CRC 不一致');
+  if (holidayCrc32(bytes) !== state.crc) throw new Error(`${subject}回读 CRC 不一致`);
   return bytes;
 }
 function decodeHolidayTable(bytes, minimum, maximum) {
@@ -236,9 +242,9 @@ function decodeHolidayTable(bytes, minimum, maximum) {
 }
 async function downloadHolidayTable() {
   return runDeviceOperation('holiday', async owner => {
-    const state = await loadHolidayStatus(owner), bytes = await readHolidayTable(state, owner);
+    const state = await loadHolidayStatus(owner), bytes = await readLiteCalendarRecord(state, owner);
     if (!bytes) throw new Error('尚未保存覆盖表；当前使用内置年度数据');
-    const value = decodeHolidayTable(bytes, state.min, state.max);
+    const value = decodeHolidayTable(bytes, 1584, 4095);
     const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
     const link = document.createElement('a'); link.href = url; link.download = `holidays-${value.year}.json`;
     link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -253,44 +259,63 @@ async function uploadHolidayTable() {
   });
 }
 async function uploadHolidayTableValue(value, owner) {
-    const state = await loadHolidayStatus(owner);
-    const bytes = encodeHolidayTable(value, state.min, state.max);
-    if (state.length === bytes.length && state.crc === holidayCrc32(bytes)) {
-      const existing = await readHolidayTable(state, owner);
-      if (existing && existing.every((byte, i) => byte === bytes[i])) return { changed: false };
+  const state = await loadHolidayStatus(owner);
+  const bytes = encodeHolidayTable(value, state.min, state.max);
+  const result = await uploadLiteCalendarRecord(bytes, state, owner, 3, value.year, (bytes.length - 16) / 2);
+  if (result.changed) showToast('年度表已保存');
+  return result.changed ? true : result;
+}
+
+async function uploadLiteCalendar(data, owner) {
+  const state = await litePersonalState(LITE_CALENDAR_RECORD, owner);
+  liteCalendarCapacity = state.max;
+  const bytes = window.CalendarSync.encodeLite(data, state.max);
+  const result = await uploadLiteCalendarRecord(bytes, state, owner, LITE_CALENDAR_RECORD, 0, 0);
+  return { ...result, min: data.year_min, max: data.year_max };
+}
+
+async function uploadLiteCalendarRecord(bytes, state, owner, record, year, count) {
+  const calendar = record === LITE_CALENDAR_RECORD, subject = calendar ? '历法数据' : '年度表';
+  const checksum = holidayCrc32(bytes);
+  const matches = async saved => {
+    if (saved.length !== bytes.length || saved.crc !== checksum) return false;
+    const readback = await readLiteCalendarRecord(saved, owner, record);
+    return readback && readback.every((byte, i) => byte === bytes[i]);
+  };
+  if (await matches(state)) return { changed: false };
+  const token = nextHolidayToken(), begin = new Uint8Array(10), fields = new DataView(begin.buffer);
+  const request = (op, payload) => holidayRequest(op, payload, token, owner, undefined, record);
+  fields.setUint16(0, year, true); fields.setUint16(2, count, true);
+  fields.setUint16(4, bytes.length, true); fields.setUint32(6, checksum, true);
+  let committed = false;
+  try {
+    await request(2, begin);
+    const chunkSize = Math.max(10, Math.min(244, currentMtuValue() || 20) - 10);
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      const chunk = bytes.slice(offset, offset + chunkSize), crc = holidayCrc16(chunk);
+      const response = await request(3, [offset & 255, offset >> 8, chunk.length, crc & 255, crc >> 8, ...chunk]);
+      if (response.length !== 7 || (response[5] | response[6] << 8) !== offset + chunk.length) throw new Error(`${subject}接收偏移不一致`);
     }
-    const token = nextHolidayToken(), begin = new Uint8Array(10), fields = new DataView(begin.buffer);
-    fields.setUint16(0, bytes[6] | bytes[7] << 8, true);
-    fields.setUint16(2, (bytes.length - 16) / 2, true); fields.setUint16(4, bytes.length, true);
-    fields.setUint32(6, holidayCrc32(bytes), true);
-    let committed = false;
-    try {
-      await holidayRequest(2, begin, token, owner);
-      const chunkSize = Math.max(10, Math.min(244, currentMtuValue() || 20) - 10);
-      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-        const chunk = bytes.slice(offset, offset + chunkSize), crc = holidayCrc16(chunk);
-        const response = await holidayRequest(3, [offset & 255, offset >> 8, chunk.length, crc & 255, crc >> 8, ...chunk], token, owner);
-        if (response.length !== 7 || (response[5] | response[6] << 8) !== offset + chunk.length) throw new Error('年度表接收偏移不一致');
+    DeviceOperations.assert(owner);
+    window.ChinaHolidayUI?.invalidateDeviceTable?.();
+    const response = await request(4, []);
+    if (response.length !== 13 || new DataView(response.buffer, response.byteOffset).getUint32(9, true) !== checksum)
+      throw new Error(`${subject}提交确认不匹配`);
+    committed = true;
+    // COMMIT can schedule a synchronous UC8179 full refresh (BUSY <=30 s).
+    addLog(`${subject}已提交，正在回读核验；设备全刷时会等待刷新结束。`);
+    const saved = calendar ? await litePersonalState(record, owner) : await loadHolidayStatus(owner, 45000);
+    if (!await matches(saved)) throw new Error(`${subject}回读内容不一致`);
+    if (calendar) {
+      try { await loadHolidayStatus(owner); }
+      catch (error) {
+        if (DeviceOperations.current === owner) addLog(`历法已核验。年度调休状态刷新失败（${error.message}）。`);
       }
-      DeviceOperations.assert(owner);
-      window.ChinaHolidayUI?.invalidateDeviceTable?.();
-      const response = await holidayRequest(4, [], token, owner);
-      if (response.length !== 13 || new DataView(response.buffer, response.byteOffset).getUint32(9, true) !== holidayCrc32(bytes))
-        throw new Error('年度表提交确认不匹配');
-      committed = true;
-      // COMMIT can schedule a synchronous UC8179 full refresh (BUSY <=30 s).
-      // Main cannot handle the next GET until it returns. Wait for that known
-      // transition without sleeping or slowing ordinary GET/chunk requests.
-      addLog('年度表已提交，正在回读核验；设备全刷时会等待刷新结束。');
-      const saved = await loadHolidayStatus(owner, 45000);
-      if (saved.length !== bytes.length || saved.crc !== holidayCrc32(bytes)) throw new Error('年度表回读不一致');
-      const readback = await readHolidayTable(saved, owner);
-      if (!readback || readback.some((byte, i) => byte !== bytes[i])) throw new Error('年度表回读内容不一致');
-      showToast('年度表已保存；图片模式保持当前画面');
-      return true;
-    } finally {
-      if (!committed) { try { await holidayRequest(5, [], token, owner); } catch (_) {} }
     }
+    return { changed: true };
+  } finally {
+    if (!committed) { try { await request(5, []); } catch (_) {} }
+  }
 }
 
 // One-byte firmware predates capability negotiation. Preserve its existing
@@ -328,8 +353,8 @@ function deviceUsesLitePersonal(bit) {
     deviceSupports(8) && deviceSupports(bit);
 }
 
-async function litePersonalState(record, owner) {
-  const bytes = await holidayRequest(0, [], nextHolidayToken(), owner, 45000, record);
+async function litePersonalState(record, owner, timeoutMs = 45000) {
+  const bytes = await holidayRequest(0, [], nextHolidayToken(), owner, timeoutMs, record);
   if (bytes.length !== 13) throw new Error('内置存储状态长度错误');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const max = view.getUint16(5, true), length = view.getUint16(7, true);
@@ -473,6 +498,7 @@ function devicePacketSupported(packet) {
     case 0x24: return deviceSupports(4) && (!deviceUsesLitePersonal(4) || packet[1] === 2);
     case 0x26: return deviceSupports(5);
     case 0x27: {
+      if (packet[2] === LITE_CALENDAR_RECORD) return liteCalendarSyncSupported;
       if (packet[2] === 2 && packet[1] === 1 && packet[5] === 1 && !deviceOnDemandWakeSupported()) return false;
       if (packet[2] === 4 || packet[2] === 5) return deviceUsesLitePersonal(packet[2] === 4 ? 4 : 3);
       const bit = {1: 11, 2: 10, 3: 9}[packet[2]];
@@ -762,6 +788,8 @@ function resetVariables() {
   broadcastWaiter = null;
   if (holidayWaiter) holidayWaiter.resolve(null);
   holidayWaiter = null;
+  liteCalendarSyncSupported = false;
+  liteCalendarCapacity = 0;
   if (initWaiter) initWaiter.resolve(false);
   initWaiter = null;
   if (modeWaiter) modeWaiter.resolve(false);
@@ -1437,6 +1465,12 @@ function updateModeButtons(disabled = false) {
 
 function updateButtonStatus(forceDisabled = false) {
   const connected = !!(gattServer != null && gattServer.connected);
+  window.CalendarSync?.updateConnection({ connected, ready: connected && !isConnecting,
+    busy: !!(forceDisabled || DeviceOperations.current), generation: connectionGeneration, deviceId: bleDevice?.id || '',
+    lite: !!(deviceCapabilities & (1 << 9)),
+    liteCapacity: liteCalendarCapacity,
+    full: EpdFirmwarePolicy.isNewFirmware(appVersion) && deviceSupports(5),
+    saveLite: liteCalendarSyncSupported ? uploadLiteCalendar : null });
   window.ChinaHolidayUI?.updateConnection({
     connected, ready: connected && !isConnecting, generation: connectionGeneration,
     deviceId: bleDevice?.id || '', supported: EpdFirmwarePolicy.isNewFirmware(appVersion),
@@ -2409,6 +2443,16 @@ async function connect() {
     if (deviceCapabilities & (1 << 9)) {
       await loadHolidayStatus(setupOperation);
       ensureConnected();
+      if (liteCalendarSyncSupported) {
+        try {
+          const state = await litePersonalState(LITE_CALENDAR_RECORD, setupOperation, 5000);
+          ensureConnected();
+          liteCalendarCapacity = state.max;
+        } catch (error) {
+          ensureConnected();
+          addLog(`读取历法容量失败，同步时会重试：${error.message}`);
+        }
+      }
     }
 
     if (clearLogOnNextSuccessfulConnect) {

@@ -37,16 +37,23 @@
   }
   async function save(client, input, options = {}) {
     const table = holidays.validateTable(input);
+    const result = await update(client, original => {
+      const calendar = holidays.applyToCalendar(original, table);
+      const key = row => `${row.month * 32 + row.day}:${row.work ? 1 : 0}`;
+      return original.holiday_year === table.year &&
+        original.holidays.map(key).sort().join(',') === calendar.holidays.map(key).sort().join(',') ? original : calendar;
+    }, { ...options, subject: '年度表' });
+    return { changed: result.changed, year: table.year };
+  }
+  async function update(client, edit, options = {}) {
     const check = options.assertCurrent || noop, progress = options.progress || noop;
     const original = await read(client, options);
-    const calendar = holidays.applyToCalendar(original.calendar, table);
-    const key = row => `${row.month * 32 + row.day}:${row.work ? 1 : 0}`;
-    if (original.calendar.holiday_year === table.year &&
-        original.calendar.holidays.map(key).sort().join(',') === calendar.holidays.map(key).sort().join(','))
-      return { changed: false, year: table.year };
+    const calendar = edit(original.calendar);
+    const range = { min: calendar.year_min, max: calendar.year_max };
+    if (calendar === original.calendar) return { changed: false, ...range };
     const payload = builder.encodeCalendar(calendar);
     if (payload.length === original.pack.payload.length && payload.every((value, i) => value === original.pack.payload[i]))
-      return { changed: false, year: table.year };
+      return { changed: false, ...range };
     if (original.pack.revision === 0xffffffff) throw new Error('日历资源版本已用尽，请先维护设备资源');
     const bytes = builder.wrap(5, payload, original.pack.revision + 1), expected = store.parsePackage(bytes);
     store.validateTarget(expected, original.partitions);
@@ -87,10 +94,10 @@
       if (current.crc !== original.pack.crc || current.revision !== original.pack.revision ||
           current.payload.length !== original.pack.payload.length) throw new Error('设备日历已变化，请重新同步');
       wrote = true; options.onWrite?.();
-      await client.upload(bytes, (done, total) => { check(); progress(`正在同步年度表 ${Math.round(done * 100 / total)}%…`); }, original.partitions);
+      await client.upload(bytes, (done, total) => { check(); progress(`正在同步${options.subject || '历法数据'} ${Math.round(done * 100 / total)}%…`); }, original.partitions);
       check(); await verify(expected, bytes);
       await client.leave(); check(); entered = false;
-      return { changed: true, year: table.year };
+      return { changed: true, ...range };
     } catch (error) {
       if (entered || enterUncertain || wrote) {
         try {
@@ -111,7 +118,7 @@
       throw error;
     }
   }
-  const api = { read, save };
+  const api = { read, save, update };
   if (node) module.exports = api;
   else root.ChinaHolidaySync = api;
 })(globalThis);

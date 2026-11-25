@@ -5,6 +5,7 @@
 #include "main.h"
 
 #define BASE 0x27000UL
+#define MIGRATION_OWNER UINT8_MAX
 static uint8_t owner;
 static bool finished, succeeded;
 static uint32_t revision, data_crc;
@@ -37,7 +38,9 @@ static void soc_event(uint32_t event,void *context) {
 NRF_SDH_SOC_OBSERVER(lite_flash_observer, 0, soc_event, NULL);
 void lite_nvm_init(void) {
     const lite_store_io_t io={(const uint8_t *)BASE,write_io,erase_io};
-    owner=0; finished=retrying=false; lite_store_init(&io);
+    finished=retrying=false;
+    lite_store_init(&io);
+    owner=lite_store_migrate_calendar() ? MIGRATION_OWNER : 0U;
 }
 bool lite_nvm_submit(uint8_t type,const void *data,uint16_t len) {
     if(owner || !lite_store_write(type,data,len)) return false;
@@ -45,8 +48,10 @@ bool lite_nvm_submit(uint8_t type,const void *data,uint16_t len) {
 }
 void lite_nvm_process(void) {
     lite_store_process();
-    if(owner && !finished)
+    if(owner && !finished) {
         finished=lite_store_take_result(NULL,&succeeded,&revision,&data_crc);
+        if(finished && owner==MIGRATION_OWNER) { owner=0; finished=false; }
+    }
 }
 bool lite_nvm_take(uint8_t type,bool *ok,uint32_t *rev,uint32_t *crc) {
     if(owner!=type || !finished) return false;

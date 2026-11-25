@@ -220,7 +220,7 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
     if (changed_record && p_epd->config.display_mode == refresh_mode) {
         p_epd->force_full_refresh = true;
 #if EPD_FEATURE_LITE_PERSONAL
-        if (changed_record != EPD_EXT_RECORD_HOLIDAY)
+        if (changed_record != EPD_EXT_RECORD_HOLIDAY && changed_record != EPD_EXT_RECORD_CALENDAR)
             epd_display_request(p_epd, timestamp());
         else
 #endif

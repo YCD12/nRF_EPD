@@ -1,0 +1,224 @@
+(function (root) {
+  'use strict';
+  const baseDays = [6, 20, 4, 19, 6, 21, 5, 20, 6, 21, 6, 21, 7, 23, 8, 23, 8, 23, 8, 24, 8, 22, 7, 22];
+  const tables = ['lunar_month_days', 'solar_new_year', 'jieqi_year_bits'];
+  // The 2025 row supports 2026 dates before Lunar New Year.
+  const bundledData = {
+    year_min: 2026, year_max: 2032,
+    lunar_month_days: [2025, 54446, 5276, 6732, 48422, 6822, 2900, 28010, 4826],
+    solar_new_year: [2025, 1036861, 1037393, 1037894, 1038394, 1038925, 1039427, 1039927, 1040459],
+    jieqi_year_bits: [190, 166, 153, 156, 162, 152, 128, 0, 24, 15, 239, 219, 190, 166, 153,
+      156, 162, 152, 128, 0, 24, 15, 239, 219],
+  };
+
+  function validate(source) {
+    const min = source?.year_min, max = source?.year_max;
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1584 || max < min || max > 4095)
+      throw new Error('历法年份范围无效');
+    const rows = max - min + 2;
+    const [lunar, spring, terms] = tables.map(key => source[key]);
+    if (!tables.every(key => Array.isArray(source[key])) || lunar.length !== rows + 1 ||
+        spring.length !== rows + 1 || terms.length !== rows * 3 || lunar[0] !== min - 1 || spring[0] !== min - 1)
+      throw new Error('农历、春节和节气表的起始年或长度不匹配');
+    if (source.jieqi_base_days !== undefined && (!Array.isArray(source.jieqi_base_days) ||
+        source.jieqi_base_days.length !== baseDays.length || baseDays.some((day, i) => day !== source.jieqi_base_days[i])))
+      throw new Error('节气表须使用工程默认的节气基准日');
+    if (Array.from(terms).some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255))
+      throw new Error('节气表含无效字节');
+    let previousStart = 0, previousLength = 0;
+    for (let i = 1; i <= rows; ++i) {
+      const year = min + i - 2, encodedSpring = spring[i], encodedMonths = lunar[i];
+      const month = (encodedSpring >> 5) & 15, day = encodedSpring & 31;
+      if (!Number.isInteger(encodedSpring) || encodedSpring !== ((year << 9) | (month << 5) | day) ||
+          !((month === 1 && day >= 21) || (month === 2 && day >= 1 && day <= 20)) ||
+          !Number.isInteger(encodedMonths) || encodedMonths < 0 || encodedMonths > 0x19fff)
+        throw new Error(`${year} 年的春节日期或农历月份编码无效`);
+      const start = Date.UTC(year, month - 1, day), leap = encodedMonths >> 13;
+      const months = leap ? 13 : 12;
+      let length = 29 * months;
+      for (let j = 0; j < months; ++j) length += (encodedMonths >> (12 - j)) & 1;
+      if (length < (leap ? 383 : 353) || length > (leap ? 385 : 355) ||
+          (previousStart && (start - previousStart) / 86400000 !== previousLength))
+        throw new Error(`${year} 年与相邻年份的农历月份和春节日期不一致`);
+      previousStart = start;
+      previousLength = length;
+    }
+    return { year_min: min, year_max: max, lunar_month_days: lunar, solar_new_year: spring, jieqi_year_bits: terms };
+  }
+
+  function covers(source, year) { return year >= source.year_min && year <= source.year_max; }
+
+  function selectYears(source, min, max) {
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min > max || !covers(source, min) || !covers(source, max))
+      throw new Error(`请选择 ${source.year_min}–${source.year_max} 年内的连续年份`);
+    const start = min - source.year_min, rows = max - min + 2;
+    return { year_min: min, year_max: max,
+      lunar_month_days: [min - 1, ...source.lunar_month_days.slice(start + 1, start + rows + 1)],
+      solar_new_year: [min - 1, ...source.solar_new_year.slice(start + 1, start + rows + 1)],
+      jieqi_year_bits: source.jieqi_year_bits.slice(start * 3, (start + rows) * 3) };
+  }
+
+  function liteBytes(years) { return 4 + 7 * (years + 1); }
+  function liteYears(bytes) { return Math.floor((bytes - 4) / 7) - 1; }
+
+  function encodeLite(source, capacity) {
+    const data = validate(source);
+    const years = data.year_max - data.year_min + 1, length = liteBytes(years);
+    if (length > capacity) throw new Error(`此设备一次最多可保存 ${liteYears(capacity)} 个连续年份`);
+    const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
+    view.setUint16(0, data.year_min, true);
+    view.setUint16(2, data.year_max, true);
+    for (let i = 0; i <= years; ++i) {
+      const offset = 4 + 7 * i;
+      view.setUint32(offset, data.lunar_month_days[i + 1] | ((data.solar_new_year[i + 1] & 511) << 17), true);
+      bytes.set(data.jieqi_year_bits.slice(i * 3, i * 3 + 3), offset + 4);
+    }
+    return bytes;
+  }
+
+  function merge(current, selection, available = selection, confirmAdjacentYears) {
+    const data = validate(selection);
+    const min = Math.min(current.year_min, data.year_min), max = Math.max(current.year_max, data.year_max);
+    if (max - min === data.year_max - data.year_min)
+      return { ...current, ...data, jieqi_base_days: baseDays };
+    if (baseDays.some((day, i) => day !== current.jieqi_base_days[i]))
+      throw new Error('设备使用自定义节气基准日。请选择覆盖设备原有年份的历法数据');
+    const joined = { year_min: min, year_max: max, lunar_month_days: [min - 1],
+      solar_new_year: [min - 1], jieqi_year_bits: [] };
+    const preceding = data.year_min - 1;
+    for (let year = min - 1; year <= max; ++year) {
+      const displayedYear = Math.max(year, min);
+      // Full CAL1 requires a continuous table. Keep existing rows outside the
+      // selection and use the loaded source only to bridge any missing years.
+      const selected = covers(data, displayedYear) ? data : covers(current, displayedYear) ? current : available;
+      if (!covers(selected, displayedYear)) throw new Error(`缺少 ${displayedYear} 年的历法数据，请导入可补齐年份的 JSON`);
+      const index = year - selected.year_min + 1;
+      // A selected Gregorian year uses its predecessor's lunar months before
+      // Spring Festival. The predecessor's solar terms still come from its own source.
+      const lunar = year === preceding ? data : selected;
+      const lunarIndex = year - lunar.year_min + 2;
+      joined.lunar_month_days.push(lunar.lunar_month_days[lunarIndex]);
+      joined.solar_new_year.push(lunar.solar_new_year[lunarIndex]);
+      joined.jieqi_year_bits.push(...selected.jieqi_year_bits.slice(index * 3, index * 3 + 3));
+    }
+    const merged = validate(joined);
+    const adjacentYears = [preceding, data.year_max + 1].filter(year => {
+      if (!covers(current, year)) return false;
+      const lunarYear = year === preceding ? preceding : data.year_max;
+      const oldIndex = lunarYear - current.year_min + 2, newIndex = lunarYear - min + 2;
+      return current.lunar_month_days[oldIndex] !== merged.lunar_month_days[newIndex] ||
+        current.solar_new_year[oldIndex] !== merged.solar_new_year[newIndex];
+    });
+    if (adjacentYears.length && !confirmAdjacentYears?.(adjacentYears))
+      throw new Error(`历法同步需要更新 ${adjacentYears.join('、')} 年的部分农历日期。请确认后再同步。`);
+    return { ...current, ...merged };
+  }
+
+  const $ = id => root.document?.getElementById(id);
+  let connection = {}, running = false, source = bundledData, sourceGeneration = 0, backup;
+  function yearFields() { return [$('calendarStartYear'), $('calendarEndYear')]; }
+  function selectionYears() {
+    const [min, max] = yearFields().map(field => Number(field?.value));
+    return source && Number.isInteger(min) && Number.isInteger(max) && min <= max && covers(source, min) && covers(source, max)
+      ? { min, max, count: max - min + 1 } : null;
+  }
+  function controls() {
+    const button = $('syncCalendarData'), file = $('calendarDataFile'), backupButton = $('calendarDataBackup');
+    const capacity = $('calendarDataCapacity'), selection = selectionYears();
+    const limit = connection.liteCapacity ? liteYears(connection.liteCapacity) : null;
+    const tooMany = limit !== null && selection?.count > limit;
+    if (button) button.disabled = !selection || tooMany || !connection.ready || !(connection.saveLite || connection.full) || connection.busy || running;
+    if (file) file.disabled = running || !!connection.busy;
+    for (const field of yearFields()) if (field) field.disabled = !source || running || !!connection.busy;
+    if (backupButton) backupButton.hidden = !backup || (connection.connected && backup.deviceId !== connection.deviceId);
+    if (capacity) {
+      const available = source ? `可选 ${source.year_min}–${source.year_max} 年。` : '';
+      const selected = selection ? `已选 ${selection.count} 年。` : source ? '起始年须小于或等于结束年，且两者均在可选范围内。' : '';
+      const storage = limit !== null ? `Lite 最多可保存 ${limit} 个连续年份。${tooMany ? '请缩短所选范围。' : ''}` : '';
+      capacity.textContent = available + selected + storage;
+    }
+  }
+  function updateConnection(next) {
+    if (connection.generation !== next.generation || connection.ready !== next.ready) {
+      const status = $('calendarDataStatus');
+      if (status) status.textContent = !next.connected ? '连接设备后可同步。' : !next.ready ? '正在读取设备能力…' :
+        next.lite && !next.saveLite ? '请安装支持历法同步的 0x21 Lite 固件。' :
+        next.full ? 'Full 保留已有年份，按需补齐中间年份。' :
+        next.saveLite ? '同步会替换 Lite 上次保存的历法覆盖表。' : '当前固件未提供历法同步。';
+    }
+    connection = next;
+    controls();
+  }
+  async function loadSource() {
+    const status = $('calendarDataSourceStatus'), version = ++sourceGeneration;
+    const file = $('calendarDataFile').files[0];
+    source = null;
+    status.textContent = '';
+    controls();
+    try {
+      if (file?.size > 65536) throw new Error('请选择不超过 64 KiB 的历法 JSON');
+      const next = file ? validate(JSON.parse(await file.text())) : bundledData;
+      if (version !== sourceGeneration) return;
+      source = next;
+      const fields = yearFields();
+      fields.forEach((field, index) => {
+        field.min = next.year_min;
+        field.max = next.year_max;
+        field.value = index === 0 ? next.year_min : next.year_max;
+      });
+    } catch (error) {
+      if (version === sourceGeneration) status.textContent = error.message;
+    } finally {
+      if (version === sourceGeneration) controls();
+    }
+  }
+  async function synchronize() {
+    const selection = selectionYears();
+    if (!selection || $('syncCalendarData')?.disabled) return;
+    const available = source;
+    const status = $('calendarDataStatus'), { generation, deviceId } = connection;
+    running = true;
+    controls();
+    let owner;
+    try {
+      const data = selectYears(available, selection.min, selection.max);
+      if (connection.full) await root.ConsoleUI.ensureLazyWorkspaceBundle();
+      if (generation !== connection.generation || !connection.ready) throw new Error('设备连接已更换，请重新同步');
+      owner = root.DeviceOperations.begin('calendar-sync');
+      status.textContent = `正在同步 ${data.year_min}–${data.year_max} 年的农历与节气…`;
+      const result = connection.saveLite ? await connection.saveLite(data, owner) :
+        await root.ExternalResourceInstaller.saveCalendar(data, available, owner, {
+          confirmAdjacentYears: years => root.confirm(`同步所选历法会更新设备已有的 ${years.join('、')} 年的部分农历日期。继续同步吗？`),
+          progress: message => { if (generation === connection.generation) status.textContent = message; },
+          onBackup: (bytes, info) => { backup = { bytes, revision: info.revision, deviceId }; controls(); },
+        });
+      if (generation === connection.generation) {
+        const years = selection.min === selection.max ? selection.min : `${selection.min}–${selection.max}`;
+        status.textContent = `${years} 年的农历与节气${result.changed ? '已同步并核验' : '已同步'}。` +
+          (connection.full ? `设备现有历法覆盖 ${result.min}–${result.max} 年。` : '');
+      }
+    } catch (error) {
+      if (generation === connection.generation) status.textContent = error.message;
+    } finally {
+      if (owner) root.DeviceOperations.end(owner);
+      running = false;
+      controls();
+    }
+  }
+
+  for (const field of yearFields()) field?.addEventListener('input', controls);
+  $('calendarDataFile')?.addEventListener('change', loadSource);
+  $('syncCalendarData')?.addEventListener('click', synchronize);
+  $('calendarDataBackup')?.addEventListener('click', () => {
+    if (!backup) return;
+    const url = URL.createObjectURL(new Blob([backup.bytes]));
+    const link = root.document.createElement('a');
+    link.href = url;
+    link.download = `calendar-before-v${backup.revision}.ers`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  const api = { validate, encodeLite, merge, updateConnection };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { ...api, bundledData, selectYears, liteYears };
+  else root.CalendarSync = api;
+})(globalThis);

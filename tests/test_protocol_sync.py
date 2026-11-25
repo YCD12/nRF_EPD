@@ -30,6 +30,9 @@ web_min_definitions = re.findall(
 assert len(web_min_definitions) == 1, "Define the new/legacy page boundary once"
 web_min = int(web_min_definitions[0], 16)
 assert fw_version == web_min == 0x21
+assert int(re.search(r"#define EPD_EXT_RECORD_CALENDAR\s+(\d+)U",
+                     (ROOT / "EPD/service/epd_ext_protocol.h").read_text(encoding="utf-8")).group(1)) == int(
+    re.search(r"const LITE_CALENDAR_RECORD = (\d+);", web).group(1))
 assert not (ROOT / "html/js/firmware_policy.js").exists(), "Keep the policy in main.js"
 production_sources = [(path, path.read_text(encoding="utf-8"))
                       for path in (ROOT / "html/js").rglob("*.js")]

@@ -5,6 +5,8 @@
 #include "epd_features.h"
 #if EPD_IS_LITE
 #include "lite_holiday.h"
+#include "lite_store.h"
+#include "Lunar.h"
 #endif
 
 #define CAL_MAGIC 0x314C4143UL /* CAL1 */
@@ -17,16 +19,109 @@ static uint16_t u16(const uint8_t *p) { return p[0] | ((uint16_t)p[1] << 8); }
 
 #if EPD_IS_LITE
 #include "builtin_calendar_resources.h"
-/* Immutable, generated and host-validated data cannot be replaced on device.
- * Keep the generic external CAL1 parser and its mutable index full-only. */
+/* Text, festivals and the default tables stay in the generated CAL1. Only
+ * the calculation rows can be supplied by the separate Lite NVM record. */
 typedef builtin_calendar_section_t section_t;
 #define m_sections builtin_calendar_sections
 #define m_holiday_year BUILTIN_CALENDAR_HOLIDAY_YEAR
 bool calendar_resources_init(void) { return true; }
 bool calendar_resources_ready(void) { return true; }
 bool calendar_resources_retry_init(void) { return true; }
-uint16_t calendar_resources_year_min(void) { return BUILTIN_CALENDAR_YEAR_MIN; }
-uint16_t calendar_resources_year_max(void) { return BUILTIN_CALENDAR_YEAR_MAX; }
+static const uint8_t *calendar_override(void)
+{
+    uint16_t length;
+    const uint8_t *data = lite_store_view(LITE_CALENDAR_TYPE, &length, NULL, NULL);
+    return data && length >= 18U ? data : NULL;
+}
+
+uint16_t calendar_resources_year_min(void)
+{
+    const uint8_t *data = calendar_override();
+    uint16_t year = data ? u16(data) : BUILTIN_CALENDAR_YEAR_MIN;
+    return year < BUILTIN_CALENDAR_YEAR_MIN ? year : BUILTIN_CALENDAR_YEAR_MIN;
+}
+
+uint16_t calendar_resources_year_max(void)
+{
+    const uint8_t *data = calendar_override();
+    uint16_t year = data ? u16(data + 2) : BUILTIN_CALENDAR_YEAR_MAX;
+    return year > BUILTIN_CALENDAR_YEAR_MAX ? year : BUILTIN_CALENDAR_YEAR_MAX;
+}
+
+static const uint8_t *override_row(uint16_t year)
+{
+    const uint8_t *data = calendar_override();
+    return data && year >= u16(data) && year <= u16(data + 2)
+        ? data + 11U + 7U * (year - u16(data)) : NULL;
+}
+
+static bool builtin_year(uint16_t year)
+{
+    return year >= BUILTIN_CALENDAR_YEAR_MIN && year <= BUILTIN_CALENDAR_YEAR_MAX;
+}
+
+bool calendar_lite_supports_year(uint16_t year)
+{
+    return builtin_year(year) || override_row(year) != NULL;
+}
+
+bool calendar_lite_lunar_data(uint16_t year, uint32_t date, uint32_t *new_year, uint32_t *months)
+{
+    const uint8_t *row = override_row(year);
+    if (row) {
+        uint32_t packed = resource_get_u32(row);
+        uint32_t spring = ((uint32_t)year << 9) | (packed >> 17);
+        if (date < spring) {
+            packed = resource_get_u32(row - 7U);
+            spring = ((uint32_t)(year - 1U) << 9) | (packed >> 17);
+        }
+        *new_year = spring;
+        *months = packed & 0x1FFFFU;
+        return true;
+    }
+    if (!builtin_year(year)) return false;
+    uint16_t index = year - BUILTIN_CALENDAR_YEAR_MIN + 2U;
+    if (!calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, index, new_year)) return false;
+    if (date < *new_year && !calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, --index, new_year)) return false;
+    return calendar_resource_u32(CAL_RES_LUNAR_MONTH_DAYS, index, months);
+}
+
+bool calendar_lite_jieqi_bits(uint16_t year, uint8_t byte, uint8_t *bits)
+{
+    const uint8_t *row = override_row(year);
+    if (row) {
+        *bits = row[4U + byte];
+        return true;
+    }
+    return builtin_year(year) && calendar_resource_u8(CAL_RES_JIEQI_YEAR_BITS,
+        (year - BUILTIN_CALENDAR_YEAR_MIN + 1U) * 3U + byte, bits);
+}
+
+bool calendar_lite_validate(const uint8_t *data, uint16_t length)
+{
+    if (length < 18U || length > LITE_CALENDAR_MAX) return false;
+    uint16_t min = u16(data), max = u16(data + 2);
+    if (min < 1584U || max < min || max > 4095U || length != 4U + 7U * (max - min + 2U))
+        return false;
+    unsigned previous_spring = 0, previous_days = 0;
+    for (uint16_t year = min - 1U; year <= max; ++year) {
+        uint32_t packed = resource_get_u32(data + 4U + 7U * (year - min + 1U));
+        unsigned spring = packed >> 17, leap_month = (packed >> 13) & 15U;
+        unsigned day = spring & 31U, month = spring >> 5;
+        if (leap_month > 12U || !((month == 1U && day >= 21U) || (month == 2U && day && day <= 20U)))
+            return false;
+        spring = day + (month == 2U ? 31U : 0U);
+        unsigned lengths = packed & 0x1FFFU, days = leap_month ? 377U : 348U;
+        if (!leap_month) lengths >>= 1;
+        for (; lengths; lengths &= lengths - 1U) ++days;
+        if (days - (leap_month ? 383U : 353U) > 2U) return false;
+        if (previous_spring && previous_days + previous_spring != 365U + is_leap(year - 1U) + spring)
+            return false;
+        previous_spring = spring;
+        previous_days = days;
+    }
+    return true;
+}
 uint16_t calendar_resources_holiday_year(void) { return BUILTIN_CALENDAR_HOLIDAY_YEAR; }
 #else
 typedef struct { uint32_t offset; uint16_t item_size, count; } section_t;

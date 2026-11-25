@@ -251,7 +251,7 @@ LIB_FILES += \
 # =============================================================================
 # Keep this small application's LTO code in one partition so shared helpers
 # remain visible to the size optimizer. The SDK's -fno-lto exceptions stay below.
-OPT = -Os -g3 -flto -flto-partition=one
+OPT = -Os -g3 -flto -flto-partition=one $(PROFILE_OPT)
 
 GUI_USE_EXTERNAL_FONTS ?= 1
 GUI_INCLUDE_INTERNAL_FONTS ?= 0

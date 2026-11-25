@@ -3,23 +3,29 @@
 #include <stdbool.h>
 #include <stdint.h>
 #define LITE_STORE_PAGE 4096U
+#define LITE_CALENDAR_TYPE 8U
+#define LITE_CALENDAR_MAX_YEARS 16U
+/* Two little-endian year bounds, then seven bytes per year including the preceding year. */
+#define LITE_CALENDAR_MAX (4U + 7U * (LITE_CALENDAR_MAX_YEARS + 1U))
 #if defined(EPD_PROFILE_SSD1619_420)
 #define LITE_ANNO_TYPE 6U
 #define LITE_TODO_TYPE 7U
 #define LITE_ANNO_MAX 1048U
 #define LITE_TODO_MAX 1548U
 #define LITE_STORE_MAX LITE_TODO_MAX
-#define LITE_STORE_TYPES 7U
+#define LITE_LEGACY_TYPES LITE_TODO_TYPE
 #define LITE_PERSONAL_SNAPSHOT_BYTES (20U + LITE_ANNO_MAX + 20U + LITE_TODO_MAX)
 #else
 #define LITE_STORE_MAX 748U
-#define LITE_STORE_TYPES 5U
+#define LITE_LEGACY_TYPES 5U
 #define LITE_PERSONAL_SNAPSHOT_BYTES 0U
 #endif
-/* Aligned records: config, broadcast, date anchor, annual HOL1, format metadata.
+/* Aligned records: config, broadcast, date anchor, annual HOL1, format metadata,
+ * calendar calculation tables and optional personal data.
  * Compaction must leave room for the complete latest snapshot and slack. */
-#define LITE_STORE_SNAPSHOT_BYTES (36U + 28U + 32U + 768U + 28U + LITE_PERSONAL_SNAPSHOT_BYTES)
-#define LITE_STORE_COMPACTION_SLACK 512U
+#define LITE_STORE_SNAPSHOT_BYTES (36U + 28U + 32U + 768U + 28U + 20U + \
+    ((LITE_CALENDAR_MAX + 3U) & ~3U) + LITE_PERSONAL_SNAPSHOT_BYTES)
+#define LITE_STORE_COMPACTION_SLACK 384U
 typedef char lite_store_snapshot_fits_page[
     (16U + LITE_STORE_SNAPSHOT_BYTES + LITE_STORE_COMPACTION_SLACK <= LITE_STORE_PAGE) ? 1 : -1];
 /* main-context API. I/O returns 0=accepted, 1=busy, 2=failed. Accepted I/O
@@ -30,6 +36,8 @@ typedef struct {
     unsigned (*erase)(uint32_t page);
 } lite_store_io_t;
 void lite_store_init(const lite_store_io_t *io);
+/* Move an inline calendar written by an earlier build into the page footer. */
+bool lite_store_migrate_calendar(void);
 bool lite_store_read(uint8_t type, void *data, uint16_t capacity,
                      uint16_t *length, uint32_t *revision, uint32_t *crc);
 bool lite_store_write(uint8_t type, const void *data, uint16_t length);

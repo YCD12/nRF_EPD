@@ -1145,6 +1145,8 @@ body.theme-dark .back-to-top { box-shadow: 0 10px 24px rgba(0, 0, 0, .4); }
 .holiday-section { grid-column: 1 / -1; padding: 0; }
 .holiday-summary { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; min-height: 96px; padding: 20px 24px; list-style: none; color: var(--text-color); }
 .holiday-summary::-webkit-details-marker { display: none; }
+.holiday-summary.calendar-data-summary { grid-template-columns: minmax(0, 1fr) auto; }
+.calendar-data-summary .holiday-disclosure { grid-column: 2; }
 .holiday-panel[open] > .holiday-summary { margin-bottom: 0; }
 .holiday-summary:focus-visible { outline-offset: -4px; border-radius: var(--radius-lg); }
 .holiday-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; color: var(--accent-text); background: var(--accent-bg); }
@@ -1164,6 +1166,8 @@ body.theme-dark .back-to-top { box-shadow: 0 10px 24px rgba(0, 0, 0, .4); }
 .holiday-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 18px; border-top: 1px solid var(--border-color); }
 .holiday-year { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; }
 .holiday-year input { width: 108px; }
+.calendar-year-range { justify-content: flex-start; }
+.calendar-year-range + .holiday-overview { margin-bottom: 14px; }
 .holiday-primary-actions, .holiday-file-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .holiday-replace-note { margin: 10px 0 14px; color: var(--muted-color); font-size: 12px; }
 .holiday-auto { display: flex; align-items: center; gap: 8px; font-size: 12px; }

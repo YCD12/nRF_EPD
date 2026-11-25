@@ -4,13 +4,16 @@ const assert=require('node:assert/strict');
 const sync=require('../html/js/china_holiday_sync.js');
 const store=require('../html/js/resource_store.js');
 const builder=require('../html/js/resource_builder.js');
+const calendarSync=require('../html/js/calendar_sync.js');
+const preview=require('../html/js/ui_tools/ui_preview.js');
+const publishedCalendar=calendarSync.bundledData;
 const fs=require('node:fs'), vm=require('node:vm');
 const template=require('../html/resources/default-project.json');
 const originalBundle=store.prepareBundle(template.files.map(f=>({name:f.name,bytes:new Uint8Array(Buffer.from(f.base64,'base64'))})));
 const calendar=()=>builder.decodeCalendar(originalBundle.packages.find(x=>x.pack.id===5).pack.payload);
 const table={year:2026,days:[{date:'2026-01-01',work:false},{date:'2026-01-04',work:true}]};
 function fixture(options={}) {
-  const model=calendar(), calls=[],uploads=[];
+  const model=options.model ?? calendar(), calls=[],uploads=[];
   const payload=builder.encodeCalendar(model);
   const initial=builder.wrap(5,payload,options.revision??7).slice(0,32+payload.length);
   let data=initial.slice(),closed=false,uploaded=false,enterTries=0,failedWrite=false,failedLeave=false,tampered=false,entered=false;
@@ -22,7 +25,7 @@ function fixture(options={}) {
       assert.equal(id,5);const p=store.parsePackage(data);
       const corrupt=uploaded && options.badVerify && !tampered;
       if(corrupt)tampered=true;
-      return {code:0,revision:p.revision,length:p.payload.length,crc:p.crc ^ (corrupt?1:0)};
+      return {code:0,revision:p.revision,length:p.payload.length,crc:(p.crc ^ (corrupt?1:0)) >>> 0};
     },
     async readPackage(p){
       assert.equal(p.id,5);calls.push('read:5');
@@ -69,6 +72,101 @@ test('matching table is a read-only no-op and never acquires maintenance',async(
   const f=fixture(),same={year:f.model.holiday_year,days:f.model.holidays.map(x=>({date:`${f.model.holiday_year}-${String(x.month).padStart(2,'0')}-${String(x.day).padStart(2,'0')}`,work:x.work}))};
   assert.equal((await sync.save(f.client,same)).changed,false);assert.equal(f.uploads.length,0);
   assert.ok(f.calls.every(x=>!x.startsWith('request:')));
+});
+test('Full calendar sync extends only the calculation tables and verifies the resulting package', async () => {
+  const f = fixture();
+  const update = current => calendarSync.merge(current, publishedCalendar);
+  assert.deepEqual(await sync.update(f.client, update), { changed: true, min: 2025, max: 2032 });
+  const next = builder.decodeCalendar(store.parsePackage(f.data()).payload);
+  for (const [key, value] of Object.entries(f.model))
+    if (!Object.hasOwn(publishedCalendar, key)) assert.deepEqual(next[key], value, key);
+  assert.deepEqual(calendarSync.selectYears(next, 2026, 2032), publishedCalendar);
+  assert.equal(next.solar_new_year[1], f.model.solar_new_year[1]);
+  assert.equal((await sync.update(f.client, update)).changed, false);
+  assert.equal(f.uploads.length, 1);
+});
+
+test('Full can add the last selectable year and fills the gap without removing existing years', async () => {
+  const f = fixture();
+  const selected = calendarSync.selectYears(publishedCalendar, 2032, 2032);
+  const update = current => calendarSync.merge(current, selected, publishedCalendar);
+  assert.deepEqual(await sync.update(f.client, update), { changed: true, min: 2025, max: 2032 });
+  const next = builder.decodeCalendar(store.parsePackage(f.data()).payload);
+  assert.deepEqual(calendarSync.selectYears(next, 2028, 2032), calendarSync.selectYears(publishedCalendar, 2028, 2032));
+  assert.deepEqual(calendarSync.selectYears(next, 2025, 2027), calendarSync.selectYears(f.model, 2025, 2027));
+  assert.throws(() => calendarSync.merge(f.model, selected), /缺少 2028 年/);
+});
+
+test('Full uses the selected pre-Spring-Festival row after confirming changes to existing dates', async () => {
+  const model = { ...calendar(), ...calendarSync.selectYears(publishedCalendar, 2026, 2029) };
+  // Keep spring boundaries and year length but move a large month within 2029.
+  model.lunar_month_days[model.lunar_month_days.length - 1] ^= (1 << 1) | (1 << 3);
+  const f = fixture({model}), selected = calendarSync.selectYears(publishedCalendar, 2030, 2030);
+  const edit = (current, confirm) => calendarSync.merge(current, selected, publishedCalendar, confirm);
+  await assert.rejects(sync.update(f.client, current => edit(current, years => {
+    assert.deepEqual(years, [2029]);
+    return false;
+  })), /2029 年/);
+  assert.equal(f.uploads.length, 0);
+  assert.ok(!f.calls.includes('request:6'));
+  await sync.update(f.client, current => edit(current, years => {
+    assert.deepEqual(years, [2029]);
+    return true;
+  }));
+  const next = builder.decodeCalendar(store.parsePackage(f.data()).payload);
+  assert.deepEqual(preview.lunar(next, 2030, 1, 4), {year:2029, month:12, day:1, leap:0});
+  assert.deepEqual(next.jieqi_year_bits.slice(0, model.jieqi_year_bits.length), model.jieqi_year_bits);
+});
+
+test('calendar sync validates dates and packs the same year tables for both Lite profiles', () => {
+  const bytes = calendarSync.encodeLite(publishedCalendar, 123), view = new DataView(bytes.buffer);
+  assert.equal(calendarSync.liteYears(123), 16);
+  assert.equal(bytes.length, 60);
+  assert.deepEqual([view.getUint16(0, true), view.getUint16(2, true)], [2026, 2032]);
+  const offset = 4 + 7 * (2030 - 2025), row = view.getUint32(offset, true);
+  assert.equal(row >> 17, (2 << 5) | 3);
+  assert.equal(row & 0x1ffff, 2900);
+  assert.deepEqual(Array.from(bytes.slice(offset + 4, offset + 7)), [156, 162, 152]);
+  const single = calendarSync.selectYears(publishedCalendar, 2030, 2030);
+  assert.deepEqual(single.solar_new_year, [2029, 1038925, 1039427]);
+  assert.deepEqual(single.lunar_month_days, [2029, 6822, 2900]);
+  assert.equal(calendarSync.encodeLite(single, 123).length, 18);
+  assert.throws(() => calendarSync.selectYears(publishedCalendar, 2025, 2026), /连续年份/);
+  assert.throws(() => calendarSync.selectYears(publishedCalendar, 2032, 2030), /连续年份/);
+  const invalid = structuredClone(publishedCalendar);
+  ++invalid.solar_new_year[5];
+  assert.throws(() => calendarSync.encodeLite(invalid, 123), /不一致/);
+  assert.throws(() => calendarSync.encodeLite(publishedCalendar, 25), /连续年份/);
+});
+
+test('web year fields send the selected interval and enforce the device capacity', async () => {
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, { files: [], events: {}, addEventListener(name, callback) { this.events[name] = callback; } });
+    return elements.get(id);
+  };
+  element('calendarStartYear').value = '2026';
+  element('calendarEndYear').value = '2032';
+  const context = { document: { getElementById: element }, DeviceOperations: { begin: () => ({}), end() {} } };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../html/js/calendar_sync.js'), 'utf8'), context);
+  let saved;
+  context.CalendarSync.updateConnection({ connected: true, ready: true, generation: 1, lite: true, liteCapacity: 25,
+    saveLite: async data => { saved = data; return { changed: true, min: data.year_min, max: data.year_max }; } });
+  const button = element('syncCalendarData'), start = element('calendarStartYear'), end = element('calendarEndYear');
+  assert.equal(button.disabled, true);
+  assert.match(element('calendarDataCapacity').textContent, /2 个连续年份/);
+  start.value = '2031';
+  start.events.input();
+  assert.equal(button.disabled, false);
+  await button.events.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), calendarSync.selectYears(publishedCalendar, 2031, 2032));
+  const file = element('calendarDataFile');
+  file.files = [{ text: async () => JSON.stringify(calendarSync.selectYears(publishedCalendar, 2029, 2030)) }];
+  await file.events.change();
+  assert.deepEqual([start.value, end.value], [2029, 2030]);
+  end.value = '2028';
+  end.events.input();
+  assert.equal(button.disabled, true);
 });
 test('invalid year, no hot reload/VERIFY, capacity and revision overflow fail before erasing',async()=>{
   for(const [options,value] of [

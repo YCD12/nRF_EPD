@@ -16,10 +16,10 @@ const DFU = read('html/dfu.html');
 const SW = read('html/sw.js');
 const CONSOLE_UI = read('html/js/console_ui.js');
 
-const EAGER_COUNT = 18;
+const EAGER_COUNT = 19;
 const LAZY_COUNT = 14;
-const PRECACHE_TOTAL = 28;
-const CORE_COUNT = 9;
+const PRECACHE_TOTAL = 29;
+const CORE_COUNT = 10;
 const OPTIONAL_COUNT = 19;
 
 function loadServiceWorker() {
@@ -91,7 +91,7 @@ test('eager page assets share one ?v= version; lazy scripts are declared in JSON
   const manifest = lazyManifest();
   assert.equal(manifest.scripts.length, LAZY_COUNT);
   const eagerPaths = new Set(eager.map(assetPath));
-  for (const name of ['js/china_holidays.js', 'js/china_holiday_ui.js']) assert.ok(eagerPaths.has(name));
+  for (const name of ['js/china_holidays.js', 'js/china_holiday_ui.js', 'js/calendar_sync.js']) assert.ok(eagerPaths.has(name));
   assert.ok(manifest.scripts.includes('js/china_holiday_sync.js'));
   for (const lazy of manifest.scripts) {
     assert.equal(eagerPaths.has(lazy), false, `${lazy} must not also load eagerly`);

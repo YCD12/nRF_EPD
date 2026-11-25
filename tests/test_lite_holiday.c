@@ -5,6 +5,7 @@
 #include "lite_nvm.h"
 #include "resource_store.h"
 #include "calendar_resources.h"
+#include "Lunar.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,13 +19,13 @@ static uint32_t address, words, now=100, generation=7;
 static bool pending, erasing, failed, finished, success;
 static uint8_t owner;
 static uint32_t revision, checksum;
-static unsigned submissions;
+static unsigned submissions, erases;
 static unsigned write_io(uint32_t off,const uint32_t *p,uint32_t count) {
     assert(!pending && off%4==0 && off+count*4<=8192);
     address=off; source=p; words=count; pending=true; erasing=false; return 0;
 }
 static unsigned erase_io(uint32_t page) {
-    assert(!pending && page<2); address=page*4096; pending=erasing=true; return 0;
+    assert(!pending && page<2); ++erases; address=page*4096; pending=erasing=true; return 0;
 }
 bool lite_nvm_submit(uint8_t type,const void *p,uint16_t n) {
     if(owner || !lite_store_write(type,p,n)) return false;
@@ -175,6 +176,117 @@ static void personal_scenario(const lite_store_io_t *io)
     assert(saved && length == 101 && !memcmp(saved, todo + 2, length));
 }
 #endif
+static void calendar_stage(uint8_t token, const uint8_t *bytes, uint16_t length)
+{
+    request(2, token);
+    command[2] = EPD_EXT_RECORD_CALENDAR;
+    memset(command + 5, 0, 4);
+    put16(command + 9, length);
+    resource_put_u32(command + 11, crc32(bytes, length));
+    assert(command_reply(15) == 7 && response[4] == RS_OK);
+    for (uint16_t offset = 0; offset < length; offset += 10U) {
+        uint16_t count = length - offset;
+        if (count > 10U) count = 10U;
+        request(3, token);
+        command[2] = EPD_EXT_RECORD_CALENDAR;
+        put16(command + 5, offset);
+        command[7] = count;
+        put16(command + 8, crc16(bytes + offset, count));
+        memcpy(command + 10, bytes + offset, count);
+        assert(command_reply(10 + count) == 7 && u16(response + 5) == offset + count);
+    }
+    request(4, token);
+    command[2] = EPD_EXT_RECORD_CALENDAR;
+}
+
+static void calendar_scenario(const lite_store_io_t *io)
+{
+    /* 2030 alone, with the preceding 2029 lunar year for dates before Spring Festival. */
+    uint8_t bytes[18] = {0};
+    put16(bytes, 2030);
+    put16(bytes + 2, 2030);
+    resource_put_u32(bytes + 4, 6822U | (77UL << 17)); /* 2029-02-13 */
+    resource_put_u32(bytes + 11, 2900U | (67UL << 17)); /* 2030-02-03 */
+    bytes[15] = 156; bytes[16] = 162; bytes[17] = 152;
+
+    struct Lunar_Date lunar;
+    uint8_t term;
+    LUNAR_SolarToLunar(&lunar, 2030, 2, 3);
+    assert(!lunar.Year && !GetJieQi(2030, 4, 5, &term));
+    request(0, 30);
+    assert(command_reply(5) == 20 && (response[19] & EPD_HOLIDAY_STATUS_CALENDAR_SYNC));
+    bytes[13] ^= 2U; /* An in-range Spring Festival date inconsistent with the previous months. */
+    calendar_stage(31, bytes, sizeof(bytes));
+    assert(command_reply(5) == 5 && response[4] == RS_INVALID);
+    lite_holiday_cancel();
+    bytes[13] ^= 2U;
+    calendar_stage(32, bytes, sizeof(bytes));
+    assert(!command_reply(5));
+    complete(true);
+    assert(response[2] == EPD_EXT_RECORD_CALENDAR);
+    lite_store_init(io);
+    assert(calendar_resources_year_max() == 2030);
+    LUNAR_SolarToLunar(&lunar, 2030, 2, 2);
+    assert(lunar.Year == 2029 && lunar.Month == 12 && lunar.Date == 30);
+    LUNAR_SolarToLunar(&lunar, 2030, 2, 3);
+    assert(lunar.Year == 2030 && lunar.Month == 1 && lunar.Date == 1);
+    assert(GetJieQi(2030, 4, 5, &term) && term == 5);
+    assert(!GetJieQi(2031, 1, 1, &term));
+    LUNAR_SolarToLunar(&lunar, 2026, 2, 17);
+    assert(lunar.Year == 2026 && lunar.Month == 1 && lunar.Date == 1);
+    assert(calendar_lite_supports_year(2029) && calendar_lite_supports_year(2030));
+    bool work;
+    assert(calendar_resource_holiday(2027, 1, 7, &work) && work);
+    request(0, 33); command[2] = EPD_EXT_RECORD_CALENDAR;
+    assert(command_reply(5) == 13 && u16(response + 7) == sizeof(bytes));
+    assert(resource_get_u32(response + 9) == crc32(bytes, sizeof(bytes)));
+    put16(command + 5, 11);
+    assert(command_reply(7) == 16 && !memcmp(response + 9, bytes + 11, 7));
+    unsigned before = submissions;
+    calendar_stage(34, bytes, sizeof(bytes));
+    assert(command_reply(5) == 13 && response[4] == RS_OK && submissions == before);
+}
+
+static void calendar_capacity_scenario(const lite_store_io_t *io)
+{
+    uint8_t bytes[LITE_CALENDAR_MAX] = {0};
+    const uint16_t first = 2033, last = first + LITE_CALENDAR_MAX_YEARS - 1U;
+    put16(bytes, first);
+    put16(bytes + 2, last);
+    unsigned spring = 47U;
+    /* Synthetic, consecutive 354/384-day lunar years exercise the size limit. */
+    for (uint16_t year = first - 1U; year <= last; ++year) {
+        bool leap_month = spring <= 32U;
+        unsigned date = spring <= 31U ? 32U + spring : 64U + spring - 31U;
+        unsigned months = leap_month ? (1U << 13) | 0xFE0U : 0xFC0U;
+        resource_put_u32(bytes + 4U + 7U * (year - first + 1U), ((uint32_t)date << 17) | months);
+        spring += (leap_month ? 384U : 354U) - 365U - is_leap(year);
+    }
+    calendar_stage(35, bytes, sizeof(bytes));
+    assert(!command_reply(5));
+    complete(true);
+    request(2, 36); command[2] = EPD_EXT_RECORD_CALENDAR;
+    memset(command + 5, 0, 10);
+    put16(command + 9, sizeof(bytes) + 7U);
+    assert(command_reply(15) == 5 && response[4] == RS_INVALID && !lite_store_busy());
+
+    unsigned before = erases;
+    for (unsigned i = 0; i < 155U; ++i) {
+        uint8_t config[14] = {(uint8_t)i};
+        assert(lite_nvm_submit(1, config, sizeof(config)));
+        unsigned limit = 100U;
+        while (!finished && limit--) pump();
+        assert(limit && lite_nvm_take(1, &success, &revision, &checksum) && success);
+    }
+    assert(erases > before);
+    lite_store_init(io);
+    uint16_t length;
+    const uint8_t *saved = lite_store_view(LITE_CALENDAR_TYPE, &length, NULL, NULL);
+    assert(saved && length == sizeof(bytes) && !memcmp(saved, bytes, length));
+    assert(calendar_lite_supports_year(first) && calendar_lite_supports_year(last));
+    assert(!calendar_lite_supports_year(first - 1U) && !calendar_lite_supports_year(last + 1U));
+}
+
 int main(void) {
     memset(flash,0xFF,sizeof(flash));
     const lite_store_io_t io={(const uint8_t *)flash,write_io,erase_io};lite_store_init(&io);
@@ -285,5 +397,7 @@ int main(void) {
 #if EPD_FEATURE_LITE_PERSONAL
     personal_scenario(&io);
 #endif
+    calendar_scenario(&io);
+    calendar_capacity_scenario(&io);
     puts("PASS: holiday framing/CRC/retries, leased staging, durable ACK, failures, compaction, MTU20, disconnect/CCCD");
 }

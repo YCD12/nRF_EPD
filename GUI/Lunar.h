@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <string.h>
 
+int is_leap(int year);
+
 /*
  * 时间基准
  */

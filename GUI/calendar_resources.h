@@ -30,6 +30,12 @@ bool calendar_resources_ready(void);
 uint16_t calendar_resources_year_min(void);
 uint16_t calendar_resources_year_max(void);
 uint16_t calendar_resources_holiday_year(void);
+/* Lite selects one calculation window for the entire date, including dates
+ * before Lunar New Year that use the preceding year's row. */
+bool calendar_lite_lunar_data(uint16_t year, uint32_t date, uint32_t *new_year, uint32_t *months);
+bool calendar_lite_jieqi_bits(uint16_t year, uint8_t byte, uint8_t *bits);
+bool calendar_lite_supports_year(uint16_t year);
+bool calendar_lite_validate(const uint8_t *data, uint16_t length);
 bool calendar_resource_read(calendar_resource_section_t section, uint16_t index,
                             void *data, size_t length);
 bool calendar_resource_text(calendar_resource_section_t section, uint16_t index,

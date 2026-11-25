@@ -434,7 +434,7 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
         char festival_buf[10] = {0};
         const char* festival;
         bool work = false;
-        bool has_holiday = calendar_resource_holiday(year, month, day, &work);
+        bool has_holiday = (!EPD_IS_LITE || dayLunar.Year) && calendar_resource_holiday(year, month, day, &work);
 
         bool replace_below = has_anno && calendar_annotation_replaces_label(&anno);
         uint16_t anno_fg = GFX_BLACK;

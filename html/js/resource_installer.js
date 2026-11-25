@@ -390,6 +390,15 @@
   }
 
   async function saveHolidays(table, parent = null, options = {}) {
+    return updateCalendar((session, settings) => root.ChinaHolidaySync.save(session, table, settings), parent, options);
+  }
+
+  async function saveCalendar(data, available, parent, options) {
+    return updateCalendar((session, settings) => root.ChinaHolidaySync.update(session,
+      current => root.CalendarSync.merge(current, data, available, settings.confirmAdjacentYears), settings), parent, options);
+  }
+
+  async function updateCalendar(action, parent, options) {
     const session = client;
     if (running || !session || !root.ChinaHolidaySync || root.ExternalResourceEditor?.busy())
       throw new Error('设备资源连接不可用或正在执行其他任务');
@@ -398,7 +407,7 @@
     try {
       if (owner) root.DeviceOperations.assert(owner);
       session.owner = owner; running = true; controls();
-      return await root.ChinaHolidaySync.save(session, table, { ...options,
+      return await action(session, { ...options,
         assertCurrent: () => { ensureCurrent(session); if (owner) root.DeviceOperations.assert(owner); },
         onWrite: () => { markResourcesChanged(); markCalendarChanged(5); },
       });
@@ -1083,6 +1092,6 @@
   renderBundle(); renderUsage(); renderVersions(); renderReadback(); renderRecovery();
   controls();
   root.ExternalResourceInstaller = { bind, disconnect, notification, refresh, readback, saveReadback, saveRecovery, retry, install, runOffline,
-    erase, ensureFonts, saveTodo, readTodo, saveHolidays, loadBundle, loadLatestOutput, controls, getBundle: () => bundle,
+    erase, ensureFonts, saveTodo, readTodo, saveHolidays, saveCalendar, loadBundle, loadLatestOutput, controls, getBundle: () => bundle,
     selectionVersion: () => bundleGeneration, busy: () => running };
 })(globalThis);

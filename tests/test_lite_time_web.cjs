@@ -9,7 +9,7 @@ function fixture() {
   const context = vm.createContext({
     console, setTimeout, clearTimeout, TextEncoder, TextDecoder,
     Uint8Array, DataView, window: {},
-    document: { readyState: 'test', addEventListener() {}, getElementById() { return null; } },
+    document: { readyState: 'test', addEventListener() {}, getElementById() { return null; }, querySelectorAll() { return []; } },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../html/js/main.js'), 'utf8'), context);
   vm.runInContext('addLog = () => {}; showToast = () => {};', context);
@@ -266,6 +266,63 @@ test('holiday INVALID fails immediately; BUSY retries the same token', async () 
     else assert.equal((await vm.runInContext('holidayRequest(0,[],8,{})',context))[4],0);
     assert.equal(context.calls,result===1?1:2);
   }
+});
+
+test('Lite calendar sync verifies record 6 even when the optional holiday status refresh fails', async () => {
+  const context = fixture();
+  const calendarSync = require('../html/js/calendar_sync.js');
+  context.window.CalendarSync = calendarSync;
+  context.calendar = calendarSync.selectYears(calendarSync.bundledData, 2030, 2031);
+  vm.runInContext(`
+    let staged, saved, bytesRead = 0, commits = 0, holidayRefreshes = 0;
+    const owner = DeviceOperations.begin('calendar-sync');
+    currentMtuValue = () => 20;
+    loadHolidayStatus = async () => { ++holidayRefreshes; throw new Error('年度表回复超时'); };
+    write = async (cmd, payload) => {
+      const [op, record, schema, token] = payload;
+      const fields = new DataView(Uint8Array.from(payload.slice(4)).buffer);
+      const size = op === 0 ? (record === 3 ? 20 : payload.length === 4 ? 13 : 9 + Math.min(11, saved.length - fields.getUint16(0, true))) : op === 4 ? 13 : 7;
+      const reply = new Uint8Array(size), result = new DataView(reply.buffer);
+      reply.set([0xad, op, record, token, 0]);
+      if (op === 0 && record === 3) reply[19] = 2;
+      else if (op === 0 && payload.length === 4) {
+        result.setUint16(5, 123, true);
+        if (saved) {
+          result.setUint16(7, saved.length, true);
+          result.setUint32(9, holidayCrc32(saved), true);
+        }
+      } else if (op === 0) {
+        const offset = fields.getUint16(0, true);
+        result.setUint16(5, offset, true);
+        result.setUint16(7, saved.length, true);
+        reply.set(saved.subarray(offset, offset + size - 9), 9);
+        bytesRead += size - 9;
+      } else if (op === 2) {
+        if (record !== 6 || schema !== 1 || fields.getUint32(0)) throw new Error('bad BEGIN');
+        staged = new Uint8Array(fields.getUint16(4, true));
+      } else if (op === 3) {
+        const offset = fields.getUint16(0, true), part = Uint8Array.from(payload.slice(9));
+        if (part.length > 10 || holidayCrc16(part) !== fields.getUint16(3, true)) throw new Error('bad DATA');
+        staged.set(part, offset);
+        result.setUint16(5, offset + part.length, true);
+      } else if (op === 4) {
+        saved = staged;
+        ++commits;
+        result.setUint32(9, holidayCrc32(saved), true);
+      }
+      handleNotify(result);
+      return cmd === 0x27;
+    };
+  `, context);
+  const result = await vm.runInContext('uploadLiteCalendar(calendar, owner)', context);
+  assert.equal(result.changed, true);
+  assert.equal(result.min, 2030);
+  assert.equal(result.max, 2031);
+  assert.equal(vm.runInContext('bytesRead', context), 25);
+  assert.equal(vm.runInContext('holidayRefreshes', context), 1);
+  assert.equal(vm.runInContext('liteCalendarCapacity', context), 123);
+  assert.equal((await vm.runInContext('uploadLiteCalendar(calendar, owner)', context)).changed, false);
+  assert.equal(vm.runInContext('commits', context), 1);
 });
 
 test('lite never binds the external resource client; legacy full keeps fallback', () => {

@@ -2,13 +2,24 @@
  * whose literal suffixes must disappear when lunar data is unavailable. */
 #include "../GUI/GUI.c"
 #include "builtin_calendar_resources.h"
+#include "lite_store.h"
 #include <assert.h>
 #include <stdio.h>
 static unsigned header_ink, lunar_ink;
 static bool synced=true;
+static bool downloaded_calendar;
+static const uint8_t calendar_2030[] = {
+    0xee, 0x07, 0xee, 0x07, 0xa6, 0x1a, 0x9a, 0, 190, 166, 153, 0x54, 0x0b, 0x86, 0, 156, 162, 152,
+};
 static uint32_t pixels=2166136261U;
 bool lite_time_valid(void) { return synced; }
 bool lite_time_has_date(void) { return true; }
+const uint8_t *lite_store_view(uint8_t type, uint16_t *size, uint32_t *revision, uint32_t *crc) {
+    (void)revision; (void)crc;
+    if (!downloaded_calendar || type != LITE_CALENDAR_TYPE) return NULL;
+    *size = sizeof(calendar_2030);
+    return calendar_2030;
+}
 int lite_holiday_lookup(uint16_t y,uint8_t m,uint8_t d,bool *w) {
     (void)y;(void)m;(void)d;(void)w;return -1;
 }
@@ -74,6 +85,11 @@ int main(void) {
     assert(GetJieQiStr(2026,12,31,&days)==24 && days>0);
     assert(GetJieQiStr(2028,12,31,&days)==24 && days>0);
     assert(GetJieQiStr(2029,12,31,&days)==0xFF);
+    downloaded_calendar = true;
+    render(2030, true);
+    assert(GetJieQiStr(2029,12,31,&days)==24 && days>0);
+    assert(GetJieQi(2030,4,5,&jq) && jq==5);
+    downloaded_calendar = false;
     /* All calendar months, both SYNC states and week-start variants. */
     for(unsigned y=2026;y<=2029;y++) for(unsigned m=0;m<12;m++) {
         /* transformTimeStruct expects absolute year and one-based month. */

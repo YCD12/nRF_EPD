@@ -71,17 +71,18 @@ run test_lite_420_calendar -DEPD_PROFILE_LITE=1 -DEPD_PROFILE_SSD1619_420=1 \
 run test_lite_config -Itests/lite_platform_stubs -IEPD/board -IEPD/storage -IEPD/app EPD/board/EPD_config_lite.c tests/test_lite_config.c
 run test_lite_nvm -I. -Itests/lite_nvm_stubs -IEPD/storage EPD/storage/lite_store.c tests/test_lite_nvm.c
 run test_lite_broadcast -DEPD_PROFILE_LITE=1 -Itests/lite_platform_stubs -IEPD/board -IEPD/storage -IEPD/app -IEPD/service EPD/app/lite_broadcast.c tests/test_lite_broadcast.c
-run test_lite_store -IEPD/storage tests/test_lite_store.c EPD/storage/lite_store.c
+run test_lite_store -IEPD/storage tests/test_lite_store.c EPD/storage/lite_store.c EPD/storage/resource_crc.c
+run test_lite_420_store -DEPD_PROFILE_SSD1619_420=1 -IEPD/storage tests/test_lite_store.c EPD/storage/lite_store.c EPD/storage/resource_crc.c
 run test_lite_holiday -DEPD_PROFILE_LITE=1 -Itests/lite_platform_stubs -IEPD/storage -IEPD/app -IEPD/service -IGUI \
     tests/test_lite_holiday.c EPD/app/lite_holiday.c EPD/service/lite_holiday_transfer.c \
     EPD/storage/lite_store.c EPD/storage/resource_crc.c EPD/storage/resource_store_lite.c \
-    GUI/calendar_resources.c GUI/builtin_calendar_resources.c
+    GUI/calendar_resources.c GUI/builtin_calendar_resources.c GUI/Lunar.c
 run test_lite_personal -DEPD_PROFILE_LITE=1 -DEPD_PROFILE_SSD1619_420=1 \
     -DGUI_USE_EXTERNAL_FONTS=0 -DGUI_INCLUDE_INTERNAL_FONTS=1 \
     -Itests/lite_platform_stubs -IEPD/storage -IEPD/app -IEPD/service -IGUI \
     tests/test_lite_holiday.c EPD/app/lite_holiday.c EPD/app/lite_personal.c EPD/service/lite_holiday_transfer.c \
     EPD/storage/lite_store.c EPD/storage/resource_crc.c EPD/storage/resource_store_lite.c \
-    GUI/calendar_resources.c GUI/builtin_calendar_resources.c GUI/Adafruit_GFX.c GUI/u8g2_font.c GUI/fonts.c GUI/font_geometry.c
+    GUI/calendar_resources.c GUI/builtin_calendar_resources.c GUI/Lunar.c GUI/Adafruit_GFX.c GUI/u8g2_font.c GUI/fonts.c GUI/font_geometry.c
 run test_lite_annotation_read -IGUI -IEPD/app GUI/calendar_annotations_lite.c tests/test_lite_annotation_read.c
 run test_lite_time -IEPD/app -IEPD/storage -IEPD/service EPD/app/lite_time.c tests/test_lite_time.c
 run test_ui_resources -DUI_RESOURCES_HOST_TEST  -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service -IGUI \

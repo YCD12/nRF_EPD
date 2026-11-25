@@ -694,6 +694,7 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
         /* This stop-and-wait channel requires a notification receiver. */
         if (!p_epd->is_notification_enabled) return;
         if (length >= 5U && (p_data[2] == EPD_EXT_RECORD_HOLIDAY ||
+            p_data[2] == EPD_EXT_RECORD_CALENDAR ||
             (EPD_FEATURE_LITE_PERSONAL && (p_data[2] == EPD_EXT_RECORD_ANNOTATIONS ||
                                           p_data[2] == EPD_EXT_RECORD_TODO)))) {
             lite_holiday_receive(p_data, length, p_epd->connection_generation);

@@ -269,9 +269,15 @@ nRF_EPD/
 6. 需要 OTA 时，在新版主控台打开固件升级页，选择设备匹配的已签名 ZIP。
 7. 需要查命令和通知格式时，查看 [docs/ble-protocol.md](docs/ble-protocol.md)。
 
+### 网页同步农历与节气
+
+连接设备后，在「农历与节气」选择起始年和结束年，再点击「同步农历与节气」。7.5 寸 UC8179 Full 和 Lite、4.2 寸 SSD1619 Lite 共用这一入口。网页可选 2026–2032 年，也可导入 JSON，文件需包含 `year_min`、`year_max`、`lunar_month_days`、`solar_new_year` 和 `jieqi_year_bits`。计算表需携带起始年的前一年数据，用于计算春节前的农历日期。[香港天文台公历与农历对照表](https://www.weather.gov.hk/en/gts/time/conversion.htm)
+
+两个 Lite 目标保持固件版本 `0x21`，网页通过设备能力识别含历法同步的构建。Lite 内部 Flash 保存一份覆盖表，最多 16 个连续年份（123 B 载荷）。同步全部 2026–2032 年需 60 B 载荷。再次同步会替换覆盖表，内置的 2026–2029 年仍可作为后备。Full 使用 16 KiB 外置日历分区，更新所选年份并保留已有年份。若两段年份之间有空缺，网页从所载入的数据补齐中间年份。「休 / 班」标记使用「节假日与调休」入口。
+
 ## 固件编译与刷机
 
-Full / Lite 共用 56 KiB 应用区（`0x19000–0x27000`）和 8 KiB 内置应用数据区域（`0x27000–0x29000`），均停用 SDK FDS。Full 的配置、日期标注、待办及字体使用外置 Flash；Lite 仅保留日历 / 传图，配置、时间锚点、广播设置和年度节假日覆盖表使用内部 Flash，固定日历资源及字库随应用编译。需要更新修复后的 Bootloader 时，通过 SWD 安装配套完整 HEX；应用 OTA 仅更新应用。布局背景见 [8 KiB 保留区说明](docs/internal-flash-8k-20261008.md)，Lite 范围与验收状态见 [实施计划](docs/lite-implementation-plan-20261111.md) 和 [最新进度](docs/lite-p1-progress-20261111.md)。
+Full / Lite 共用 56 KiB 应用区（`0x19000–0x27000`）和 8 KiB 内置应用数据区域（`0x27000–0x29000`），均停用 SDK FDS。Full 的配置、日期标注、待办及字体使用外置 Flash。Lite 的配置、时间锚点、广播设置、年度节假日和历法覆盖表使用内部 Flash，出厂历法、固定布局和字库随应用编译。需要更新修复后的 Bootloader 时，通过 SWD 安装配套完整 HEX。应用 OTA 仅更新应用。布局背景见 [8 KiB 保留区说明](docs/internal-flash-8k-20261008.md)，Lite 范围与验收状态见 [实施计划](docs/lite-implementation-plan-20261111.md) 和 [最新进度](docs/lite-p1-progress-20261111.md)。
 
 当前待办日期刷新修正、验证结果及 Bootloader 源码目录缺失问题见 [2026-10-10 代码复核](docs/current-code-review-20261010.md)。
 

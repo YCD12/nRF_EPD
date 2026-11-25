@@ -32,6 +32,24 @@ function fixture() {
   return {run, context, element, logs, writes, identity};
 }
 
+test('both Lite screen profiles enable calendar upload only after negotiating record 6', async () => {
+  for (const identity of [[0x21, 1, 3, 0x7e], [0x21, 1, 0x1b, 0x7f]]) {
+    const f = fixture();
+    f.identity(identity);
+    const check = 'devicePacketSupported([0x27, 0, 6, 1, 1])';
+    assert.equal(f.run(check), false);
+    f.run(`holidayRequest = async () => {
+      const reply = new Uint8Array(20);
+      reply[19] = 2;
+      return reply;
+    };`);
+    await f.run('loadHolidayStatus({})');
+    assert.equal(f.run(check), true);
+    f.run('disconnect()');
+    assert.equal(f.run(check), false);
+  }
+});
+
 test('same version identifies lite/full by product bits and restores controls across reconnect', () => {
   const f=fixture();
   f.identity([0x21,1,3,0x7e]);

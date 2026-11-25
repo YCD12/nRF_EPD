@@ -1,4 +1,5 @@
 #include "lite_store.h"
+#include "resource_store.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +37,98 @@ static unsigned read_value(unsigned type) {
     uint32_t v=0; uint16_t n=0;
     assert(lite_store_read(type,&v,4,&n,NULL,NULL) && n==4); return v;
 }
+
+static void test_legacy_rollback(void) {
+    memset(flash,0xFF,8192); reboot();
+    uint32_t config=11;
+    uint8_t calendar[18]={1}, replacement[18]={2}, readback[18];
+    assert(lite_store_write(1,&config,4)); finish();
+    assert(lite_store_write(LITE_CALENDAR_TYPE,calendar,sizeof(calendar))); finish();
+    config=77;
+    assert(lite_store_write(1,&config,4)); finish();
+
+    /* Emulate the old scan and its first compaction. It stops when it sees
+     * the footer but must have reached the newest configuration first. */
+    const uint8_t *old_latest[LITE_LEGACY_TYPES]={0};
+    const uint8_t *source_page=flash+LITE_STORE_PAGE, *end=source_page+LITE_STORE_PAGE;
+    for(const uint8_t *record=source_page+16; record+20<=end;) {
+        uint8_t type=record[0];
+        if(!type || type>LITE_LEGACY_TYPES) break;
+        old_latest[type-1]=record;
+        unsigned length=record[4] | ((unsigned)record[5]<<8);
+        record+=(20U+length+3U)&~3U;
+    }
+    assert(old_latest[0] && old_latest[0][20]==77);
+    memset(flash,0xFF,LITE_STORE_PAGE);
+    memcpy(flash,source_page,16);
+    ++flash[8]; /* the newer committed page uses the next generation */
+    unsigned offset=16;
+    for(unsigned i=0;i<LITE_LEGACY_TYPES;++i) {
+        const uint8_t *record=old_latest[i];
+        if(!record) continue;
+        unsigned length=record[4] | ((unsigned)record[5]<<8);
+        unsigned bytes=(20U+length+3U)&~3U;
+        memcpy(flash+offset,record,bytes);
+        offset+=bytes;
+    }
+    reboot();
+    assert(read_value(1)==77);
+    assert(lite_store_read(LITE_CALENDAR_TYPE,readback,sizeof(readback),NULL,NULL,NULL));
+    assert(!memcmp(readback,calendar,sizeof(calendar)));
+
+    /* Try the rollover twice. Cut power during the recovery copy first,
+     * then just after the source page has been erased on retry. */
+    assert(lite_store_write(LITE_CALENDAR_TYPE,replacement,sizeof(replacement)));
+    lite_store_process();
+    assert(io_pending && !erase_pending && address<LITE_STORE_PAGE);
+    flash_words[address/4]&=source[0];
+    reboot();
+    assert(lite_store_read(LITE_CALENDAR_TYPE,readback,sizeof(readback),NULL,NULL,NULL));
+    assert(!memcmp(readback,calendar,sizeof(calendar)));
+    assert(lite_store_write(LITE_CALENDAR_TYPE,replacement,sizeof(replacement)));
+    lite_store_process(); finish_io();
+    lite_store_process();
+    assert(io_pending && erase_pending && address==LITE_STORE_PAGE);
+    finish_io();
+    assert(lite_store_read(LITE_CALENDAR_TYPE,readback,sizeof(readback),NULL,NULL,NULL));
+    assert(!memcmp(readback,calendar,sizeof(calendar)));
+    reboot();
+    assert(read_value(1)==77);
+    assert(lite_store_read(LITE_CALENDAR_TYPE,readback,sizeof(readback),NULL,NULL,NULL));
+    assert(!memcmp(readback,calendar,sizeof(calendar)));
+    assert(lite_store_write(LITE_CALENDAR_TYPE,replacement,sizeof(replacement))); finish(); reboot();
+    assert(lite_store_read(LITE_CALENDAR_TYPE,readback,sizeof(readback),NULL,NULL,NULL));
+    assert(!memcmp(readback,replacement,sizeof(replacement)));
+}
+
+static void test_inline_calendar_migration(void) {
+    memset(flash,0xFF,8192); reboot();
+    uint32_t config=11;
+    uint8_t calendar[18]={1}, readback[18];
+    assert(lite_store_write(1,&config,4)); finish();
+    assert(lite_store_write(LITE_CALENDAR_TYPE,calendar,sizeof(calendar))); finish();
+    config=77;
+    assert(lite_store_write(1,&config,4)); finish();
+
+    /* Re-create an earlier 0x21 page with an inline type 8 followed by a
+     * normal record. Keep the same payload and restore the old header CRC. */
+    uint8_t *page=flash+LITE_STORE_PAGE;
+    uint8_t *footer=page+LITE_STORE_PAGE-((20U+LITE_CALENDAR_MAX+3U)&~3U);
+    memmove(page+16+40,page+16,48);
+    memcpy(page+16,footer,40);
+    page[16+6]=0;
+    uint32_t header_crc=UINT32_MAX^resource_crc32(UINT32_MAX,page+16,12);
+    for(unsigned i=0;i<4U;++i) page[16+12+i]=(uint8_t)(header_crc>>(8U*i));
+    memset(footer,0xFF,40);
+    reboot();
+    assert(read_value(1)==77 && lite_store_migrate_calendar());
+    finish(); reboot();
+    assert(!lite_store_migrate_calendar() && read_value(1)==77);
+    assert(lite_store_read(LITE_CALENDAR_TYPE,readback,sizeof(readback),NULL,NULL,NULL));
+    assert(!memcmp(readback,calendar,sizeof(calendar)));
+    assert(flash[16]==1U);
+}
+
 int main(void) {
     memset(flash,0xFF,8192); reboot();
     uint32_t a=11,b=22;
@@ -47,10 +140,11 @@ int main(void) {
     lite_store_stage_release(); assert(!lite_store_busy());
     leased=lite_store_stage_acquire(); assert(leased);
     memset(leased,0xA5,LITE_STORE_MAX);
-    assert(lite_store_write(4,leased,LITE_STORE_MAX));
+    const uint16_t holiday_capacity=748U;
+    assert(lite_store_write(4,leased,holiday_capacity));
     assert(!lite_store_stage_acquire()); finish();
     uint16_t size=0; const uint8_t *view=lite_store_view(4,&size,NULL,NULL);
-    assert(view && size==LITE_STORE_MAX);
+    assert(view && size==holiday_capacity);
     for(unsigned i=0;i<size;i++) assert(view[i]==0xA5);
     assert(lite_store_write(1,&a,4)); a=99; /* input copied before return */
     busy_once=true; finish(); assert(read_value(1)==11);
@@ -84,6 +178,8 @@ int main(void) {
     assert(read_value(1)==1000);
     assert(lite_store_write(2,NULL,0)); finish(); reboot();
     uint16_t len=99; assert(lite_store_read(2,NULL,0,&len,NULL,NULL) && len==0);
-    puts("PASS: lite A/B store, busy/error, compaction, reset recovery, tombstones");
+    test_legacy_rollback();
+    test_inline_calendar_migration();
+    puts("PASS: lite A/B store, busy/error, compaction, reset recovery, tombstones and legacy rollback");
     return 0;
 }
