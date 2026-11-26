@@ -104,6 +104,15 @@ run test_advertising -DSVCALL_AS_NORMAL_FUNCTION -DS112 \
     SDK/17.1.0_ddde560/components/ble/common/ble_advdata.c \
     SDK/17.1.0_ddde560/components/ble/ble_advertising/ble_advertising.c \
     EPD/service/epd_advertising.c tests/test_advertising.c
+run test_advertising_lite -DEPD_PROFILE_LITE=1 -DSVCALL_AS_NORMAL_FUNCTION -DS112 \
+    -Itests/advertising_stubs -Itests/storage_stubs -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service \
+    -ISDK/17.1.0_ddde560/components/softdevice/s112/headers \
+    -ISDK/17.1.0_ddde560/components/libraries/util \
+    -ISDK/17.1.0_ddde560/components/ble/common \
+    -ISDK/17.1.0_ddde560/components/ble/ble_advertising \
+    SDK/17.1.0_ddde560/components/ble/common/ble_advdata.c \
+    SDK/17.1.0_ddde560/components/ble/ble_advertising/ble_advertising.c \
+    EPD/service/epd_advertising.c tests/test_advertising.c
 run test_command_queue -Itests/font_transfer_stubs  -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service tests/test_command_queue.c
 run test_offline  -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service tests/test_offline.c
 run test_async_queues -Itests/font_transfer_stubs  -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service -IGUI \

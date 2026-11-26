@@ -9,7 +9,6 @@
 #define NRF_ERROR_INVALID_STATE 8U
 #define BLE_CONN_HANDLE_INVALID 65535U
 #define BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION 0x13U
-#define BLE_ADV_MODE_FAST 1U
 #define NRF_LOG_INFO(...) ((void)0)
 #define NRF_LOG_DEBUG(...) ((void)0)
 #define APP_ERROR_CHECK(code) assert((code) == NRF_SUCCESS)
@@ -34,8 +33,8 @@ static uint8_t m_wakeup_pin = 0xFFU;
 static unsigned starts, disconnects, sleeps, gpio_arm, gpio_disarm;
 static unsigned disconnect_error;
 static bool sense_armed;
-static unsigned ble_advertising_start(void *adv, unsigned mode)
-{ (void)adv; assert(mode == BLE_ADV_MODE_FAST); starts++; return 0; }
+static unsigned epd_advertising_start(void *adv)
+{ assert(adv == &m_advertising); starts++; return 0; }
 static unsigned sd_ble_gap_disconnect(unsigned handle, unsigned reason)
 { assert(handle == m_conn_handle && reason == 0x13); disconnects++; return disconnect_error; }
 static bool epd_resources_ready(void) { return ready; }

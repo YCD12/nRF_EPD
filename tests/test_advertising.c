@@ -4,17 +4,41 @@
 #include <stdio.h>
 #include <string.h>
 #include "epd_advertising.h"
+#include "epd_features.h"
 
 static uint8_t device_name[248];
 static uint16_t device_name_length;
-static uint32_t name_error, uuid_error, configure_error;
+static uint32_t name_error, uuid_error, configure_error, start_error;
 static unsigned uuid_calls, uuid_fail_call, configure_calls, start_calls, stop_calls;
 static bool bad_uuid_length;
 static ble_gap_adv_params_t configured_params;
 static const ble_gap_adv_data_t *configured_data;
 static ble_adv_evt_t events[32];
 static unsigned event_count;
+static unsigned error_count;
 static const ble_uuid_t vendor_uuid = {1, BLE_UUID_TYPE_VENDOR_BEGIN};
+
+enum observation_type { CONFIGURE, START, ADV_EVENT, ASYNC_ERROR };
+typedef struct {
+    enum observation_type type;
+    uint32_t result;
+    ble_gap_adv_params_t params;
+    uint8_t handle, tag;
+    uint16_t adv_length, scan_length;
+    uint8_t adv[31], scan[31];
+    ble_adv_evt_t event;
+} observation_t;
+static observation_t observations[64];
+static unsigned observation_count;
+
+static observation_t *observe(enum observation_type type)
+{
+    assert(observation_count < sizeof(observations) / sizeof(observations[0]));
+    observation_t *entry = &observations[observation_count++];
+    memset(entry, 0, sizeof(*entry));
+    entry->type = type;
+    return entry;
+}
 
 uint32_t sd_ble_gap_device_name_get(uint8_t *out, uint16_t *length)
 {
@@ -63,6 +87,17 @@ uint32_t sd_ble_gap_adv_set_configure(uint8_t *handle, const ble_gap_adv_data_t 
                                     const ble_gap_adv_params_t *params)
 {
     ++configure_calls;
+    observation_t *entry = observe(CONFIGURE);
+    entry->handle = *handle;
+    entry->result = configure_error;
+    entry->params = *params;
+    if (data) {
+        entry->adv_length = data->adv_data.len;
+        entry->scan_length = data->scan_rsp_data.len;
+        assert(entry->adv_length <= sizeof(entry->adv) && entry->scan_length <= sizeof(entry->scan));
+        memcpy(entry->adv, data->adv_data.p_data, entry->adv_length);
+        memcpy(entry->scan, data->scan_rsp_data.p_data, entry->scan_length);
+    }
     if (configure_error) return configure_error;
     assert(params != NULL);
     configured_params = *params;
@@ -75,7 +110,11 @@ uint32_t sd_ble_gap_adv_start(uint8_t handle, uint8_t tag)
 {
     assert(handle == 0 && tag == 1);
     ++start_calls;
-    return NRF_SUCCESS;
+    observation_t *entry = observe(START);
+    entry->handle = handle;
+    entry->tag = tag;
+    entry->result = start_error;
+    return start_error;
 }
 
 uint32_t sd_ble_gap_adv_stop(uint8_t handle)
@@ -89,20 +128,27 @@ static void on_adv(ble_adv_evt_t event)
 {
     assert(event_count < sizeof(events) / sizeof(events[0]));
     events[event_count++] = event;
+    observe(ADV_EVENT)->event = event;
+}
+
+static void on_error(uint32_t error)
+{
+    ++error_count;
+    observe(ASYNC_ERROR)->result = error;
 }
 
 static void reset_stubs(void)
 {
-    name_error = uuid_error = configure_error = 0;
+    name_error = uuid_error = configure_error = start_error = 0;
     uuid_calls = uuid_fail_call = configure_calls = start_calls = stop_calls = 0;
     bad_uuid_length = false;
     configured_data = NULL;
-    event_count = 0;
+    event_count = error_count = observation_count = 0;
 }
 
 static uint32_t compact_init(ble_advertising_t *adv, const ble_uuid_t *uuid)
 {
-    return epd_advertising_init(adv, uuid, 400, 12000, 1, on_adv);
+    return epd_advertising_init(adv, uuid, 400, EPD_IS_LITE ? 0 : 12000, 1, on_adv);
 }
 
 static void compare_sdk(uint16_t name_length, const ble_uuid_t *uuid)
@@ -113,12 +159,14 @@ static void compare_sdk(uint16_t name_length, const ble_uuid_t *uuid)
     device_name_length = name_length;
     for (unsigned i = 0; i < sizeof(device_name); ++i) device_name[i] = (uint8_t)('A' + i % 26);
     init.advdata.name_type = BLE_ADVDATA_FULL_NAME;
-    init.advdata.flags = BLE_GAP_ADV_FLAGS_LE_ONLY_LIMITED_DISC_MODE;
+    init.advdata.flags = EPD_IS_LITE ? BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE
+                                  : BLE_GAP_ADV_FLAGS_LE_ONLY_LIMITED_DISC_MODE;
     init.srdata.uuids_complete.uuid_cnt = 1;
     init.srdata.uuids_complete.p_uuids = (ble_uuid_t *)uuid;
     init.config.ble_adv_fast_enabled = true;
     init.config.ble_adv_fast_interval = 400;
-    init.config.ble_adv_fast_timeout = 12000;
+    init.config.ble_adv_fast_timeout = EPD_IS_LITE ? 0 : 12000;
+    init.config.ble_adv_on_disconnect_disabled = EPD_IS_LITE;
     init.evt_handler = on_adv;
     assert(ble_advertising_init(&reference, &init) == NRF_SUCCESS);
     ble_advertising_conn_cfg_tag_set(&reference, 1);
@@ -170,43 +218,114 @@ static void failures(void)
     assert(!adv.initialized && configure_calls == 0);
 }
 
-static void lifecycle(void)
+static uint32_t sdk_start(ble_advertising_t *adv)
 {
+    return ble_advertising_start(adv, BLE_ADV_MODE_FAST);
+}
+
+static void lifecycle(bool reference)
+{
+    uint32_t (*start)(ble_advertising_t *) = reference ? sdk_start : epd_advertising_start;
+    void (*receive)(const ble_evt_t *, void *) = reference ? ble_advertising_on_ble_evt
+                                                         : epd_advertising_on_ble_evt;
     ble_advertising_t adv = {0};
     ble_evt_t event = {0};
     reset_stubs();
     assert(compact_init(&adv, &vendor_uuid) == NRF_SUCCESS);
-    assert(ble_advertising_start(&adv, BLE_ADV_MODE_FAST) == NRF_SUCCESS);
+    assert(start(&adv) == NRF_SUCCESS);
     assert(start_calls == 1 && configured_data == &adv.adv_data);
-    assert(configured_params.interval == 400 && configured_params.duration == 12000);
+    assert(configured_params.interval == 400 && configured_params.duration == (EPD_IS_LITE ? 0 : 12000));
     assert(configured_params.properties.type == BLE_GAP_ADV_TYPE_CONNECTABLE_SCANNABLE_UNDIRECTED);
     assert(events[event_count - 1] == BLE_ADV_EVT_FAST);
 
+    /* Unrelated disconnects must not restart the advertising set. */
+    event.header.evt_id = BLE_GAP_EVT_DISCONNECTED;
+    event.evt.gap_evt.conn_handle = 6;
+    receive(&event, &adv);
+    assert(start_calls == 1);
     event.header.evt_id = BLE_GAP_EVT_CONNECTED;
     event.evt.gap_evt.conn_handle = 7;
     event.evt.gap_evt.params.connected.role = BLE_GAP_ROLE_PERIPH;
-    ble_advertising_on_ble_evt(&event, &adv);
+    receive(&event, &adv);
+    assert(adv.current_slave_link_conn_handle == 7);
     event.header.evt_id = BLE_GAP_EVT_DISCONNECTED;
-    ble_advertising_on_ble_evt(&event, &adv);
-    assert(start_calls == 2 && adv.adv_mode_current == BLE_ADV_MODE_FAST);
+    receive(&event, &adv);
+    assert(start_calls == (EPD_IS_LITE ? 1U : 2U) && adv.adv_mode_current == BLE_ADV_MODE_FAST);
 
     event.header.evt_id = BLE_GAP_EVT_ADV_SET_TERMINATED;
+    event.evt.gap_evt.params.adv_set_terminated.reason = 0;
+    unsigned before_termination = event_count;
+    receive(&event, &adv);
+    assert(event_count == before_termination && adv.adv_mode_current == BLE_ADV_MODE_FAST);
     event.evt.gap_evt.params.adv_set_terminated.reason = BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT;
-    ble_advertising_on_ble_evt(&event, &adv);
+    receive(&event, &adv);
     assert(adv.adv_mode_current == BLE_ADV_MODE_IDLE);
     assert(events[event_count - 1] == BLE_ADV_EVT_IDLE);
 
     /* Same configuration update used when entering buttonless DFU. */
-    ble_adv_modes_config_t config = adv.adv_modes_config;
-    config.ble_adv_on_disconnect_disabled = true;
-    ble_advertising_modes_config_set(&adv, &config);
+    adv.adv_modes_config.ble_adv_on_disconnect_disabled = true;
     unsigned starts_before_dfu = start_calls;
     event.header.evt_id = BLE_GAP_EVT_CONNECTED;
     event.evt.gap_evt.params.connected.role = BLE_GAP_ROLE_PERIPH;
-    ble_advertising_on_ble_evt(&event, &adv);
+    receive(&event, &adv);
     event.header.evt_id = BLE_GAP_EVT_DISCONNECTED;
-    ble_advertising_on_ble_evt(&event, &adv);
+    receive(&event, &adv);
     assert(start_calls == starts_before_dfu);
+
+    /* Lite's configured interval and infinite timeout take effect on restart. */
+    adv.adv_modes_config.ble_adv_fast_interval = 1600U;
+    adv.adv_modes_config.ble_adv_fast_timeout = 0;
+    assert(start(&adv) == NRF_SUCCESS);
+    assert(configured_params.interval == 1600U && configured_params.duration == 0U);
+    unsigned before_failure = event_count;
+    configure_error = NRF_ERROR_BUSY;
+    assert(start(&adv) == NRF_ERROR_BUSY && event_count == before_failure);
+    configure_error = 0;
+    start_error = NRF_ERROR_INVALID_STATE;
+    assert(start(&adv) == NRF_ERROR_INVALID_STATE && event_count == before_failure);
+    start_error = 0;
+
+    event.header.evt_id = BLE_GAP_EVT_ADV_SET_TERMINATED;
+    event.evt.gap_evt.params.adv_set_terminated.reason = BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_LIMIT_REACHED;
+    receive(&event, &adv);
+    assert(adv.adv_mode_current == BLE_ADV_MODE_IDLE && events[event_count - 1] == BLE_ADV_EVT_IDLE);
+
+    /* Automatic restarts propagate errors through the SDK's optional handler. */
+    adv.adv_modes_config.ble_adv_on_disconnect_disabled = false;
+    adv.error_handler = on_error;
+    event.header.evt_id = BLE_GAP_EVT_DISCONNECTED;
+    start_error = NRF_ERROR_BUSY;
+    receive(&event, &adv);
+    assert(error_count == 1U);
+    start_error = 0;
+    configure_error = NRF_ERROR_BUSY;
+    receive(&event, &adv);
+    assert(error_count == 2U);
+    configure_error = 0;
+    start_error = NRF_ERROR_INVALID_STATE;
+    adv.error_handler = NULL;
+    receive(&event, &adv);
+    assert(error_count == 2U);
+    start_error = 0;
+
+    adv.evt_handler = NULL;
+    before_failure = event_count;
+    assert(start(&adv) == NRF_SUCCESS && event_count == before_failure);
+    event.header.evt_id = BLE_GAP_EVT_ADV_SET_TERMINATED;
+    event.evt.gap_evt.params.adv_set_terminated.reason = BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT;
+    receive(&event, &adv);
+    assert(adv.adv_mode_current == BLE_ADV_MODE_IDLE && event_count == before_failure);
+}
+
+static void compare_sdk_lifecycle(void)
+{
+    static observation_t expected[64];
+    lifecycle(true);
+    unsigned expected_count = observation_count;
+    memcpy(expected, observations, sizeof(expected));
+    lifecycle(false);
+    assert(observation_count == expected_count);
+    assert(memcmp(observations, expected, observation_count * sizeof(observations[0])) == 0);
 }
 
 int main(void)
@@ -218,7 +337,10 @@ int main(void)
         compare_sdk(lengths[i], &standard_uuid);
     }
     failures();
-    lifecycle();
-    puts("advertising: SDK byte/state equivalence, failures, reconnect, timeout and DFU OK");
+    assert(epd_advertising_start(NULL) == NRF_ERROR_NULL);
+    ble_advertising_t uninitialized = {0};
+    assert(epd_advertising_start(&uninitialized) == NRF_ERROR_INVALID_STATE);
+    compare_sdk_lifecycle();
+    puts("advertising: SDK payload/parameter/call equivalence, failures, reconnect, timeout and DFU OK");
     return 0;
 }

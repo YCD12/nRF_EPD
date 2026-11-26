@@ -37,7 +37,7 @@
  * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  */
-/* SDK 17.1 startup adapter, specialized for the EPD advertising payload. */
+/* SDK 17.1 adapter for the EPD's legacy, connectable advertising set. */
 #include "epd_advertising.h"
 #include "epd_features.h"
 
@@ -104,4 +104,56 @@ uint32_t epd_advertising_init(ble_advertising_t *advertising,
                                       &advertising->adv_params);
     if (err == NRF_SUCCESS) advertising->initialized = true;
     return err;
+}
+
+uint32_t epd_advertising_start(ble_advertising_t *advertising)
+{
+    if (advertising == NULL) return NRF_ERROR_NULL;
+    if (!advertising->initialized) return NRF_ERROR_INVALID_STATE;
+
+    advertising->adv_mode_current = BLE_ADV_MODE_FAST;
+    advertising->adv_evt = BLE_ADV_EVT_FAST;
+    advertising->adv_params.interval = advertising->adv_modes_config.ble_adv_fast_interval;
+    advertising->adv_params.duration = advertising->adv_modes_config.ble_adv_fast_timeout;
+    uint32_t result = sd_ble_gap_adv_set_configure(&advertising->adv_handle,
+                                                   &advertising->adv_data,
+                                                   &advertising->adv_params);
+    if (result == NRF_SUCCESS)
+        result = sd_ble_gap_adv_start(advertising->adv_handle, advertising->conn_cfg_tag);
+    if (result == NRF_SUCCESS && advertising->evt_handler)
+        advertising->evt_handler(BLE_ADV_EVT_FAST);
+    return result;
+}
+
+void epd_advertising_on_ble_evt(const ble_evt_t *event, void *context)
+{
+    ble_advertising_t *advertising = context;
+    const ble_gap_evt_t *gap = &event->evt.gap_evt;
+    uint32_t result = NRF_SUCCESS;
+
+    switch (event->header.evt_id) {
+    case BLE_GAP_EVT_CONNECTED:
+        if (gap->params.connected.role == BLE_GAP_ROLE_PERIPH)
+            advertising->current_slave_link_conn_handle = gap->conn_handle;
+        break;
+    case BLE_GAP_EVT_DISCONNECTED:
+        /* Full restarts here. Lite and DFU defer the decision to main. */
+        if (!advertising->adv_modes_config.ble_adv_on_disconnect_disabled &&
+            gap->conn_handle == advertising->current_slave_link_conn_handle)
+            result = epd_advertising_start(advertising);
+        break;
+    case BLE_GAP_EVT_ADV_SET_TERMINATED:
+        if (gap->params.adv_set_terminated.reason == BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT ||
+            gap->params.adv_set_terminated.reason == BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_LIMIT_REACHED) {
+            advertising->adv_mode_current = BLE_ADV_MODE_IDLE;
+            advertising->adv_evt = BLE_ADV_EVT_IDLE;
+            if (advertising->evt_handler) advertising->evt_handler(BLE_ADV_EVT_IDLE);
+        }
+        break;
+    default:
+        break;
+    }
+
+    if (result != NRF_SUCCESS && advertising->error_handler)
+        advertising->error_handler(result);
 }

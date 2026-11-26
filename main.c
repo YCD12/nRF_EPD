@@ -74,8 +74,8 @@
 
 #define DEVICE_NAME                      "NRF_EPD"                                      /**< Name of device. Will be included in the advertising data. */
                                                                                         /**< 设备名称。将包含在广播数据中。 */
-#define APP_ADV_INTERVAL                 400                                           /**< The advertising interval (in units of 0.625 ms. This value corresponds to 1 s). */
-                                                                                        /**< 广播间隔（以0.625毫秒为单位。此值对应1秒）。 */
+#define APP_ADV_INTERVAL                 400                                           /**< Advertising interval in 0.625 ms units (250 ms). */
+                                                                                        /**< 广播间隔（以0.625毫秒为单位，此值对应250毫秒）。 */
 #define APP_ADV_TIMEOUT_IN_SECONDS       120                                            /**< The advertising timeout (in units of seconds). */
                                                                                         /**< 广播超时时间（以秒为单位）。 */
 
@@ -130,8 +130,9 @@ static bool lite_shutdown_handler(nrf_pwr_mgmt_evt_t event) {
 }
 NRF_PWR_MGMT_HANDLER_REGISTER(lite_shutdown_handler, 0);
 #endif
-BLE_ADVERTISING_DEF(m_advertising);                                                     /**< Advertising module instance. */
-                                                                                        /**< 广播模块实例 */
+static ble_advertising_t m_advertising;
+NRF_SDH_BLE_OBSERVER(m_advertising_ble_obs, BLE_ADV_BLE_OBSERVER_PRIO,
+                     epd_advertising_on_ble_evt, &m_advertising);
 static uint16_t                          m_conn_handle = BLE_CONN_HANDLE_INVALID;       /**< Handle of the current connection. */
                                                                                         /**< 当前连接的句柄 */
 static const ble_uuid_t m_adv_uuid = {BLE_UUID_EPD_SVC, EPD_SVC_UUID_TYPE};         /**< Universally unique service identifier. */
@@ -286,23 +287,6 @@ NRF_SDH_STATE_OBSERVER(m_buttonless_dfu_state_obs, 0) = {
     .handler = buttonless_dfu_sdh_state_observer,
 };
 
-/**@brief 获取广播配置
- *
- * @details 设置BLE广播模式配置参数
- *
- * @param[out] p_config 指向广播模式配置结构体的指针
- */
-static void advertising_config_get(ble_adv_modes_config_t* p_config) {
-    memset(p_config, 0, sizeof(ble_adv_modes_config_t));  // 清零配置结构体
-#if EPD_IS_LITE
-    p_config->ble_adv_on_disconnect_disabled = true;
-#endif
-
-    p_config->ble_adv_fast_enabled = true;                      // 启用快速广播
-    p_config->ble_adv_fast_interval = APP_ADV_INTERVAL;         // 设置广播间隔
-    p_config->ble_adv_fast_timeout = EPD_IS_LITE ? 0 : APP_ADV_TIMEOUT_IN_SECONDS * 100;  // 设置广播超时（单位：10ms）
-}
-
 /**@brief 无按钮DFU事件处理函数
  *
  * @details 处理DFU相关事件，包括进入引导加载程序模式的准备和执行
@@ -321,10 +305,7 @@ static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
 
             // Prevent device from advertising on disconnect.
             // 防止设备在断开连接时广播
-            ble_adv_modes_config_t config;
-            advertising_config_get(&config);
-            config.ble_adv_on_disconnect_disabled = true;  // 禁用断开连接时的广播
-            ble_advertising_modes_config_set(&m_advertising, &config);
+            m_advertising.adv_modes_config.ble_adv_on_disconnect_disabled = true;
 
             // Disconnect all other bonded devices that currently are connected.
             // This is required to receive a service changed indication
@@ -580,17 +561,14 @@ static void conn_params_init(void) {
  */
 static void advertising_start(void) {
 #if EPD_IS_LITE
-    ble_adv_modes_config_t config;
-    advertising_config_get(&config);
     bool on_demand = lite_broadcast_on_demand() && lite_broadcast_wakeup_valid(&m_epd.config);
-    config.ble_adv_fast_interval = lite_broadcast_interval();
-    config.ble_adv_fast_timeout = on_demand ? APP_ADV_TIMEOUT_IN_SECONDS * 100U : 0U;
-    ble_advertising_modes_config_set(&m_advertising, &config);
+    m_advertising.adv_modes_config.ble_adv_fast_interval = lite_broadcast_interval();
+    m_advertising.adv_modes_config.ble_adv_fast_timeout = on_demand ? APP_ADV_TIMEOUT_IN_SECONDS * 100U : 0U;
     lite_broadcast_applied(on_demand);
 #endif
     NRF_LOG_INFO("advertising start\n");
     // 开始广播
-    APP_ERROR_CHECK(ble_advertising_start(&m_advertising, BLE_ADV_MODE_FAST));
+    APP_ERROR_CHECK(epd_advertising_start(&m_advertising));
 }
 
 /* The wakeup pin is the only GPIOTE user in this firmware. Configure the
