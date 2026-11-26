@@ -241,12 +241,12 @@ uint8_t ui_resources_todo_capacity(uint8_t height, bool extended) {
     }
     return found ? maximum : 8;
 }
-bool ui_resources_clock_geom(bool full, uint16_t w, uint16_t h, clock_refresh_geom_t *g) {
+const ui_component_t *ui_resources_clock_prepare(bool full, uint16_t w, uint16_t h,
+                                                 clock_refresh_geom_t *g, int16_t *params) {
     const ui_component_t *c = ui_resource_component(full ? UI_COMP_CLOCK_TIME : UI_COMP_SPLIT_TIME);
-    int16_t params[UI_MAX_PARAMS];
     if (!g || w != 800 || h != 480 || !c || c->kind != UI_KIND_CLOCK ||
         !ui_resource_params(c, params) || !clock_geometry(c, params, g))
-        return false;
+        return NULL;
     uint8_t mode = full ? 4U : 2U;
     /* Conditional visibility may differ between OLD and NEW. The timestamp
      * alone cannot reconstruct a face that the full scene did not draw. */
@@ -263,7 +263,11 @@ bool ui_resources_clock_geom(bool full, uint16_t w, uint16_t h, clock_refresh_ge
                 g->partial_allowed = false;
         }
     }
-    return true;
+    return c;
+}
+bool ui_resources_clock_geom(bool full, uint16_t w, uint16_t h, clock_refresh_geom_t *g) {
+    int16_t params[UI_MAX_PARAMS];
+    return ui_resources_clock_prepare(full, w, h, g, params) != NULL;
 }
 void ui_resources_invalidate(void) {
     m_revision = 0;

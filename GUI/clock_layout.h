@@ -322,6 +322,36 @@ static inline void clock_refresh_fill_digit_window(clock_refresh_window_t *win,
     clock_align_window_x(&win->x, &win->w, canvas_w);
 }
 
+/* Select windows for validated UIR2 clock geometry. The caller supplies at
+ * least one output slot. Minute jumps may require two digit windows. */
+static inline uint8_t clock_refresh_resource_windows(const clock_refresh_geom_t *g,
+                                                     uint32_t prev_ts, uint32_t curr_ts,
+                                                     clock_refresh_window_t *out, uint8_t max)
+{
+    const uint32_t prev_minute = prev_ts / 60U;
+    const uint32_t curr_minute = curr_ts / 60U;
+    const bool minutes_changed = prev_ts != 0U && curr_ts > prev_ts &&
+        curr_ts - prev_ts <= CLOCK_REFRESH_JUMP_MAX_S && prev_minute != curr_minute &&
+        prev_minute / 60U == curr_minute / 60U;
+    const uint16_t tens_x = g->face_x + g->minute_x;
+    const uint16_t ones_x = tens_x + g->digit_step;
+    clock_refresh_window_t window = {g->face_x, g->face_y, g->face_w, g->face_h};
+
+    if (minutes_changed) {
+        const bool ones_only = prev_minute / 10U == curr_minute / 10U;
+        window.x = ones_only ? ones_x : tens_x;
+        window.w = ones_only ? g->digit_w : g->digit_step + g->digit_w;
+    }
+    clock_align_window_x(&window.x, &window.w, g->canvas_w);
+    if (!minutes_changed || max < 2U || clock_refresh_window_fits_old(&window)) {
+        out[0] = window;
+        return 1U;
+    }
+    clock_refresh_fill_digit_window(&out[0], &window, tens_x, g->digit_w, g->canvas_w);
+    clock_refresh_fill_digit_window(&out[1], &window, ones_x, g->digit_w, g->canvas_w);
+    return clock_refresh_window_fits_old(&out[0]) && clock_refresh_window_fits_old(&out[1]) ? 2U : 0U;
+}
+
 /* 填 1～2 个局刷窗。个位 1 窗；MM 能放下则 1 窗，否则两个数字窗；其余整段 HH:MM。 */
 static inline uint8_t clock_refresh_local_windows(const clock_refresh_geom_t *g,
                                                   uint32_t prev_ts,
@@ -337,24 +367,8 @@ static inline uint8_t clock_refresh_local_windows(const clock_refresh_geom_t *g,
         return 0U;
     }
 
-    if(g->resource_geometry) {
-        base.x=g->face_x;base.y=g->face_y;base.w=g->face_w;base.h=g->face_h;
-        if(clock_only_minute_ones_changed(prev_ts,curr_ts)) {
-            base.x+=g->minute_x+g->digit_step;base.w=g->digit_w;
-        } else if(clock_only_minutes_changed(prev_ts,curr_ts)) {
-            base.x+=g->minute_x;base.w=g->digit_step+g->digit_w;
-        }
-        clock_align_window_x(&base.x,&base.w,g->canvas_w);
-        if(clock_refresh_window_fits_old(&base)) {out[0]=base;return 1;}
-        if(clock_only_minutes_changed(prev_ts,curr_ts) && max>=2) {
-            for(uint8_t n=0;n<2;n++) {
-                out[n]=base;out[n].x=g->face_x+g->minute_x+n*g->digit_step;out[n].w=g->digit_w;
-                clock_align_window_x(&out[n].x,&out[n].w,g->canvas_w);
-            }
-            return clock_refresh_window_fits_old(&out[0]) && clock_refresh_window_fits_old(&out[1])?2:0;
-        }
-        out[0]=base;return 1;
-    }
+    if (g->resource_geometry)
+        return clock_refresh_resource_windows(g, prev_ts, curr_ts, out, max);
     base = clock_hhmm_window_local_gap(g->canvas_w, g->canvas_h, g->cS, g->nD,
                                        g->span_gap);
     hhmm_x = base.x;

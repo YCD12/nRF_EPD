@@ -10,36 +10,19 @@
 void ui_resources_stub_set_revision(uint32_t value);
 void ui_resources_stub_set_component(ui_component_id_t id, const ui_component_t *value);
 static unsigned clock_draws;
-bool GUI_RenderValid(void) { return true; }
 
-void DrawGUI_ClockOnly(const gui_data_t *data, buffer_callback callback, void *callback_data)
+bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
+                         const clock_refresh_window_t *window, buffer_callback callback,
+                         void *callback_data)
 {
     clock_draws++;
-    (void)data;
+    (void)timestamp;
+    (void)clock;
+    (void)style;
+    (void)window;
     (void)callback;
     (void)callback_data;
-}
-
-void GetTimeRefreshArea(const gui_data_t *data, uint32_t prev_ts,
-                        uint16_t *x, uint16_t *y, uint16_t *w, uint16_t *h)
-{
-    (void)data;
-    (void)prev_ts;
-    *x = 56;
-    *y = 180;
-    *w = 272;
-    *h = 124;
-}
-
-void GetTimeRefreshAreaFromLocal(const gui_data_t *data,
-                                 uint16_t lx, uint16_t ly, uint16_t lw, uint16_t lh,
-                                 uint16_t *x, uint16_t *y, uint16_t *w, uint16_t *h)
-{
-    (void)data;
-    *x = lx;
-    *y = ly;
-    *w = lw;
-    *h = lh;
+    return true;
 }
 
 static void test_invalidate_then_mark_valid(void)

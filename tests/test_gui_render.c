@@ -173,30 +173,31 @@ static void test_clock_render_io_failure(void)
         ui_resources_stub_fail_read(0U);
         pushes = refreshes = 0U;
         memset(pushed, 0, sizeof(pushed));
+        assert(epd_clock_refresh_try(&model, &data, true));
+        assert(pushes == 0U && refreshes == 0U && ui_resources_stub_read_count() == 1U);
+
+        ui_resources_stub_fail_read(0U);
         assert(epd_clock_refresh_try(&model, &data, false));
-        assert(refreshes == 1U);
-        unsigned total_reads = ui_resources_stub_read_count();
-        assert(total_reads > 10U);
-        /* Exercise every geometry/OLD/NEW read, including failures after
-         * earlier good strips have already reached the controller's RAM. */
-        for (unsigned nth = 1U; nth <= total_reads; ++nth) {
-            epd_clock_refresh_mark_valid(previous);
-            ui_resources_stub_fail_read(nth);
-            pushes = refreshes = 0U;
-            memset(pushed, 0, sizeof(pushed));
-            assert(!epd_clock_refresh_try(&model, &data, false));
-            assert(ui_resources_stub_fault_count() == 1U);
-            assert(refreshes == 0U && !epd_clock_refresh_is_valid());
-            ui_resources_stub_fail_read(0U);
-            /* Failed partial refreshes need a new full-frame baseline. */
-            assert(!epd_clock_refresh_try(&model, &data, false));
-            epd_clock_refresh_mark_valid(previous);
-            pushes = refreshes = 0U;
-            memset(pushed, 0, sizeof(pushed));
-            assert(epd_clock_refresh_try(&model, &data, false) && refreshes == 1U);
-        }
+        assert(refreshes == 1U && ui_resources_stub_read_count() == 1U);
+
+        /* A successful preflight cannot carry stale parameters to the real attempt. */
+        epd_clock_refresh_mark_valid(previous);
+        ui_resources_stub_fail_read(0U);
+        assert(epd_clock_refresh_try(&model, &data, true));
+        ui_resources_stub_fail_read(1U);
+        pushes = refreshes = 0U;
+        memset(pushed, 0, sizeof(pushed));
+        assert(!epd_clock_refresh_try(&model, &data, false));
+        assert(ui_resources_stub_fault_count() == 1U);
+        assert(pushes == 0U && refreshes == 0U && !epd_clock_refresh_is_valid());
+
+        ui_resources_stub_fail_read(0U);
+        /* Failed partial refreshes need a new full-frame baseline. */
+        assert(!epd_clock_refresh_try(&model, &data, false));
+        epd_clock_refresh_mark_valid(previous);
+        assert(epd_clock_refresh_try(&model, &data, false) && refreshes == 1U);
     }
-    puts("PASS: every clock geometry/OLD/NEW read fault withholds physical refresh and invalidates baseline");
+    puts("PASS: one clock layout read per attempt; a read failure withholds OLD/NEW and invalidates baseline");
 }
 
 static void test_scene_render_io_failure(void)

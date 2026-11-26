@@ -72,6 +72,11 @@ const ui_component_t *ui_resource_component(ui_component_id_t id);
 bool ui_resource_params(const ui_component_t *c, int16_t *values);
 bool ui_resource_text(const ui_component_t *c, uint8_t index, char *text, uint16_t size);
 uint8_t ui_resources_todo_capacity(uint8_t font_height, bool extended);
+/* Load a clock's geometry and UI_MAX_PARAMS-sized style buffer together.
+ * The returned component is valid until the UI resources are invalidated. */
+const ui_component_t *ui_resources_clock_prepare(bool fullscreen, uint16_t screen_w,
+                                                 uint16_t screen_h, clock_refresh_geom_t *geometry,
+                                                 int16_t *params);
 bool ui_resources_clock_geom(bool fullscreen, uint16_t screen_w, uint16_t screen_h,
                              clock_refresh_geom_t *geometry);
 #if defined(UI_RESOURCES_HOST_TEST)

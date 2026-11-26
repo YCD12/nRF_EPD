@@ -964,55 +964,45 @@ void DrawGUI(gui_data_t* data, buffer_callback callback, void* callback_data) {
     GFX_end(gfx);
 }
 
-/**
- * @brief 仅画 HH:MM，供时钟局刷（分屏与全屏时钟共用）
- *
- * @param data           GUI 数据
- * @param callback       分页缓冲回调
- * @param callback_data  回调用户数据
- *
- * 只画时间区；配合 GFX_setWindow 可缩到单个数字；黑白局刷，减少刷新面积。
- */
-void DrawGUI_ClockOnly(const gui_data_t* data, buffer_callback callback, void* callback_data) {
+void DrawGUI_ClockOnly(const gui_data_t *data, buffer_callback callback, void *callback_data) {
     s_render_valid = false;
     resource_store_render_begin();
-    if (!ui_resources_retry_init()) return;
-    tm_t tm = {0};
-    clock_refresh_geom_t geom = gui_clock_geom(data);
-    if (geom.canvas_w == 0U || geom.canvas_h == 0U) return;
-    s_render_valid = true;
+    if (!data || !ui_resources_retry_init()) return;
+
+    clock_refresh_geom_t geom;
+    int16_t style[UI_MAX_PARAMS];
+    const ui_component_t *clock = ui_resources_clock_prepare(data->mode == MODE_CLOCK,
+        GUI_WIDTH(data), GUI_HEIGHT(data), &geom, style);
+    if (!clock || !resource_store_render_valid()) return;
     if (s_time_window_w == 0U || s_time_window_h == 0U) {
         s_time_window_x = s_time_window_y = 0U;
         s_time_window_w = geom.canvas_w;
         s_time_window_h = geom.canvas_h;
     }
+    const clock_refresh_window_t window = {s_time_window_x, s_time_window_y,
+                                            s_time_window_w, s_time_window_h};
+    s_render_valid = DrawGUI_ClockWindow(data->timestamp, clock, style, &window,
+                                        callback, callback_data);
+}
 
-    transformTime(data->timestamp, &tm);
-
+bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
+                         const clock_refresh_window_t *window, buffer_callback callback,
+                         void *callback_data) {
+    uint32_t minutes = timestamp / 60U;
+    const tm_t tm = {.tm_hour = (minutes / 60U) % 24U, .tm_min = minutes % 60U};
     Adafruit_GFX *gfx = &m_gui_gfx;
-    /* 页高 0：GFX_begin 使用静态页缓冲 */
-    GFX_begin(gfx, geom.canvas_w, geom.canvas_h, 0);
-    gfx->u8g2.font_stop_after_io = true;
-    GFX_setWindow(gfx, s_time_window_x, s_time_window_y, s_time_window_w, s_time_window_h);
+    bool valid;
+    GFX_begin(gfx, clock->w, clock->h, 0);
+    GFX_setWindow(gfx, window->x, window->y, window->w, window->h);
 
     GFX_firstPage(gfx);
     do {
-        GFX_fillScreen(gfx, GFX_WHITE);
-        const ui_component_t *clock = ui_resource_component(
-            data->mode == MODE_CLOCK ? UI_COMP_CLOCK_TIME : UI_COMP_SPLIT_TIME);
-        int16_t style[UI_MAX_PARAMS];
-        if (!ui_resource_params(clock, style)) {
-            s_render_valid = false;
-            break;
-        }
         DrawClockFace(gfx, &tm, clock, style, true);
-        if (!resource_store_render_valid() || gfx->u8g2.font_frame_io_error) {
-            s_render_valid = false;
-            break;
-        }
-    } while (GFX_nextPage(gfx, callback, callback_data));
+        valid = resource_store_render_valid() && !gfx->u8g2.font_frame_io_error;
+    } while (valid && GFX_nextPage(gfx, callback, callback_data));
 
     GFX_end(gfx);
+    return valid;
 }
 
 /* 画布局部窗 → 屏幕矩形，并记下 ClockOnly 窗口。 */
@@ -1024,8 +1014,7 @@ void GetTimeRefreshAreaFromLocal(const gui_data_t *data,
     s_time_window_w = lw;
     s_time_window_h = lh;
 
-    /* Strip rendering only sets the window; it does not need a second
-     * external geometry read before DrawGUI_ClockOnly validates its own. */
+    /* Callers may set the window without requesting screen coordinates. */
     if (!x && !y && !w && !h) return;
     clock_refresh_geom_t geom = gui_clock_geom(data);
     bool valid = geom.canvas_w != 0U && geom.canvas_h != 0U;

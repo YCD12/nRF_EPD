@@ -15,6 +15,15 @@ const ui_component_t *ui_resource_component(ui_component_id_t id) {
 bool ui_resource_params(const ui_component_t *c,int16_t *p) { return builtin_calendar_ui_params(c,p); }
 bool ui_resource_text(const ui_component_t *c,uint8_t i,char *s,uint16_t n) { return builtin_calendar_ui_text(c,i,s,n); }
 uint8_t ui_resources_todo_capacity(uint8_t h,bool extended) { (void)h;(void)extended;return 0; }
+const ui_component_t *ui_resources_clock_prepare(bool full, uint16_t w, uint16_t h,
+                                                 clock_refresh_geom_t *g, int16_t *params) {
+    (void)full;
+    (void)w;
+    (void)h;
+    (void)g;
+    (void)params;
+    return NULL;
+}
 bool ui_resources_clock_geom(bool full,uint16_t w,uint16_t h,clock_refresh_geom_t *g) {
     (void)full;(void)w;(void)h;(void)g;return false;
 }

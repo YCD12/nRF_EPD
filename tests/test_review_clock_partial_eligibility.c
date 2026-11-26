@@ -60,38 +60,23 @@ static unsigned s_draw_calls;
 static unsigned s_push_calls;
 static unsigned s_refresh_calls;
 static bool s_push_result = true;
-static uint16_t s_last_lx, s_last_ly, s_last_lw, s_last_lh;
+static unsigned s_short_draw_at;
 
-bool GUI_RenderValid(void) { return true; }
 static void init_partial(const epd_model_t *epd) { (void)epd; }
 
-/* Mirrors GUI/GUI.c:782-799 for the loaded resource geometry. */
-void GetTimeRefreshAreaFromLocal(const gui_data_t *data,
-                                 uint16_t lx, uint16_t ly, uint16_t lw, uint16_t lh,
-                                 uint16_t *x, uint16_t *y, uint16_t *w, uint16_t *h) {
-    clock_refresh_geom_t geom;
-    s_last_lx = lx;
-    s_last_ly = ly;
-    s_last_lw = lw;
-    s_last_lh = lh;
-    memset(&geom, 0, sizeof(geom));
-    if (data != NULL)
-        (void)ui_resources_clock_geom(data->mode == MODE_CLOCK, 800U, 480U, &geom);
-    if (x) *x = (uint16_t)(geom.origin_x + lx);
-    if (y) *y = (uint16_t)(geom.origin_y + ly);
-    if (w) *w = geom.canvas_w != 0U ? lw : 0U;
-    if (h) *h = geom.canvas_h != 0U ? lh : 0U;
-}
-
-/* One page per strip: emit the same rectangle GUI/GUI.c:757-776 emits after
- * GFX_setWindow(s_time_window_x, s_time_window_y, s_time_window_w, s_time_window_h). */
-void DrawGUI_ClockOnly(const gui_data_t *data, buffer_callback callback, void *callback_data) {
-    static uint8_t page[(48U + 1U) * 208U];
-    (void)data;
+/* Emit one page covering the strip; optionally simulate a missing final row. */
+bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
+                         const clock_refresh_window_t *window, buffer_callback callback,
+                         void *callback_data) {
+    static uint8_t page[512];
+    (void)timestamp;
+    assert(clock && style);
     s_draw_calls++;
     assert(callback != NULL);
     memset(page, 0xFF, sizeof(page));
-    callback(callback_data, page, NULL, s_last_lx, s_last_ly, s_last_lw, s_last_lh);
+    const uint16_t rows = window->h - (s_draw_calls == s_short_draw_at);
+    callback(callback_data, page, NULL, window->x, window->y, window->w, rows);
+    return true;
 }
 
 static bool diff_push(const epd_model_t *epd, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
@@ -210,6 +195,15 @@ int main(void) {
         assert(epd_clock_refresh_try(&model, &data, false));
         assert(s_draw_calls > 0U && s_push_calls > 0U && s_refresh_calls == 1U);
         assert(epd_clock_refresh_is_valid());
+
+        for (unsigned pass = 1U; pass <= 2U; ++pass) {
+            epd_clock_refresh_mark_valid(ts0);
+            s_draw_calls = s_push_calls = s_refresh_calls = 0U;
+            s_short_draw_at = pass;
+            assert(!epd_clock_refresh_try(&model, &data, false));
+            assert(s_draw_calls == pass && s_push_calls == pass - 1U && s_refresh_calls == 0U);
+            assert(!epd_clock_refresh_is_valid());
+        }
     }
 
     printf("PASS: conditional clock partial-refresh eligibility gate (no wasted "

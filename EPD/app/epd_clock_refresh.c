@@ -6,6 +6,7 @@
 #include "clock_layout.h"
 #include "epd_clock_window.h"
 #include "epd_refresh_policy.h"
+#include "resource_store.h"
 #include "ui_resources.h"
 
 /* Preserve the established window geometry and submit it in bounded strips.
@@ -21,24 +22,14 @@ static uint32_t s_clock_layout_revision;
 static bool s_clock_last_valid;
 
 typedef struct {
-    uint8_t *dst;
-    uint16_t window_x;
-    uint16_t window_y;
-    uint16_t dst_stride;
-    uint16_t height;
-    bool failed;
-} epd_clock_capture_ctx_t; /* 用上一时刻重绘，捕获 OLD */
-
-typedef struct {
     const epd_model_t *epd;
-    uint8_t *old_bitmap;
-    uint16_t old_stride;
+    const clock_refresh_window_t *strip;
     uint16_t hardware_x;
     uint16_t hardware_y;
-    uint16_t window_x;
-    uint16_t window_y;
+    uint16_t rows_drawn;
+    bool capture_old;
     bool failed;
-} epd_clock_diff_ctx_t; /* 提交本条带的 OLD/NEW */
+} epd_clock_page_ctx_t;
 
 void epd_clock_refresh_invalidate(void)
 {
@@ -63,129 +54,71 @@ bool epd_clock_refresh_is_valid(void)
            s_clock_layout_revision == ui_resources_revision();
 }
 
-/* GFX 分页回调：把上一时刻画面存进 OLD 缓冲。 */
-static void epd_clock_capture_cb(void *user_data, uint8_t *black, uint8_t *color,
-                                 uint16_t x, uint16_t y, uint16_t w, uint16_t h)
-{
-    (void)color;
-    epd_clock_capture_ctx_t *ctx = (epd_clock_capture_ctx_t *)user_data;
-    epd_clock_page_push_t page;
-
-    if (ctx == NULL || ctx->failed) return;
-    if (black == NULL ||
-        !epd_clock_map_gfx_page(ctx->window_x, ctx->window_y,
-                                0U, 0U, x, y, w, h, &page) ||
-        page.src_stride != ctx->dst_stride ||
-        (uint32_t)(y - ctx->window_y) + h > ctx->height ||
-        (uint32_t)(y - ctx->window_y + h) * ctx->dst_stride >
-            sizeof(s_clock_old_window)) {
-        ctx->failed = true;
-        return;
-    }
-
-    /* Equal strides and the checked strip bounds make the page contiguous. */
-    memcpy(ctx->dst + (uint32_t)(y - ctx->window_y) * ctx->dst_stride,
-           black, (size_t)ctx->dst_stride * h);
-}
-
-/* GFX page callback: submit this strip's regenerated OLD and NEW data. */
-static void epd_clock_diff_cb(void *user_data, uint8_t *black, uint8_t *color,
+/* Both passes must cover the same packed rows in order. */
+static void epd_clock_page_cb(void *user_data, uint8_t *black, uint8_t *color,
                               uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
     (void)color;
-    epd_clock_diff_ctx_t *ctx = (epd_clock_diff_ctx_t *)user_data;
+    epd_clock_page_ctx_t *ctx = user_data;
+    const clock_refresh_window_t *strip = ctx->strip;
     epd_clock_page_push_t page;
 
-    if (ctx == NULL || ctx->failed) return;
-    if (ctx->epd == NULL || ctx->epd->drv == NULL ||
-        ctx->epd->drv->diff_push == NULL || black == NULL ||
-        !epd_clock_map_gfx_page(ctx->window_x, ctx->window_y,
-                                ctx->hardware_x, ctx->hardware_y,
+    if (ctx->failed) return;
+    if (!black || w != strip->w || y != strip->y + ctx->rows_drawn ||
+        h > strip->h - ctx->rows_drawn ||
+        !epd_clock_map_gfx_page(strip->x, strip->y, ctx->hardware_x, ctx->hardware_y,
                                 x, y, w, h, &page)) {
         ctx->failed = true;
         return;
     }
 
-    uint8_t *old_bm =
-        ctx->old_bitmap + (uint32_t)(y - ctx->window_y) * ctx->old_stride;
-    if (!ctx->epd->drv->diff_push(ctx->epd, page.hw_x, page.hw_y, w, h,
-                                  old_bm, black)) {
-        ctx->failed = true;
-        return;
+    uint8_t *old = s_clock_old_window + (uint32_t)ctx->rows_drawn * page.src_stride;
+    if (ctx->capture_old) {
+        memcpy(old, black, (size_t)page.src_stride * h);
+    } else {
+        ctx->failed = !ctx->epd->drv->diff_push(ctx->epd, page.hw_x, page.hw_y, w, h,
+                                              old, black);
     }
-
+    ctx->rows_drawn += h;
 }
 
 /* Regenerate OLD/NEW in strips, then trigger one physical window refresh. */
-static bool epd_clock_refresh_one(const epd_model_t *epd, const gui_data_t *data,
+static bool epd_clock_refresh_one(const epd_model_t *epd, uint32_t timestamp,
                                   const clock_refresh_geom_t *geom,
-                                  const clock_refresh_window_t *local)
+                                  const clock_refresh_window_t *window,
+                                  const ui_component_t *clock, const int16_t *style)
 {
-    uint16_t x = 0U;
-    uint16_t y = 0U;
-    uint16_t w = 0U;
-    uint16_t h = 0U;
-    uint16_t window_x;
-    uint16_t window_y;
-    uint16_t width_bytes;
-
-    GetTimeRefreshAreaFromLocal(data, local->x, local->y, local->w, local->h,
-                                &x, &y, &w, &h);
-
-    if (w == 0U || h == 0U || x < geom->origin_x || y < geom->origin_y ||
-        (uint32_t)x + w > epd->width || (uint32_t)y + h > epd->height) {
+    const uint16_t w = window->w, h = window->h;
+    const uint32_t x = (uint32_t)geom->origin_x + window->x;
+    const uint32_t y = (uint32_t)geom->origin_y + window->y;
+    const uint16_t width_bytes = w / 8U;
+    if ((w & 7U) || width_bytes == 0U || width_bytes > EPD_CLOCK_OLD_STRIDE_MAX ||
+        h == 0U || h > EPD_CLOCK_OLD_HEIGHT_MAX ||
+        (uint32_t)window->x + w > geom->canvas_w || (uint32_t)window->y + h > geom->canvas_h ||
+        x + w > epd->width || y + h > epd->height) {
         return false;
     }
 
-    window_x = (uint16_t)(x - geom->origin_x);
-    window_y = (uint16_t)(y - geom->origin_y);
-    width_bytes = (uint16_t)(w / 8U);
-    if ((uint32_t)window_x + w > (uint32_t)geom->canvas_w ||
-        width_bytes == 0U || width_bytes > EPD_CLOCK_OLD_STRIDE_MAX ||
-        h > EPD_CLOCK_OLD_HEIGHT_MAX) {
-        return false;
-    }
-
+    const uint32_t timestamps[] = {s_clock_last_timestamp, timestamp};
     for (uint16_t row = 0U; row < h;) {
         uint16_t rows = sizeof(s_clock_old_window) / width_bytes;
         if (rows > h - row) rows = h - row;
-        /* Both renders use exactly the same logical strip. The driver gets
-         * absolute panel coordinates; refresh only after the whole window. */
-        GetTimeRefreshAreaFromLocal(data, window_x, window_y + row, w, rows,
-                                    NULL, NULL, NULL, NULL);
-        gui_data_t old_data = *data;
-        epd_clock_capture_ctx_t capture = {
-            .dst = s_clock_old_window,
-            .window_x = window_x,
-            .window_y = window_y + row,
-            .dst_stride = width_bytes,
-            .height = rows,
-            .failed = false,
-        };
+        const clock_refresh_window_t strip = {window->x, window->y + row, w, rows};
 
-        old_data.timestamp = s_clock_last_timestamp;
-        DrawGUI_ClockOnly(&old_data, epd_clock_capture_cb, &capture);
-        if (capture.failed || !GUI_RenderValid()) return false;
-        epd_clock_diff_ctx_t ctx = {
-            .epd = epd,
-            .old_bitmap = s_clock_old_window,
-            .old_stride = width_bytes,
-            .hardware_x = x,
-            .hardware_y = y + row,
-            .window_x = window_x,
-            .window_y = window_y + row,
-            .failed = false,
-        };
-        DrawGUI_ClockOnly(data, epd_clock_diff_cb, &ctx);
-        if (ctx.failed || !GUI_RenderValid()) return false;
+        /* Capture a complete OLD strip before sending any OLD/NEW pairs. */
+        for (uint8_t pass = 0U; pass < 2U; ++pass) {
+            epd_clock_page_ctx_t ctx = {.epd = epd, .strip = &strip,
+                                        .hardware_x = (uint16_t)x, .hardware_y = (uint16_t)(y + row),
+                                        .capture_old = pass == 0U};
+            if (!DrawGUI_ClockWindow(timestamps[pass], clock, style, &strip, epd_clock_page_cb, &ctx) ||
+                ctx.failed || ctx.rows_drawn != rows) {
+                return false;
+            }
+        }
         row += rows;
     }
 
-    if (!epd->drv->refresh_partial(epd, x, y, w, h) || epd_panel_busy_error(epd)) {
-        return false;
-    }
-
-    return true;
+    return epd->drv->refresh_partial(epd, (uint16_t)x, (uint16_t)y, w, h) && !epd_panel_busy_error(epd);
 }
 
 /* 按变化填 1～2 个窗，逐个 OLD/NEW 局刷；任一个失败则放弃。
@@ -193,19 +126,20 @@ static bool epd_clock_refresh_one(const epd_model_t *epd, const gui_data_t *data
 bool epd_clock_refresh_try(const epd_model_t *epd, const gui_data_t *data,
                            bool prepare_only)
 {
-    clock_refresh_geom_t geom;
-    clock_refresh_window_t wins[CLOCK_REFRESH_WINDOWS_MAX];
-    uint8_t n;
-    uint8_t i;
-
     if (epd == NULL || epd->drv == NULL || data == NULL ||
         !epd_clock_refresh_is_valid() || !epd_panel_can_partial(epd) ||
         !epd_is_clock_mode(data->mode)) {
         return false;
     }
 
-    if (!ui_resources_clock_geom(data->mode == MODE_CLOCK,
-                                 data->width, data->height, &geom)) {
+    /* Preflight and the real attempt each validate the current resource. Only
+     * the real attempt keeps the prepared style for its synchronous renders. */
+    clock_refresh_geom_t geom;
+    int16_t style[UI_MAX_PARAMS];
+    resource_store_render_begin();
+    const ui_component_t *clock = ui_resources_clock_prepare(data->mode == MODE_CLOCK,
+        data->width, data->height, &geom, style);
+    if (!clock || !resource_store_render_valid()) {
         epd_clock_refresh_invalidate();
         return false;
     }
@@ -217,14 +151,15 @@ bool epd_clock_refresh_try(const epd_model_t *epd, const gui_data_t *data,
     if (geom.partial_sync_overlay && data->timestamp >= 1735689600U &&
         data->timestamp < 1738368000U) return false;
     if (prepare_only) return true;
-    n = clock_refresh_local_windows(&geom, s_clock_last_timestamp, data->timestamp,
-                                    wins, CLOCK_REFRESH_WINDOWS_MAX);
+    clock_refresh_window_t windows[CLOCK_REFRESH_WINDOWS_MAX];
+    const uint8_t n = clock_refresh_resource_windows(&geom, s_clock_last_timestamp, data->timestamp,
+                                                     windows, CLOCK_REFRESH_WINDOWS_MAX);
     if (n == 0U) {
         return false;
     }
 
-    for (i = 0U; i < n; i++) {
-        if (!epd_clock_refresh_one(epd, data, &geom, &wins[i])) {
+    for (uint8_t i = 0U; i < n; ++i) {
+        if (!epd_clock_refresh_one(epd, data->timestamp, &geom, &windows[i], clock, style)) {
             epd_clock_refresh_invalidate();
             return false;
         }
