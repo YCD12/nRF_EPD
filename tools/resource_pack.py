@@ -21,7 +21,7 @@ MODULE_VERSIONS = {
     2: 1,  # epd config
     3: 1,  # calendar annotations
     5: 1,  # calendar
-    6: 2,  # UIR2 display styles and templates
+    6: 3,  # UIR2 taller split calendar
     7: 1,  # fonts
     9: 1,  # todo items
 }

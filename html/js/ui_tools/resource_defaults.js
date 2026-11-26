@@ -47,7 +47,7 @@
   const api = {
     calendar: () => clone(calendar), ui: () => uiModel.defaults(), layout: () => clone(layout),
     config: () => Uint8Array.of(0x14, 0x13, 0x06, 0x05, 0x04, 0x03, 0x02, 0x07, 0xff, 0x12, 0x07, 0x02, 0x00, 0x00),
-    versions: () => ({ 1: 2, 2: 1, 3: 1, 5: 1, 6: 2, 7: 1, 9: 1 })
+    versions: () => ({ 1: 2, 2: 1, 3: 1, 5: 1, 6: 3, 7: 1, 9: 1 })
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.EPDResourceDefaults = api;

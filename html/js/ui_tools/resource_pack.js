@@ -5,6 +5,7 @@
   const fonts = node ? require('./font_store_tool.js') : root.EPDFontStoreTool;
   const builder = node ? require('../resource_builder.js') : root.EPDResourceBuilder;
   const store = node ? require('../resource_store.js') : root.EPDResourceStore;
+  const layout = node ? require('./ui_model.js') : root.EPDUIModel;
   const todo = () => node ? require('../todo_calendar.js') : root.TodoCalendar;
   const order = [1, 5, 6, 7, 2, 3, 9];
   const names = { 1: 'partition-table.ers', 5: 'calendar.ers', 6: 'ui.ers', 7: 'fonts.ers',
@@ -137,9 +138,9 @@
     for (let i = 0; i < av.getUint16(6, true); i++) {
       const at = 16 + i * 16, flags = records.annotations[at + 4];
       const text = decoder.decode(records.annotations.subarray(at + 6, at + 6 + records.annotations[at + 5]));
-      const size = flags >> 1 & 3;
-      const grids=model.ui.components.filter(c=>c.kind===3);
-      const slots=[...new Set(grids.flatMap(c=>/[a-z]/i.test(text)&&c.style.ascii_small || size===1?[c.style.annotation_small_font]:size===2?[c.style.annotation_large_font]:[c.style.annotation_small_font,c.style.annotation_large_font]))];
+      const size = [0, 9, 12][flags >> 1 & 3];
+      const grids = model.ui.components.filter(c => c.kind === 3);
+      const slots = new Set(grids.flatMap(c => layout.annotationFontSlots(c.style, text, size, !!(flags & 0x20))));
       slots.forEach(slot => requests.push({ slot, text }));
     }
     let todoConfig = null, todoBytes = packs.get(9)?.payload;

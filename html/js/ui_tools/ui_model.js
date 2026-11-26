@@ -306,7 +306,12 @@
         const top = columns === 2 ? Math.max(0, Math.floor((height - first - (twoLines ? step : 0) - descent) / 2)) : 0;
         return { columns, columnWidth, rows, gutter, height, twoLines, first: first + top, step, markerY: markerY + top, top };
     }
-    const api = { defaults, schema: data.schema, compile, decompile, encode, decode, migrate, validate, clockGeometry, todoCapacity, todoRowGeometry };
+    function annotationFontSlots(style, label, size, corner) {
+        const small = style.annotation_small_font, large = style.annotation_large_font;
+        if (size === 9 || style.ascii_small && /[a-z]/i.test(label)) return [small];
+        return small !== large && (corner || size !== 12) ? [large, small] : [large];
+    }
+    const api = { defaults, schema: data.schema, compile, decompile, encode, decode, migrate, validate, clockGeometry, todoCapacity, todoRowGeometry, annotationFontSlots };
     if (node)
         module.exports = api;
     else

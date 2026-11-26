@@ -37,7 +37,8 @@ for fixed in (False,True):
         folder=OUT/case['name'];target=folder/('device-fixed.pixels' if fixed else 'device.pixels')
         subprocess.run([str(exe.resolve()),str((folder/'ui.bin').resolve()),str((folder/'todo.bin').resolve()),
             str((folder/'annotations.bin').resolve()),str(folder.resolve()),str(target.resolve()),
-            str(case['mode']),str(case['timestamp']),str(case['week']),str(case['temperature']),case['ssid'],str(case['voltage'])],cwd=ROOT,check=True)
+            str(case['mode']),str(case['timestamp']),str(case['week']),str(case['temperature']),case['ssid'],
+            str(case['voltage']),str(case['color'])],cwd=ROOT,check=True)
         actual=target.read_bytes();expected=(folder/'web.pixels').read_bytes()
         if actual!=expected:
             mismatches=[i for i,(a,b) in enumerate(zip(actual,expected)) if a!=b]

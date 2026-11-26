@@ -649,11 +649,12 @@ static void test_todo_calendar_date_rollover(void)
                 for (unsigned offset = 0U; offset < 2U; offset++) {
                     unsigned day = offset == 0U ? today.tm_mday :
                         today.tm_mday == 1U ? 2U : today.tm_mday-1U;
-                    calendar_cell_pos_t cell = calendar_grid_cell(&rect, &metrics, day-1U);
-                    /* Circle interior above the date glyph: yesterday's red
-                     * background is cleared and only today is highlighted. */
-                    int sample_y=cell.by-cell.cr-1;if(sample_y<rect.y)sample_y=rect.y;
-                    assert(frame_pixel(frame[1], cell.bx+cell.cr, sample_y) == (offset != 0U));
+                    int16_t cell_x, cell_y;
+                    calendar_grid_cell_origin(&rect, &metrics, day - 1U, &cell_x, &cell_y);
+                    /* Sample the circle left of the date digits and holiday badge. */
+                    int sample_x = cell_x + metrics.cell_w / 2 - 18;
+                    int sample_y = cell_y + metrics.cell_h / 2;
+                    assert(frame_pixel(frame[1], sample_x, sample_y) == (offset != 0U));
                 }
                 data.mode = MODE_CLOCK_CALENDAR;
                 memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
@@ -1171,33 +1172,33 @@ static void test_calendar_edges(void) {
 #ifdef GUI_LAYOUT_REFERENCE
     static unsigned char production[2][48000];
 #endif
-    /* Holiday dots now use the left corner; today's dots have a white halo.
-     * All other approved calendar pixels remain unchanged. */
+    /* Golden images cover the corner, date and caption rows with contrast
+     * backdrops, hidden holiday badges and fallback dots. */
     static const unsigned expected_edges[24]={
-        0xdd56dfd1,
-        0x8bb122cb,
-        0x46ae7d86,
-        0x3deed299,
-        0xa13f088e,
-        0xd8794609,
-        0x4366b2a8,
-        0x4a6efde9,
-        0x08068133,
-        0xed7024d8,
-        0xfb5b858a,
-        0xdc1242bc,
-        0xff7a6a56,
-        0x2c51a2d7,
-        0x604b6def,
-        0xdaccb7b5,
-        0x40ba5555,
-        0xcff9cc31,
-        0xcf0fef14,
-        0x98917ec7,
-        0xf32ef5f9,
-        0x2a6f67d3,
-        0x07bfef08,
-        0x61ebfe2d,
+        0x5bf8f74b,
+        0x47c3ec0f,
+        0xbc08424b,
+        0xc2001343,
+        0x05edd4ac,
+        0xcb4f2fb7,
+        0x4b009fb6,
+        0x08e337e6,
+        0xd1e87d76,
+        0xa2cc200a,
+        0x2b4a3c86,
+        0xca56a242,
+        0x097e1272,
+        0x7f6b492c,
+        0xd130414f,
+        0xb521e3e2,
+        0xa789df24,
+        0x49aebf00,
+        0x37a12a3f,
+        0x0645bbe3,
+        0xa7a3b404,
+        0x51ac5fd7,
+        0xa4349dfb,
+        0xbcba0f9f,
     };
     const uint32_t dates[]={1735689600U,1771286400U,1803772800U,1819670400U};
     const unsigned years[]={2025,2026,2027,2027},months[]={1,2,2,8};
@@ -1327,7 +1328,11 @@ int main(void) {
     }
     calendar_annotations_reset();
 
-    const unsigned expected[3][2]={{0xed91cc84,0x5c457108},{0x3e109725,0x59b1db99},{0x14bbafcf,0x14bbafcf}};
+    const unsigned expected[3][2] = {
+        {0x76450997, 0x0a2db825},
+        {0x9897e33c, 0xd3f9218a},
+        {0x14bbafcf, 0x14bbafcf},
+    };
     for (unsigned mode = 1; mode <= 3; mode++) {
         for (unsigned color = 1; color <= 2; color++) {
             gui_data_t data = {.mode=mode, .color=color, .width=800, .height=480,

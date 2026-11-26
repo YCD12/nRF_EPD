@@ -354,6 +354,75 @@ static void annotation_prepare_style(const calendar_annotation_t* anno, bool lar
     }
 }
 
+#if EPD_FEATURE_ANNOTATIONS || EPD_FEATURE_LITE_PERSONAL
+/* The calendar is drawn on white paper. On a mono panel the accent and
+ * other non-white colors share the same ink. */
+static void DrawCalendarTextBackdrop(Adafruit_GFX *gfx, int16_t x, int16_t y,
+                                     int16_t w, int16_t h, uint16_t fg, uint16_t highlight)
+{
+    if (fg == GFX_WHITE)
+        GFX_fillRect(gfx, x, y, w, h, GFX_BLACK);
+    else if (highlight != GFX_WHITE && (fg == highlight || !gfx->color))
+        GFX_fillRect(gfx, x, y, w, h, GFX_WHITE);
+}
+#endif
+
+#if EPD_FEATURE_ANNOTATIONS
+static int16_t calendar_date_baseline(Adafruit_GFX *gfx, const ui_component_t *layout,
+                                      const int16_t *s, int16_t cell_h, gfx_text_bounds_t *digits)
+{
+    int16_t half = s[UI_GRID_DATE_HALF];
+    gui_set_font(gfx, (gui_font_id_t)layout->font_primary);
+    GFX_getUTF8Bounds(gfx, "0123456789", digits);
+    int16_t baseline = (cell_h - 2 * half) / 2 + s[UI_GRID_CELL_Y] - half + GFX_getFontHeight(gfx);
+
+    /* Reserve room for the caption first, then for the standard large
+     * corner glyphs (16 px plus a gap). Every date uses this baseline. */
+    gui_set_font(gfx, (gui_font_id_t)layout->font_secondary);
+    int16_t earliest = 1 - digits->top;
+    int16_t latest = cell_h - gfx->u8g2.font_info.max_char_height - digits->bottom - 1;
+    if (baseline < earliest + 17) baseline = earliest + 17;
+    if (baseline > latest) baseline = latest;
+    return baseline < earliest ? earliest : baseline;
+}
+
+static bool DrawCalendarCorner(Adafruit_GFX *gfx, const char *label, gui_font_id_t font,
+                               int16_t pad, int16_t date_top, uint16_t fg, uint16_t highlight)
+{
+    gfx_text_bounds_t ink;
+    gui_set_font(gfx, font);
+    if (!GFX_getUTF8Bounds(gfx, label, &ink)) return false;
+    int16_t width = ink.right - ink.left, height = ink.bottom - ink.top;
+    int16_t top = date_top - height;
+    if (height == 0 || top <= gfx->clip_top ||
+        width > gfx->clip_right - gfx->clip_left - 2 * pad)
+        return false;
+    int16_t preferred_top = gfx->clip_top + (pad > 0 ? pad : 1);
+    if (top > preferred_top) top = preferred_top;
+    const int16_t left = gfx->clip_right - pad - width;
+    const int16_t pad_x = pad > 1, pad_top = top > gfx->clip_top + 1;
+    const int16_t pad_bottom = top + height < date_top;
+    DrawCalendarTextBackdrop(gfx, left - pad_x, top - pad_top,
+                             width + 2 * pad_x, height + pad_top + pad_bottom, fg, highlight);
+    GFX_setFontMode(gfx, 1);
+    GFX_setTextColor(gfx, fg, GFX_WHITE);
+    GFX_setCursor(gfx, left - ink.left, top - ink.top);
+    GFX_puts(gfx, label);
+    return true;
+}
+
+static void calendar_clip_holiday(Adafruit_GFX *gfx, const gfx_text_bounds_t *date,
+                                  int16_t left, int16_t top, int16_t right, int16_t bottom)
+{
+    if (left >= date->right || right <= date->left || top >= date->bottom || bottom <= date->top)
+        return;
+    if (left + right < date->left + date->right)
+        gfx->clip_right = date->left;
+    else
+        gfx->clip_left = date->right;
+}
+#endif
+
 static void DrawGridLine(Adafruit_GFX *gfx, int16_t x, int16_t y, int16_t length,
                          uint16_t color, uint8_t dots, uint8_t gap, bool vertical)
 {
@@ -392,6 +461,15 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
     };
     calendar_grid_metrics_t m = calendar_grid_compute(&rect, &in);
     struct Lunar_Date dayLunar;
+    const uint16_t accent = ui_color(layout->accent);
+#if EPD_FEATURE_ANNOTATIONS || EPD_FEATURE_LITE_PERSONAL
+    const uint16_t today_caption_fg = ui_color(layout->foreground != layout->background
+        ? layout->foreground : s[UI_GRID_TODAY_TEXT]);
+#endif
+#if EPD_FEATURE_ANNOTATIONS
+    gfx_text_bounds_t digits;
+    const int16_t date_baseline = calendar_date_baseline(gfx, layout, s, m.cell_h, &digits);
+#endif
 
     if (s[UI_GRID_GRID_DOT] > 0) {
         uint16_t color = ui_color(s[UI_GRID_GRID_COLOR]);
@@ -408,9 +486,10 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
         uint16_t year = tm->tm_year + YEAR0;
         uint8_t month = tm->tm_mon + 1;
         uint8_t day = i + 1;
-        /* The fixed 4.2 layout only overhangs the cell by a few pixels. Full
-         * retains the larger margin for user-configurable layout and fonts. */
-#if defined(EPD_PROFILE_SSD1619_420)
+        /* Full clips each cell. Lite draws the preset decorations as before. */
+#if EPD_FEATURE_ANNOTATIONS
+        const int16_t overhang = 0;
+#elif defined(EPD_PROFILE_SSD1619_420)
         const int16_t overhang = 8;
 #else
         const int16_t overhang = 192;
@@ -435,26 +514,46 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
         calendar_annotation_t anno;
         bool has_anno = calendar_annotations_get(year, month, day, &anno);
         bool corner = has_anno && calendar_annotation_draws_corner(&anno);
+        bool corner_drawn = false;
 
-        if (day == tm->tm_mday) {
-            GFX_fillCircle(gfx, cell.bx + cell.cr, cell.by + cell.cr + s[UI_GRID_TODAY_Y], s[UI_GRID_TODAY_RADIUS], ui_color(layout->accent));
-            GFX_setTextColor(gfx, ui_color(s[UI_GRID_TODAY_TEXT]), ui_color(layout->accent));
-        } else {
-            GFX_setTextColor(gfx, ui_color(cell.weekend ? s[UI_GRID_WEEKEND_COLOR] : layout->foreground), ui_color(layout->background));
-        }
-
+        const bool today = day == tm->tm_mday;
+#if EPD_FEATURE_ANNOTATIONS || EPD_FEATURE_LITE_PERSONAL
+        const uint16_t highlight = today ? accent : GFX_WHITE;
+#endif
         gui_set_font(gfx, (gui_font_id_t)layout->font_primary);
         char day_text[3];
         size_t day_length = gui_format_int(day_text, sizeof(day_text), day, 1U);
         int16_t day_y = cell.by - (cell.cr - GFX_getFontHeight(gfx));
+        int16_t today_y = cell.by + cell.cr + s[UI_GRID_TODAY_Y];
+#if EPD_FEATURE_ANNOTATIONS
+        gfx->clip_left = cell_x;
+        gfx->clip_right = cell_x + m.cell_w;
+        gfx->clip_top = cell_y;
+        gfx->clip_bottom = cell_y + m.cell_h;
+        today_y += cell_y + date_baseline - day_y;
+        day_y = cell_y + date_baseline;
+        const int16_t date_top = day_y + digits.top;
+        const int16_t date_end = day_y + digits.bottom;
+        gfx_text_bounds_t day_ink;
+        GFX_getUTF8Bounds(gfx, day_text, &day_ink);
+        int16_t day_x = cell.bx + (2 * cell.cr - (day_ink.right - day_ink.left)) / 2 - day_ink.left;
+        GFX_setFontMode(gfx, 1);
+#else
+        int16_t day_x = cell.bx + (2 * cell.cr - GFX_getUTF8Width(gfx, day_text)) / 2;
+#endif
 #if EPD_FEATURE_LITE_PERSONAL
         /* The 37 px six-week cell fits the corner bitmap at rows 1..12,
          * Helvetica digits at 13..25 and WQY lunar text at 26..36. */
         const int16_t corner_top = cell_y + (m.cell_h - 37) / 2;
-        if (corner) day_y = corner_top + 26;
+        day_y = corner_top + 26;
 #endif
-        GFX_setCursor(gfx, cell.bx + (2 * cell.cr - GFX_getUTF8Width(gfx, day_text)) / 2,
-                      day_y);
+        if (today) {
+            GFX_fillCircle(gfx, cell.bx + cell.cr, today_y, s[UI_GRID_TODAY_RADIUS], accent);
+            GFX_setTextColor(gfx, ui_color(s[UI_GRID_TODAY_TEXT]), accent);
+        } else {
+            GFX_setTextColor(gfx, ui_color(cell.weekend ? s[UI_GRID_WEEKEND_COLOR] : layout->foreground), ui_color(layout->background));
+        }
+        GFX_setCursor(gfx, day_x, day_y);
         GFX_write(gfx, day_text, day_length);
 
         char festival_buf[10] = {0};
@@ -472,7 +571,6 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
                 (m.large ? CALENDAR_ANNOTATION_FONT_LARGE : CALENDAR_ANNOTATION_FONT_SMALL);
         }
 
-        GFX_setFontMode(gfx, 1);
         if (GetFestival(year, month, day, (uint8_t)cell.actual_week, &dayLunar, festival_buf)) {
             festival = festival_buf;
             if (day != tm->tm_mday) GFX_setTextColor(gfx, ui_color(s[UI_GRID_FESTIVAL_COLOR]), ui_color(layout->background));
@@ -493,14 +591,15 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
             GFX_setTextColor(gfx, anno_fg, ui_color((day == tm->tm_mday) ? layout->accent : layout->background));
         } else {
             gui_set_font(gfx, (gui_font_id_t)layout->font_secondary);
+#if EPD_FEATURE_ANNOTATIONS || EPD_FEATURE_LITE_PERSONAL
+            if (today)
+                GFX_setTextColor(gfx, today_caption_fg, GFX_WHITE);
+#endif
         }
-        GFX_setFontMode(gfx,1);
-        int16_t caption_y = gfx->ty + GFX_getFontHeight(gfx) + s[UI_GRID_LABEL_GAP];
+        GFX_setFontMode(gfx, 1);
+        int16_t caption_y = day_y + GFX_getFontHeight(gfx) + s[UI_GRID_LABEL_GAP];
 #if EPD_FEATURE_LITE_PERSONAL
-        if (corner) {
-            caption_y = corner_top + 36;
-            if (day == tm->tm_mday) GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
-        }
+        caption_y = corner_top + 36;
         if (replace_below) {
             int16_t width = lite_personal_text(gfx, LITE_ANNO_TYPE, festival, 0, -1,
                                                m.cell_w - 2, anno_fg);
@@ -509,93 +608,129 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
         } else
 #endif
         {
-            GFX_setCursor(gfx, cell.bx + (2 * cell.cr - GFX_getUTF8Width(gfx, festival)) / 2, caption_y);
+#if EPD_FEATURE_ANNOTATIONS
+            gfx_text_bounds_t caption;
+            GFX_getUTF8Bounds(gfx, festival, &caption);
+            if (caption_y + caption.bottom > gfx->clip_bottom)
+                caption_y = gfx->clip_bottom - caption.bottom;
+            if (caption_y + caption.top <= date_end)
+                caption_y = date_end + 1 - caption.top;
+            int16_t width = caption.right - caption.left;
+            int16_t caption_x = cell.bx + (2 * cell.cr - width) / 2 - caption.left;
+            if (today && !replace_below && width > 0)
+                DrawCalendarTextBackdrop(gfx, caption_x + caption.left - 1, caption_y + caption.top - 1,
+                                         width + 2, caption.bottom - caption.top + 2, today_caption_fg, highlight);
+#else
+            int16_t width = GFX_getUTF8Width(gfx, festival);
+            int16_t caption_x = cell.bx + (2 * cell.cr - width) / 2;
+#if EPD_FEATURE_LITE_PERSONAL
+            if (today && width > 0)
+                DrawCalendarTextBackdrop(gfx, caption_x - 1, corner_top + 26, width + 2, 11,
+                                         today_caption_fg, highlight);
+#endif
+#endif
+            GFX_setCursor(gfx, caption_x, caption_y);
             GFX_puts(gfx, festival);
         }
 
         if (corner) {
-            int16_t mark_x;
-            int16_t mark_y;
-
-            gui_set_font(gfx, (gui_font_id_t)s[anno_pixel==CALENDAR_ANNOTATION_FONT_SMALL?UI_GRID_ANNOTATION_SMALL_FONT:UI_GRID_ANNOTATION_LARGE_FONT]);
-            GFX_setFontMode(gfx,1);
-            GFX_setTextColor(gfx, anno_fg, ui_color(layout->background));
-#if EPD_FEATURE_LITE_PERSONAL
-            int16_t width = lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label, 0, -1,
-                                               m.cell_w - 8, anno_fg);
-#else
-            int16_t width = GFX_getUTF8Width(gfx, anno.label);
-#endif
-            mark_x=cell_x+m.cell_w-s[UI_GRID_CORNER_PAD]-width;
-            if(mark_x<cell_x+s[UI_GRID_CORNER_PAD]) mark_x=cell_x+s[UI_GRID_CORNER_PAD];
-#if EPD_FEATURE_LITE_PERSONAL
-            mark_y = corner_top + 11;
-            lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label, mark_x, mark_y,
-                               m.cell_w - 8, anno_fg);
-#else
-            mark_y=cell_y+s[UI_GRID_CORNER_PAD]+GFX_getFontAscent(gfx);
-            GFX_setCursor(gfx, mark_x, mark_y);
-            GFX_puts(gfx, anno.label);
+#if EPD_FEATURE_ANNOTATIONS
+            gui_font_id_t small = (gui_font_id_t)s[UI_GRID_ANNOTATION_SMALL_FONT];
+            gui_font_id_t preferred = anno_pixel == CALENDAR_ANNOTATION_FONT_SMALL
+                ? small : (gui_font_id_t)s[UI_GRID_ANNOTATION_LARGE_FONT];
+            int16_t pad = s[UI_GRID_CORNER_PAD];
+            corner_drawn = DrawCalendarCorner(gfx, anno.label, preferred, pad, date_top, anno_fg, highlight) ||
+                (preferred != small && DrawCalendarCorner(gfx, anno.label, small, pad, date_top, anno_fg, highlight));
+#elif EPD_FEATURE_LITE_PERSONAL
+            int16_t width = lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label, 0, -1, INT16_MAX, anno_fg);
+            if (width > 0 && width <= m.cell_w - 8) {
+                int16_t label_x = cell_x + m.cell_w - s[UI_GRID_CORNER_PAD] - width;
+                DrawCalendarTextBackdrop(gfx, label_x - 1, corner_top + 1, width + 2, 12, anno_fg, highlight);
+                lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label, label_x, corner_top + 11, width, anno_fg);
+                corner_drawn = true;
+            }
 #endif
         }
 
-        if (has_holiday) {
-            calendar_holiday_mark_t holiday;
-            holiday.circle_r=s[UI_GRID_HOLIDAY_RADIUS];
-            if (corner) {
-#if EPD_FEATURE_LITE_PERSONAL
-                holiday.circle_r = 6;
-                holiday.circle_x = cell_x + 9;
-                holiday.circle_y = day_y - 6;
-                holiday.text_x = holiday.circle_x - 5;
-                holiday.text_y = holiday.circle_y + 4;
-#else
-                holiday.text_x=cell_x+s[UI_GRID_HOLIDAY_PAD];
-                holiday.text_y=cell_y+m.cell_h-s[UI_GRID_HOLIDAY_PAD];
-                holiday.circle_x=holiday.text_x+holiday.circle_r;
-                holiday.circle_y=holiday.text_y+s[UI_GRID_HOLIDAY_BASELINE];
-#endif
-            } else {
-                holiday.text_x=cell.bx+s[UI_GRID_HOLIDAY_TEXT_X];
-                holiday.text_y=cell.by+s[UI_GRID_HOLIDAY_TEXT_Y];
-                holiday.circle_x=cell.bx+s[UI_GRID_HOLIDAY_CIRCLE_X];
-                holiday.circle_y=cell.by+s[UI_GRID_HOLIDAY_CIRCLE_Y];
-            }
-
-            if (day == tm->tm_mday) {
-                GFX_fillCircle(gfx, holiday.circle_x, holiday.circle_y, holiday.circle_r,
-                               ui_color(layout->background));
-                GFX_drawCircle(gfx, holiday.circle_x, holiday.circle_y, holiday.circle_r, ui_color(layout->accent));
-            }
+        /* A rendered corner label takes the place of the holiday badge. */
+        if (has_holiday && !corner_drawn) {
+            calendar_holiday_mark_t holiday = {
+                .text_x = cell.bx + s[UI_GRID_HOLIDAY_TEXT_X],
+                .text_y = cell.by + s[UI_GRID_HOLIDAY_TEXT_Y],
+                .circle_x = cell.bx + s[UI_GRID_HOLIDAY_CIRCLE_X],
+                .circle_y = cell.by + s[UI_GRID_HOLIDAY_CIRCLE_Y],
+                .circle_r = s[UI_GRID_HOLIDAY_RADIUS],
+            };
             gui_set_font(gfx, (gui_font_id_t)layout->font_tertiary);
-            GFX_setFontMode(gfx,1);
-            GFX_setTextColor(gfx, ui_color(work ? s[UI_GRID_WORK_COLOR] : s[UI_GRID_REST_COLOR]), ui_color(layout->background));
-            GFX_setCursor(gfx, holiday.text_x, holiday.text_y);
 #if EPD_FEATURE_LITE_PERSONAL
-            GFX_puts(gfx, work ? "班" : "休");
+            const char *holiday_label = work ? "班" : "休";
 #else
-            char label[UI_TEXT_BYTES];
-            if (ui_resource_text(layout, work ? 0 : 1, label, sizeof(label)))
-                GFX_puts(gfx, label);
-            else
+            char holiday_label[UI_TEXT_BYTES] = "";
+            if (!ui_resource_text(layout, work ? 0 : 1, holiday_label, sizeof(holiday_label)))
                 s_render_valid = false;
 #endif
+#if EPD_FEATURE_ANNOTATIONS
+            const int16_t cell_right = cell_x + m.cell_w;
+            const gfx_text_bounds_t date = {day_x + day_ink.left, day_y + day_ink.top,
+                                            day_x + day_ink.right, day_y + day_ink.bottom};
+#endif
+
+            if (today) {
+#if EPD_FEATURE_ANNOTATIONS
+                calendar_clip_holiday(gfx, &date, holiday.circle_x - holiday.circle_r,
+                                      holiday.circle_y - holiday.circle_r,
+                                      holiday.circle_x + holiday.circle_r + 1,
+                                      holiday.circle_y + holiday.circle_r + 1);
+#endif
+                GFX_fillCircle(gfx, holiday.circle_x, holiday.circle_y, holiday.circle_r,
+                               ui_color(layout->background));
+                GFX_drawCircle(gfx, holiday.circle_x, holiday.circle_y, holiday.circle_r, accent);
+#if EPD_FEATURE_ANNOTATIONS
+                gfx->clip_left = cell_x;
+                gfx->clip_right = cell_right;
+#endif
+            }
+#if EPD_FEATURE_ANNOTATIONS
+            gfx_text_bounds_t badge;
+            GFX_getUTF8Bounds(gfx, holiday_label, &badge);
+            if (holiday.text_x + badge.left < cell_x) holiday.text_x = cell_x - badge.left;
+            if (holiday.text_x + badge.right > cell_right) holiday.text_x = cell_right - badge.right;
+            calendar_clip_holiday(gfx, &date, holiday.text_x + badge.left, holiday.text_y + badge.top,
+                                  holiday.text_x + badge.right, holiday.text_y + badge.bottom);
+            if (holiday.text_x + badge.left < gfx->clip_left) holiday.text_x = gfx->clip_left - badge.left;
+            if (holiday.text_x + badge.right > gfx->clip_right) holiday.text_x = gfx->clip_right - badge.right;
+#endif
+            GFX_setFontMode(gfx, 1);
+            GFX_setTextColor(gfx, ui_color(work ? s[UI_GRID_WORK_COLOR] : s[UI_GRID_REST_COLOR]), ui_color(layout->background));
+            GFX_setCursor(gfx, holiday.text_x, holiday.text_y);
+            GFX_puts(gfx, holiday_label);
+#if EPD_FEATURE_ANNOTATIONS
+            gfx->clip_left = cell_x;
+            gfx->clip_right = cell_right;
+#endif
         }
 
-        if (has_anno && calendar_annotation_draws_dot(&anno)) {
-            int16_t mark_x;
-            int16_t mark_y;
-            uint8_t mark_r;
-
-            mark_x=cell_x+(has_holiday?s[UI_GRID_DOT_PAD]:m.cell_w-s[UI_GRID_DOT_PAD]);
-            mark_y=cell_y+s[UI_GRID_DOT_Y];mark_r=s[UI_GRID_DOT_RADIUS];
+        if (has_anno && !corner_drawn) {
+            int16_t mark_x = cell_x + (has_holiday ? s[UI_GRID_DOT_PAD] : m.cell_w - s[UI_GRID_DOT_PAD]);
+            int16_t mark_y = cell_y + s[UI_GRID_DOT_Y];
+            uint8_t mark_r = s[UI_GRID_DOT_RADIUS];
+#if EPD_FEATURE_ANNOTATIONS
+            if (date_top < gfx->clip_bottom) gfx->clip_bottom = date_top;
+            if (mark_y >= date_top) mark_y = date_top - 1;
+#endif
             /* 当日红底在分屏小格中会延伸到角落，白边让红点保持可辨认。 */
-            if (day == tm->tm_mday) {
+            if (today) {
                 GFX_fillCircle(gfx, mark_x, mark_y, mark_r + s[UI_GRID_DOT_BORDER], ui_color(layout->background));
             }
-            GFX_fillCircle(gfx, mark_x, mark_y, mark_r, ui_color(layout->accent));
+            GFX_fillCircle(gfx, mark_x, mark_y, mark_r, accent);
         }
     }
+#if EPD_FEATURE_ANNOTATIONS
+    gfx->clip_left = rect.x;
+    gfx->clip_right = rect.x + rect.width;
+    gfx->clip_top = rect.y;
+    gfx->clip_bottom = rect.bottom;
+#endif
 }
 
 static void Draw7Segment(Adafruit_GFX* gfx, uint16_t x, uint16_t y,

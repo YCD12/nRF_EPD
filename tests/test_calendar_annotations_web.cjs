@@ -54,14 +54,15 @@ test('new labels accept missing BMP glyphs and reject unsupported encodings', ()
   for (const text of ['😀', '\ud800', 'a\u0000b', '1234567890']) assert.throws(() => annotations.assertLabel(text));
 });
 
-test('font requests follow device letter fallback and cover both sizes for follow mode', () => {
+test('font requests include the smaller glyphs for a large corner label', () => {
   const annotations = load();
   annotations.annotations = [
     { label: '生日', fontSize: 0 }, { label: '聚', fontSize: 12 },
-    { label: 'A会', fontSize: 12 }, { label: '约', fontSize: 9 }, { label: '' }
+    { label: 'A会', fontSize: 12 }, { label: '约', fontSize: 9 }, { label: '' },
+    { label: '程', fontSize: 12, position: annotations.POS_CORNER }
   ];
   assert.deepEqual(JSON.parse(JSON.stringify(annotations.fontRequests())), [
-    { slot: 0, text: '生日A会约' }, { slot: 1, text: '生日聚' }
+    { slot: 0, text: '生日A会约程' }, { slot: 1, text: '生日聚程' }
   ]);
 });
 
@@ -487,14 +488,14 @@ test('red warning excludes corner labels, dot-only annotations and other dates',
   }
 });
 
-test('white below text on today red background is readable while white corner and other dates retain hints', () => {
+test('white text has a contrast hint only for below labels on other dates', () => {
   const { elements, field } = editorFixture([], '2026-10-05');
   field('calendarAnnotationLabel', '休', 'input');
   field('calendarAnnotationColor', '1');
   assert.equal(elements.calendarAnnotationColorHint.hidden, true);
   assert.equal(elements.calendarAnnotationPreviewNote.textContent.includes('不易辨认'), false);
   field('calendarAnnotationPosition', '1');
-  assert.equal(elements.calendarAnnotationPreviewNote.textContent.includes('不易辨认'), true);
+  assert.equal(elements.calendarAnnotationPreviewNote.textContent.includes('不易辨认'), false);
   field('calendarAnnotationPosition', '0');
   field('calendarAnnotationDate', '2026-10-06');
   assert.equal(elements.calendarAnnotationPreviewNote.textContent.includes('不易辨认'), true);

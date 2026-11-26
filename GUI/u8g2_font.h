@@ -231,6 +231,7 @@ typedef struct _u8g2_font_t {
 
     int8_t glyph_x_offset; /* set by u8g2_GetGlyphWidth as a side effect */
                            /* 字形X偏移，由 u8g2_GetGlyphWidth 设置 */
+    int8_t glyph_y_offset;
 
     void (*draw_hv_line)(struct _u8g2_font_t* u8g2, int16_t x, int16_t y, int16_t len, uint8_t dir, uint16_t color);
     // 绘制水平/垂直线的回调函数

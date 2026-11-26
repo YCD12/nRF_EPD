@@ -14,7 +14,7 @@
  *
  * Generator version : 1.2.0
  * Output format     : 1 (generated data layout)
- * Input SHA-256     : f30586c2be36b311b5304e41e8917318d3303fc33eaeadd31ee9ca111619b5fd
+ * Input SHA-256     : 1b45e85ad85c27e60dce49413ba1eb017075779b881e5bd16264b30763febbb5
  * CAL1              : 1447 B, format 1, years 2026..2029, holiday year 2026, SHA-256 1571a94afc9c29bf3d217c10e589dac253cd29c86abba5bf33c9fbb78b4550b2
  * UI table          : 10 components (ids 1,2,3,24,25,26,27,42,43,44), data 228 B, SHA-256 6dba6c50b3a76ad6520758c6fe1a9309ec1ab52c7d83f9aa4107c258b47c09d9
  * Read-only payload : 1995 B
@@ -29,7 +29,7 @@
 
 #define BUILTIN_CALENDAR_GENERATOR_VERSION "1.2.0"
 #define BUILTIN_CALENDAR_FORMAT_VERSION 1U
-#define BUILTIN_CALENDAR_INPUT_SHA256 "f30586c2be36b311b5304e41e8917318d3303fc33eaeadd31ee9ca111619b5fd"
+#define BUILTIN_CALENDAR_INPUT_SHA256 "1b45e85ad85c27e60dce49413ba1eb017075779b881e5bd16264b30763febbb5"
 
 #define BUILTIN_CALENDAR_CAL1_MAGIC 0x314c4143UL
 #define BUILTIN_CALENDAR_CAL1_FORMAT_VERSION 1U

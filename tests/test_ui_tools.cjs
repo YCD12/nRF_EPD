@@ -193,7 +193,8 @@ test('complete rebuild preserves personal records and TODO bytes while updating 
   const next = packer.build(base, model, { builtAt: 23456 });
   assert.deepEqual(todo.unpack(payload(next, 9)).items, config.items);
   for (const item of next.packages) {
-    assert.equal(item.pack.revision, item.pack.id === 6 ? 3 : item.pack.id === 1 ? 2 : 1);
+    const previous = base.packages.find(entry => entry.pack.id === item.pack.id);
+    assert.equal(item.pack.revision, previous.pack.revision + Number(item.pack.id === 6));
     assert.equal(item.pack.builtAt, 23456);
     if (item.pack.id !== 6) assert.deepEqual(item.pack.payload, payload(base, item.pack.id));
   }

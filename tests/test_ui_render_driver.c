@@ -13,7 +13,7 @@ static size_t read_file(const char *path, uint8_t *bytes, size_t capacity) {
     return n;
 }
 int main(int argc, char **argv) {
-    assert(argc == 12);
+    assert(argc == 12 || argc == 13);
     uint8_t bytes[8192];
     size_t n = read_file(argv[1], bytes, sizeof(bytes));
     ui_resources_stub_load(bytes, n);
@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
     n = read_file(argv[3], bytes, sizeof(bytes));
     assert(calendar_annotations_load(bytes, n));
     gui_data_t data = {.mode = atoi(argv[6]),
-                       .color = 2,
+                       .color = argc == 13 ? atoi(argv[12]) : 2,
                        .width = 800,
                        .height = 480,
                        .timestamp = strtoul(argv[7], NULL, 10),

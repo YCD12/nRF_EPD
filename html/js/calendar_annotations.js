@@ -93,7 +93,7 @@ const CalendarAnnotations = {
     for (const item of this.annotations) {
       const text = this.assertLabel(item.label || '');
       if (/[a-z]/i.test(text) || item.fontSize === this.FONT_SMALL) texts[0] += text;
-      else if (item.fontSize === this.FONT_LARGE) texts[1] += text;
+      else if (item.fontSize === this.FONT_LARGE && item.position !== this.POS_CORNER) texts[1] += text;
       else { texts[0] += text; texts[1] += text; }
     }
     return texts.map((text, slot) => ({ slot, text })).filter(item => item.text);
@@ -223,12 +223,18 @@ const CalendarAnnotations = {
     if (dot) dot.hidden = position === this.POS_CORNER && Boolean(text);
     if (lunar) lunar.hidden = position === this.POS_BELOW && Boolean(text);
     let note = !text ? '留空只显示红点，节日 / 农历仍保留。'
-      : position === this.POS_CORNER ? '标签显示在右上角，节日 / 农历仍保留。'
+      : position === this.POS_CORNER ? '右上角有文字时优先显示自定义标签，下方保留节日或农历。'
         : '标签替换日期下方的节日 / 农历，并显示红点。';
+    if (text && position === this.POS_CORNER) {
+      note += ' 同日的「休／班」会隐藏。';
+      note += this._compactPreview ? ' 放不下时显示红点并保留「休／班」。'
+        : ' 空间不足时尝试小字号，仍放不下则显示红点并保留「休／班」。';
+    }
     if (this._compactPreview) note += ' 4.2 寸使用固定字号。';
     else if (hasLetters) note += ' 含英文字母时，设备使用小字号显示。';
     if (colorConflict) note += ' 当日红字会与红色背景重合，请改用白色或黑色。';
-    if (text && color === this.COLOR_WHITE && !onRedBackground) note += ' 白字在浅色背景上可能不易辨认。';
+    if (text && position === this.POS_BELOW && color === this.COLOR_WHITE && !onRedBackground)
+      note += ' 白字在浅色背景上可能不易辨认。';
     setText('calendarAnnotationPreviewNote', note);
     if (this._compactPreview) {
       this._resourcePreviewToken = (this._resourcePreviewToken || 0) + 1;
@@ -252,8 +258,8 @@ const CalendarAnnotations = {
       const model=editor.previewModel();if(!model||token!==this._resourcePreviewToken)return;
       const requests=[];
       for(const c of model.ui.components.filter(c=>c.kind===3)) {
-        const small=annotation.fontSize===9||c.style.ascii_small&&/[a-z]/i.test(label);
-        requests.push({slot:small?c.style.annotation_small_font:c.style.annotation_large_font,text:label});
+        for (const slot of globalThis.EPDUIModel.annotationFontSlots(c.style, label, annotation.fontSize,
+          annotation.position === this.POS_CORNER)) requests.push({slot, text:label});
       }
       const fonts=(await globalThis.EPDWebFonts.extendFonts(model.fonts,requests)).fonts;
       if(token!==this._resourcePreviewToken)return;

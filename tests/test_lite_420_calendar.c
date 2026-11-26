@@ -17,6 +17,9 @@ typedef struct {
 static frame_t actual, expected;
 static bool has_date = true, synced = true, show_annotation, downloaded_calendar;
 static uint8_t annotation_position;
+static uint8_t annotation_color = CALENDAR_ANNOTATION_COLOR_BLACK;
+static uint8_t annotation_day = 15, omitted_holiday_day;
+static const char *annotation_label = "NOTE";
 static unsigned annotation_lookups;
 static const uint8_t label_data[] = {
     16U, 0U, 'A', 'N', 'N', 'O', 1U, 16U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
@@ -45,11 +48,14 @@ const uint8_t *lite_store_view(uint8_t type, uint16_t *size, uint32_t *revision,
 bool calendar_annotations_get(uint16_t year, uint8_t month, uint8_t day, calendar_annotation_t *anno)
 {
     ++annotation_lookups;
-    if (!show_annotation || year != 2026 || month != 8 || day != 15) return false;
+    if (!show_annotation || year != 2026 || month != 8 || day != annotation_day) return false;
     *anno = (calendar_annotation_t){
-        .present = true, .position = annotation_position, .color = CALENDAR_ANNOTATION_COLOR_BLACK,
-        .font_size = CALENDAR_ANNOTATION_FONT_SMALL, .label = "NOTE",
+        .present = true, .position = annotation_position, .color = annotation_color,
+        .font_size = CALENDAR_ANNOTATION_FONT_SMALL,
     };
+    size_t length = strlen(annotation_label);
+    assert(length < sizeof(anno->label));
+    memcpy(anno->label, annotation_label, length + 1);
     return true;
 }
 
@@ -57,7 +63,7 @@ int lite_holiday_lookup(uint16_t year, uint8_t month, uint8_t day, bool *work)
 {
     if (year != 2026 || month != 8) return -1;
     *work = day == 16;
-    return day == 15 || day == 16;
+    return (day == 15 || day == 16) && day != omitted_holiday_day;
 }
 
 static void capture(void *context, uint8_t *black, uint8_t *red,
@@ -102,8 +108,7 @@ static void render_expected_frame(void)
         GFX_puts(&gfx, "EPD-042");
         GFX_setFont(&gfx, u8g2_font_helvB14_tn);
         GFX_setTextColor(&gfx, GFX_RED, GFX_WHITE);
-        GFX_setCursor(&gfx, 351 + (20 - GFX_getUTF8Width(&gfx, "1")) / 2,
-                      75 - (10 - GFX_getFontHeight(&gfx)));
+    GFX_setCursor(&gfx, 351 + (20 - GFX_getUTF8Width(&gfx, "1")) / 2, 90);
         GFX_puts(&gfx, "1");
         GFX_fillCircle(&gfx, 361, 156, 20, GFX_RED);
         GFX_fillCircle(&gfx, 378, 147, 8, GFX_WHITE);
@@ -178,8 +183,8 @@ int main(void)
         }
     }
     assert(count_ink(actual.black, 130, 0, 300, 32) > 20);
-    assert(count_ink(expected.red, 350, 64, 370, 84) > 20);
-    for (unsigned y = 64; y < 84; ++y)
+    assert(count_ink(expected.red, 350, 76, 370, 90) > 20);
+    for (unsigned y = 76; y < 90; ++y)
         for (unsigned x = 350; x < 370; ++x)
             assert(ink(actual.red, x, y) == ink(expected.red, x, y));
 
@@ -199,24 +204,88 @@ int main(void)
     assert(count_ink(actual.red, 373, 140, 387, 154));
     assert(count_ink(actual.black, 49, 185, 61, 197) > 0);
 
+    bool date_red[13][21];
+    for (unsigned y = 151; y < 164; ++y)
+        for (unsigned x = 351; x < 372; ++x)
+            date_red[y - 151][x - 351] = ink(actual.red, x, y);
+
     show_annotation = true;
     render(2026, 8, 15, 0);
     assert(ink(actual.red, 342, 145));
     annotation_position = CALENDAR_ANNOTATION_POS_CORNER;
     render(2026, 8, 15, 0);
-    assert(!ink(actual.red, 342, 145));
-    assert(count_ink(actual.black, 340, 141, 384, 153) > 0);
+    assert(count_ink(actual.black, 340, 139, 384, 151) > 0);
     assert(ink(actual.red, 361, 176));
+    expected = actual;
+    omitted_holiday_day = 15;
+    render(2026, 8, 15, 0);
+    assert(memcmp(&actual, &expected, sizeof(actual)) == 0);
+    omitted_holiday_day = 0;
     render_corner_text_reference();
     assert(count_ink(expected.black, 351, 151, 372, 164) > 20);
     for (unsigned y = 151; y < 164; ++y)
-        for (unsigned x = 351; x < 372; ++x)
+        for (unsigned x = 351; x < 372; ++x) {
             assert(ink(actual.red, x, y) != ink(expected.black, x, y));
+            assert(ink(actual.red, x, y) == date_red[y - 151][x - 351]);
+        }
     assert(count_ink(expected.black, 349, 164, 374, 175) > 10);
     for (unsigned y = 164; y < 175; ++y)
         for (unsigned x = 349; x < 374; ++x)
             assert(ink(actual.black, x, y) == ink(expected.black, x, y));
+    annotation_label = "WWWWWWWWW";
+    render(2026, 8, 15, 0);
+    assert(ink(actual.red, 342, 145));
+    expected = actual;
+    annotation_label = "";
+    render(2026, 8, 15, 0);
+    assert(memcmp(&actual, &expected, sizeof(actual)) == 0);
+
+    annotation_label = "NOTE";
+    annotation_day = 16;
+    render(2026, 8, 15, 0);
+    expected = actual;
+    omitted_holiday_day = 16;
+    render(2026, 8, 15, 0);
+    assert(memcmp(&actual, &expected, sizeof(actual)) == 0);
+    omitted_holiday_day = 0;
+
+    annotation_color = CALENDAR_ANNOTATION_COLOR_WHITE;
+    render(2026, 8, 15, 0);
+    unsigned white_strokes = 0, dark_backdrop = 0;
+    for (unsigned y = 176; y < 188; ++y) {
+        for (unsigned x = 14; x < 61; ++x) {
+            if (ink(expected.black, x, y)) {
+                assert(!ink(actual.black, x, y) && !ink(actual.red, x, y));
+                ++white_strokes;
+            } else if (ink(actual.black, x, y)) {
+                ++dark_backdrop;
+            }
+        }
+    }
+    assert(white_strokes > 20 && dark_backdrop > 20);
+
+    annotation_day = 15;
+    annotation_color = CALENDAR_ANNOTATION_COLOR_BLACK;
+    render(2026, 8, 15, 0);
+    expected = actual;
+    annotation_color = CALENDAR_ANNOTATION_COLOR_RED;
+    render(2026, 8, 15, 0);
+    unsigned red_strokes = 0, light_backdrop = 0;
+    for (unsigned y = 139; y < 151; ++y) {
+        for (unsigned x = 340; x < 384; ++x) {
+            if (ink(expected.black, x, y)) {
+                assert(ink(actual.red, x, y));
+                ++red_strokes;
+            } else if (ink(expected.red, x, y) && !ink(actual.red, x, y)) {
+                ++light_backdrop;
+            }
+        }
+    }
+    assert(red_strokes > 20 && light_backdrop > 20);
+
     show_annotation = false;
+    render(2026, 8, 15, 0);
+    assert(count_ink(actual.black, 49, 185, 61, 197) > 0);
 
     render(2026, 8, 15, 1);
     assert(ink(actual.black, 10, 32) && ink(actual.red, 389, 55) && ink(actual.red, 300, 55));

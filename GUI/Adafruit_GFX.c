@@ -1425,6 +1425,49 @@ int16_t GFX_getUTF8Width(Adafruit_GFX* gfx, const char* str) {
     return w;
 }
 
+bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bounds) {
+    int16_t x = 0;
+    bool complete = true, have_ink = false;
+    *bounds = (gfx_text_bounds_t){0};
+    gfx->utf8_state = 0;
+    for (;;) {
+        uint16_t code = utf8_next(gfx, (uint8_t)*str++);
+        if (code == 0xffffU) break;
+        if (code == 0xfffeU) continue;
+        int8_t advance, width, height;
+        int16_t left, top;
+        if (u8g2_GetGlyphWidthIfPresent(&gfx->u8g2, code, &advance)) {
+            width = gfx->u8g2.font_decode.glyph_width;
+            height = gfx->u8g2.font_decode.glyph_height;
+            left = x + gfx->u8g2.glyph_x_offset;
+            top = -gfx->u8g2.glyph_y_offset - height;
+        } else {
+            if (code == ' ') continue;
+            complete = false;
+            if (!gfx->u8g2.placeholder_enabled) continue;
+            const u8g2_font_placeholder_t* glyph = &gfx->u8g2.placeholder;
+            advance = glyph->advance;
+            width = glyph->max_char_width;
+            height = glyph->max_char_height;
+            left = x + glyph->x_offset;
+            top = -glyph->ascent;
+        }
+        x += advance;
+        if (width <= 0 || height <= 0) continue;
+        int16_t right = left + width, bottom = top + height;
+        if (!have_ink) {
+            *bounds = (gfx_text_bounds_t){left, top, right, bottom};
+            have_ink = true;
+        } else {
+            if (left < bounds->left) bounds->left = left;
+            if (top < bounds->top) bounds->top = top;
+            if (right > bounds->right) bounds->right = right;
+            if (bottom > bounds->bottom) bounds->bottom = bottom;
+        }
+    }
+    return complete;
+}
+
 static size_t gfx_append_char(char* out, size_t out_size, size_t pos, char c) {
     if (out_size > 0 && pos < out_size - 1) out[pos] = c;
     return pos + 1;

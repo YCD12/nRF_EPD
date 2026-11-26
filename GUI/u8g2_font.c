@@ -783,7 +783,7 @@ uint8_t u8g2_GetGlyphWidthIfPresent(u8g2_font_t* u8g2,
 
     u8g2_font_setup_decode(u8g2, glyph_offset);
     u8g2->glyph_x_offset = u8g2_font_decode_get_signed_bits(u8g2, u8g2->font_info.bits_per_char_x);
-    u8g2_font_decode_get_signed_bits(u8g2, u8g2->font_info.bits_per_char_y);
+    u8g2->glyph_y_offset = u8g2_font_decode_get_signed_bits(u8g2, u8g2->font_info.bits_per_char_y);
 
     /* glyph width is here: u8g2->font_decode.glyph_width */
     int8_t decoded = u8g2_font_decode_get_signed_bits(u8g2, u8g2->font_info.bits_per_delta_x);

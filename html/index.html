@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261125d">
+	<link rel="stylesheet" href="css/main.css?v=20261126a">
 </head>
 
 <body class="workspace-shell">
@@ -511,7 +511,7 @@
 				<table class="anno-table"><caption class="sr-only">已添加的日期标注</caption><thead><tr><th scope="col">日期</th><th scope="col">标注内容</th><th scope="col">显示设置</th><th scope="col">操作</th></tr></thead><tbody id="calendarAnnotationsList"></tbody></table>
 			</div>
 			<details class="help-details annotation-management"><summary>备份与管理</summary><p class="dfu-hint">升级旧设备前，可导出配置和日期标注作为迁移备份。</p><div class="annotation-management-actions"><button data-device-operation type="button" class="secondary" onclick="exportMigrationBundle()">导出迁移备份</button><button data-device-operation type="button" class="danger" data-device-capability="4" onclick="CalendarAnnotations.clearDevice()">清除设备标注</button></div></details>
-			<details class="help-details annotation-rules"><summary>标注显示规则</summary><ul><li>短标签最多 9 个字节，通常可输入 3 个汉字或 9 个英文字母；缺失字模会在保存时由网页生成并写入设备。</li><li>标签显示在日期下方时，会替换该日的节日或农历文字，并显示红点；带有「休／班」标记的日期，红点改到左上角。</li><li>标签显示在右上角时，保留节日和农历；标签留空时仅显示红点。</li><li>当日日期下方为红色背景，请使用白色或黑色标签；红字会与背景重合。</li><li>英文字母使用小号字库；白色标签在白色背景上可能不明显。</li></ul><p class="dfu-hint">连接新版设备后自动读取标注，收到外置 Flash 写入确认后提示保存成功。</p></details>
+			<details class="help-details annotation-rules"><summary>标注显示规则</summary><ul><li>短标签最多 9 个字节，通常可输入 3 个汉字或 9 个英文字母；缺失字模会在保存时由网页生成并写入设备。</li><li>标签显示在日期下方时，会替换该日的节日或农历文字，并显示红点。带有「休／班」标记的日期，红点改到左上角。</li><li>右上角优先显示自定义文字，下方保留节日或农历。同日的「休／班」会隐藏，移除角标后恢复。Full 版空间不足时尝试小号字。标签留空或仍放不下时，显示红点并保留「休／班」。</li><li>当日日期下方为红色背景，请使用白色或黑色标签。红字会与背景重合。</li><li>英文字母使用小号字库。右上角文字与底色相同时会自动加对比底色。</li></ul><p class="dfu-hint">连接新版设备后自动读取标注，收到外置 Flash 写入确认后提示保存成功。</p></details>
 		</section>
 		<section id="externalResources" class="section" data-workspace-panel="externalResources" aria-labelledby="resourcesHeading" tabindex="-1" hidden>
 			<div class="section-heading"><div><p class="section-kicker">05 / RESOURCES</p><h2 id="resourcesHeading">设备资源</h2></div><span class="device-badge">日历 · 布局 · 字体</span></div>
@@ -720,25 +720,25 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261125d"></script>
-	<script defer src="js/china_holidays.js?v=20261125d"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261125d"></script>
-	<script defer src="js/calendar_sync.js?v=20261125d"></script>
-	<script defer src="js/dithering.js?v=20261125d"></script>
-	<script defer src="js/paint.js?v=20261125d"></script>
-	<script defer src="js/paint_schedule.js?v=20261125d"></script>
-	<script defer src="js/crop.js?v=20261125d"></script>
-	<script defer src="js/rle.js?v=20261125d"></script>
-	<script defer src="js/ble_transfer.js?v=20261125d"></script>
-	<script defer src="js/calendar_annotations.js?v=20261125d"></script>
-	<script defer src="js/resource_store.js?v=20261125d"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261125d"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261125d"></script>
-	<script defer src="js/resource_builder.js?v=20261125d"></script>
-	<script defer src="js/todo_sync.js?v=20261125d"></script>
-	<script defer src="js/todo_calendar.js?v=20261125d"></script>
-	<script defer src="js/console_ui.js?v=20261125d"></script>
-	<script defer src="js/site_statistics.js?v=20261125d"></script>
+	<script defer src="js/main.js?v=20261126a"></script>
+	<script defer src="js/china_holidays.js?v=20261126a"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261126a"></script>
+	<script defer src="js/calendar_sync.js?v=20261126a"></script>
+	<script defer src="js/dithering.js?v=20261126a"></script>
+	<script defer src="js/paint.js?v=20261126a"></script>
+	<script defer src="js/paint_schedule.js?v=20261126a"></script>
+	<script defer src="js/crop.js?v=20261126a"></script>
+	<script defer src="js/rle.js?v=20261126a"></script>
+	<script defer src="js/ble_transfer.js?v=20261126a"></script>
+	<script defer src="js/calendar_annotations.js?v=20261126a"></script>
+	<script defer src="js/resource_store.js?v=20261126a"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261126a"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261126a"></script>
+	<script defer src="js/resource_builder.js?v=20261126a"></script>
+	<script defer src="js/todo_sync.js?v=20261126a"></script>
+	<script defer src="js/todo_calendar.js?v=20261126a"></script>
+	<script defer src="js/console_ui.js?v=20261126a"></script>
+	<script defer src="js/site_statistics.js?v=20261126a"></script>
 </body>
 
 </html>

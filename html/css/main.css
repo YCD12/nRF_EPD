@@ -379,7 +379,7 @@ canvas.text-placement-mode { border: 2px dashed var(--primary-color) !important;
 .annotation-preview-heading > span, .annotation-list-heading > span { color: var(--muted-color); font-size: 11px; }
 .annotation-day-card { position: relative; max-width: 280px; margin: 0 auto; padding: 14px 16px 16px; border: 1px solid #dbe2eb; border-radius: 8px; background: #fff; color: #111; text-align: center; }
 .annotation-day-meta { display: flex; justify-content: space-between; gap: 8px; color: #64748b; font-size: 11px; }
-.annotation-day-content { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 156px; max-width: 100%; aspect-ratio: 1; margin: 16px auto 8px; border-radius: 50%; }
+.annotation-day-content { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 156px; max-width: 100%; aspect-ratio: 1; margin: 40px auto 8px; border-radius: 50%; }
 .annotation-day-number { display: block; margin: 0; font-size: 64px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .annotation-preview[data-today=true] .annotation-day-content { background: #d21d2c; }
 .annotation-preview[data-today=true] :is(.annotation-day-number, .annotation-preview-lunar) { color: #fff; }
@@ -392,7 +392,8 @@ canvas.text-placement-mode { border: 2px dashed var(--primary-color) !important;
 .annotation-preview[data-color=white] .annotation-preview-label { color: #fff; }
 .annotation-preview[data-color=red] .annotation-preview-label { color: #d21d2c; }
 .annotation-preview[data-position=corner] .annotation-preview-label { position: absolute; top: 39px; right: 16px; max-width: calc(100% - 32px); }
-.annotation-preview[data-position=corner] .annotation-day-content { margin-top: 40px; }
+.annotation-preview[data-position=corner][data-color=white] .annotation-preview-label { padding: 1px 2px; background: #111; }
+.annotation-preview[data-position=corner][data-color=red][data-today=true] .annotation-preview-label { padding: 1px 2px; background: #fff; }
 .annotation-color-hint { padding: 7px 9px; border: 1px solid var(--warning-color); border-radius: 6px; background: var(--warning-bg); color: var(--warning-color); }
 .annotation-preview-note { margin: 12px 0 5px; color: var(--text-color); font-size: 12px; overflow-wrap: anywhere; }
 .annotation-preview-caption { margin: 0; color: var(--muted-color); font-size: 11px; }

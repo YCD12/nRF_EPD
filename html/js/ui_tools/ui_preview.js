@@ -173,6 +173,23 @@
             if (g)
                 last = g;
         } return extent ? { right, left } : x + (last && last.width ? last.width + last.x - last.advance : 0); }
+        function textBounds(str) {
+            let x = 0, box = null, complete = true;
+            for (const char of str) {
+                const g = glyph(char);
+                if (!g && char === ' ') continue;
+                if (!g) complete = false;
+                const m = g || metrics();
+                const left = x + m.x, top = g ? -g.y - g.height : -m.ascent;
+                x += m.advance;
+                if (!m.width || !m.height) continue;
+                const right = left + m.width, bottom = top + m.height;
+                box = box ? { left: Math.min(box.left, left), top: Math.min(box.top, top),
+                    right: Math.max(box.right, right), bottom: Math.max(box.bottom, bottom) }
+                    : { left, top, right, bottom };
+            }
+            return { ...(box || { left: 0, top: 0, right: 0, bottom: 0 }), complete };
+        }
         function text(str, x, y) { for (const char of str) {
             const g = glyph(char), m = metrics();
             if (g) {
@@ -272,8 +289,21 @@
             transparent = true;
             text(cal.weekday_names[d], c.x + trunc((cw - tw) / 2) + i * cw, c.y + baseline);
         } }
+        function textBackdrop(x, y, width, height, color, highlight) {
+            if (color === 1)
+                rect(x, y, width, height, 0);
+            else if (highlight !== 1 && color === highlight)
+                rect(x, y, width, height, 1);
+        }
         function grid(c) {
             const s = c.style, first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay(), offset = (first - (runtime.week_start ?? 0) + 7) % 7, count = days(year, month), rows = 1 + trunc((count - (7 - offset) + 6) / 7), cw = trunc(c.width / 7), ch = trunc(c.height / rows);
+            const gridClip = clip, half = s.date_half;
+            slot = c.fonts[0];
+            const digits = textBounds('0123456789'), numberFont = metrics();
+            const configured = trunc((ch - 2 * half) / 2) + s.cell_y - half + numberFont.ascent - numberFont.descent;
+            slot = c.fonts[1];
+            const earliest = 1 - digits.top, latest = ch - metrics().height - digits.bottom - 1;
+            const baseline = Math.max(earliest, Math.min(Math.max(configured, earliest + 17), latest));
             if (s.grid_dot > 0) {
                 for (let row = 1; row < rows; row++)
                     for (let x = 0; x < 7 * cw; x += s.grid_dot + s.grid_gap)
@@ -283,67 +313,93 @@
                         rect(c.x + col * cw, c.y + y, 1, Math.min(s.grid_dot, rows * ch - y), s.grid_color);
             }
             for (let d = 1; d <= count; d++) {
-                const index = d - 1, col = (offset + index) % 7, row = trunc((offset + index) / 7), w = (first + index) % 7, cx = c.x + col * cw, cy = c.y + row * ch, half = s.date_half, bx = cx + trunc((cw - 2 * half) / 2), by = cy + trunc((ch - 2 * half) / 2) + s.cell_y, today = d === day;
+                const index = d - 1, col = (offset + index) % 7, row = trunc((offset + index) / 7), w = (first + index) % 7, cx = c.x + col * cw, cy = c.y + row * ch, bx = cx + trunc((cw - 2 * half) / 2), by = cy + trunc((ch - 2 * half) / 2) + s.cell_y, today = d === day;
+                const cellClip = [cx, cy, cx + cw, cy + ch];
+                clip = cellClip;
+                const dateBaseline = cy + baseline, dateTop = dateBaseline + digits.top, dateEnd = dateBaseline + digits.bottom;
+                const highlight = today ? c.accent : 1;
                 if (today)
-                    circle(bx + half, by + half + s.today_y, s.today_radius, c.accent);
+                    circle(bx + half, by + half + s.today_y + baseline - configured, s.today_radius, c.accent);
                 slot = c.fonts[0];
                 fg = today ? s.today_text : (w === 0 || w === 6) ? s.weekend_color : c.foreground;
                 bg = today ? c.accent : c.background;
-                transparent = false;
-                let m = metrics();
-                const dateBaseline = by - half + m.ascent - m.descent;
-                text(String(d), bx + trunc((2 * half - width(String(d))) / 2), dateBaseline);
+                transparent = true;
+                const dayInk = textBounds(String(d));
+                const dayX = bx + trunc((2 * half - (dayInk.right - dayInk.left)) / 2) - dayInk.left;
+                text(String(d), dayX, dateBaseline);
                 const ld = lunar(cal, year, month, d), fest = festival(cal, year, month, d, w, ld), key = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`, anno = annotations.find(a => a.date === key), label = anno?.label ?? anno?.text ?? '', corner = anno && anno.position === 1 && label, replace = anno && anno.position !== 1 && label;
                 const holiday = year === cal.holiday_year ? cal.holidays.find(h => h.month === month && h.day === d) : null;
-                let annoSlot = (anno?.fontSize === 9 || s.ascii_small && /[a-z]/i.test(label)) ? s.annotation_small_font : s.annotation_large_font;
-                let subtitle = replace ? label : fest || (ld.day === 1 ? cal.leap_names[ld.leap] + cal.month_names[ld.month] : cal.date_names[ld.day]);
+                const annoSlot = (anno?.fontSize === 9 || s.ascii_small && /[a-z]/i.test(label)) ? s.annotation_small_font : s.annotation_large_font;
+                const subtitle = replace ? label : fest || (ld.day === 1 ? cal.leap_names[ld.leap] + cal.month_names[ld.month] : cal.date_names[ld.day]);
                 slot = replace ? annoSlot : c.fonts[1];
                 if (replace)
                     fg = anno.color ?? 0;
-                else if (fest && !today)
+                else if (today)
+                    fg = c.foreground !== c.background ? c.foreground : s.today_text;
+                else if (fest)
                     fg = s.festival_color;
-                bg = today ? c.accent : c.background;
-                transparent = true;
-                m = metrics();
-                text(subtitle, bx + trunc((2 * half - width(subtitle)) / 2), dateBaseline + m.ascent - m.descent + s.label_gap);
+                const caption = textBounds(subtitle), m = metrics();
+                const captionY = Math.max(dateEnd + 1 - caption.top,
+                    Math.min(dateBaseline + m.ascent - m.descent + s.label_gap, cy + ch - caption.bottom));
+                const captionWidth = caption.right - caption.left;
+                const captionLeft = bx + trunc((2 * half - captionWidth) / 2);
+                if (today && !replace && captionWidth > 0)
+                    textBackdrop(captionLeft - 1, captionY + caption.top - 1,
+                        captionWidth + 2, caption.bottom - caption.top + 2, fg, highlight);
+                text(subtitle, captionLeft - caption.left, captionY);
+                let cornerDrawn = false;
                 if (corner) {
-                    slot = annoSlot;
                     fg = anno.color ?? 0;
-                    bg = c.background;
-                    m = metrics();
-                    text(label, Math.max(cx + s.corner_pad, cx + cw - s.corner_pad - width(label)), cy + s.corner_pad + m.ascent);
+                    const pad = s.corner_pad;
+                    for (const font of (annoSlot === s.annotation_small_font ? [annoSlot] : [annoSlot, s.annotation_small_font])) {
+                        slot = font;
+                        const ink = textBounds(label), width = ink.right - ink.left, height = ink.bottom - ink.top;
+                        const top = Math.min(dateTop - height, cy + Math.max(1, pad));
+                        if (!ink.complete || !height || top <= cy || width > cw - 2 * pad) continue;
+                        const left = cx + cw - pad - width;
+                        const padX = Number(pad > 1), padTop = Number(top > cy + 1);
+                        const padBottom = Number(top + height < dateTop);
+                        textBackdrop(left - padX, top - padTop, width + 2 * padX,
+                            height + padTop + padBottom, fg, highlight);
+                        text(label, left - ink.left, top - ink.top);
+                        cornerDrawn = true;
+                        break;
+                    }
                 }
-                if (holiday) {
-                    let tx, ty, hx, hy;
-                    if (corner) {
-                        tx = cx + s.holiday_pad;
-                        ty = cy + ch - s.holiday_pad;
-                        hx = tx + s.holiday_radius;
-                        hy = ty + s.holiday_baseline;
-                    }
-                    else {
-                        tx = bx + s.holiday_text_x;
-                        ty = by + s.holiday_text_y;
-                        hx = bx + s.holiday_circle_x;
-                        hy = by + s.holiday_circle_y;
-                    }
+                if (holiday && !cornerDrawn) {
+                    const label = c.text[holiday.work ? 0 : 1];
+                    const dateLeft = dayX + dayInk.left, dateRight = dayX + dayInk.right;
+                    const holidayClip = (left, top, right, bottom) => {
+                        if (left >= dateRight || right <= dateLeft ||
+                            top >= dateBaseline + dayInk.bottom || bottom <= dateBaseline + dayInk.top)
+                            return cellClip;
+                        return left + right < dateLeft + dateRight
+                            ? [cx, cy, dateLeft, cy + ch] : [dateRight, cy, cx + cw, cy + ch];
+                    };
                     if (today) {
-                        circle(hx, hy, s.holiday_radius, c.background);
-                        circle(hx, hy, s.holiday_radius, c.accent, false);
+                        const hx = bx + s.holiday_circle_x, hy = by + s.holiday_circle_y;
+                        const radius = s.holiday_radius;
+                        clip = holidayClip(hx - radius, hy - radius, hx + radius + 1, hy + radius + 1);
+                        circle(hx, hy, radius, c.background);
+                        circle(hx, hy, radius, c.accent, false);
                     }
                     slot = c.fonts[2];
+                    const badge = textBounds(label), ty = by + s.holiday_text_y;
+                    let tx = Math.min(Math.max(bx + s.holiday_text_x, cx - badge.left), cx + cw - badge.right);
+                    clip = holidayClip(tx + badge.left, ty + badge.top, tx + badge.right, ty + badge.bottom);
+                    tx = Math.min(Math.max(tx, clip[0] - badge.left), clip[2] - badge.right);
                     fg = holiday.work ? s.work_color : s.rest_color;
-                    bg = c.background;
-                    transparent = true;
-                    text(c.text[holiday.work ? 0 : 1], tx, ty);
+                    text(label, tx, ty);
                 }
-                if (anno && !corner) {
-                    const mx = cx + (holiday ? s.dot_pad : cw - s.dot_pad), my = cy + s.dot_y;
+                if (anno && !cornerDrawn) {
+                    clip = [cx, cy, cx + cw, Math.min(dateTop, cy + ch)];
+                    const mx = cx + (holiday ? s.dot_pad : cw - s.dot_pad), my = Math.min(cy + s.dot_y, dateTop - 1);
                     if (today)
                         circle(mx, my, s.dot_radius + s.dot_border, c.background);
                     circle(mx, my, s.dot_radius, c.accent);
                 }
             }
+            clip = gridClip;
         }
         function todoPane(c) {
             const s = c.style;
