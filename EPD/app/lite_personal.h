@@ -7,5 +7,7 @@ bool lite_personal_valid(uint8_t type, const uint8_t *bytes, uint16_t length);
 const uint8_t *lite_personal_data(uint8_t type, uint16_t *length);
 int16_t lite_personal_text(Adafruit_GFX *gfx, uint8_t type, const char *text,
                            int16_t x, int16_t baseline, int16_t width, uint16_t color);
-void lite_personal_draw_todo(Adafruit_GFX *gfx);
+/* Main context. Three bits per saved record encode the currently visible phases. */
+uint32_t lite_personal_todo_selection(uint32_t now, bool time_valid);
+void lite_personal_draw_todo(Adafruit_GFX *gfx, uint32_t now, bool time_valid);
 #endif

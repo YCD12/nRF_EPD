@@ -368,9 +368,6 @@ Default_Handler:
     IRQ  POWER_CLOCK_IRQHandler
     IRQ  RADIO_IRQHandler
     IRQ  UARTE0_UART0_IRQHandler
-    IRQ  TWIM0_TWIS0_TWI0_SPIM1_SPIS1_SPI1_IRQHandler
-    IRQ  SPIM0_SPIS0_SPI0_IRQHandler
-    IRQ  GPIOTE_IRQHandler
     IRQ  SAADC_IRQHandler
     IRQ  TIMER0_IRQHandler
     IRQ  TIMER1_IRQHandler
@@ -380,17 +377,26 @@ Default_Handler:
     IRQ  RNG_IRQHandler
     IRQ  ECB_IRQHandler
     IRQ  CCM_AAR_IRQHandler
-    IRQ  WDT_IRQHandler
-    IRQ  RTC1_IRQHandler
     IRQ  QDEC_IRQHandler
     IRQ  COMP_IRQHandler
     IRQ  SWI0_EGU0_IRQHandler
     IRQ  SWI1_EGU1_IRQHandler
-    IRQ  SWI2_IRQHandler
     IRQ  SWI3_IRQHandler
     IRQ  SWI4_IRQHandler
     IRQ  SWI5_IRQHandler
     IRQ  PWM0_IRQHandler
     IRQ  PDM_IRQHandler
+
+    /* The application requires strong handlers for these vectors. A weak
+     * definition in this object can win over an SDK handler compiled with
+     * GCC 9.3.1 LTO. Other users of this startup keep the SDK defaults. */
+#ifndef EPD_REQUIRE_APP_IRQ_HANDLERS
+    IRQ  TWIM0_TWIS0_TWI0_SPIM1_SPIS1_SPI1_IRQHandler
+    IRQ  SPIM0_SPIS0_SPI0_IRQHandler
+    IRQ  GPIOTE_IRQHandler
+    IRQ  WDT_IRQHandler
+    IRQ  RTC1_IRQHandler
+    IRQ  SWI2_IRQHandler
+#endif
 
   .end

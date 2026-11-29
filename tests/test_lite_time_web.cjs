@@ -23,21 +23,22 @@ test('broadcast ACK is routed before the 14-byte configuration fallback', () => 
   context.packet = new DataView(bytes.buffer, 3, 14);
   vm.runInContext(`lastDeviceConfig = new Uint8Array([42]);
     globalThis.received = null;
-    broadcastWaiter = { generation: connectionGeneration, token: 9, op: 1,
+    broadcastWaiter = { generation: connectionGeneration, token: 9, op: 1, record: 2,
       resolve: value => { received = value; } };
     handleNotify(packet);`, context);
   assert.equal(vm.runInContext('received.length', context), 14);
   assert.equal(vm.runInContext('lastDeviceConfig[0]', context), 42);
 });
 
-test('broadcast replies must match connection, token and operation', () => {
+test('Bluetooth settings replies must match connection, token, operation and record', () => {
   for (const mismatch of ['generation: connectionGeneration - 1, token: 9, op: 1',
     'generation: connectionGeneration, token: 8, op: 1',
-    'generation: connectionGeneration, token: 9, op: 0']) {
+    'generation: connectionGeneration, token: 9, op: 0',
+    'generation: connectionGeneration, token: 9, op: 1, record: 7']) {
     const context = fixture();
     context.packet = new DataView(Uint8Array.from([0xad, 1, 2, 9, 0]).buffer);
     vm.runInContext(`globalThis.received = null;
-      broadcastWaiter = { ${mismatch}, resolve: value => { received = value; } };
+      broadcastWaiter = { record: 2, ${mismatch}, resolve: value => { received = value; } };
       handleNotify(packet);`, context);
     assert.equal(vm.runInContext('received', context), null);
   }
@@ -215,6 +216,110 @@ test('personal reads use wider packets, fall back for earlier firmware and cache
     context.saved[8] ^= 1;
     assert.deepEqual(await read(), context.saved.slice(2));
   }
+});
+
+test('Lite TODO reads and saves survive a full refresh starting after the storage status reply', async () => {
+  for (const operation of ['read', 'save']) {
+    const context = fixture();
+    context.operation = operation;
+    vm.runInContext(`
+      let deliverAfterRefresh, crc, delayed = false;
+      globalThis.waitedForPanel = false;
+      globalThis.saved = Uint8Array.of(16, 0, ...Array(16).fill(1));
+      bleDevice = { id: 'timed-lite' };
+      document.getElementById = id => id === 'mtusize' ? { value: 244 } : null;
+      write = async (cmd, payload) => {
+        const [op, record, schema, token, ...data] = payload;
+        const reply = new Uint8Array(op === 0 ? (data.length ? 9 + saved.length : 13) : op === 4 ? 13 : 7);
+        reply.set([0xad, op, record, token, 0]);
+        const fields = new DataView(reply.buffer);
+        if (op === 0) {
+          fields.setUint16(7, saved.length, true);
+          if (data.length) reply.set(saved, 9);
+          else {
+            fields.setUint16(5, 1548, true);
+            fields.setUint32(9, holidayCrc32(saved), true);
+          }
+        } else if (op === 2) crc = new DataView(Uint8Array.from(data).buffer).getUint32(6, true);
+        else if (op === 3) fields.setUint16(5, (data[0] | data[1] << 8) + data[2], true);
+        else if (op === 4) fields.setUint32(9, crc, true);
+        const deliver = () => handleNotify(fields);
+        if (!delayed && (operation === 'read' ? op === 0 && data.length : op === 2)) {
+          delayed = true;
+          deliverAfterRefresh = deliver;
+        } else deliver();
+        return true;
+      };
+      withTimeout = async (promise, ms, description) => {
+        if (deliverAfterRefresh) {
+          if (ms < 31000) throw new Error(description);
+          waitedForPanel = true;
+          const deliver = deliverAfterRefresh;
+          deliverAfterRefresh = null;
+          deliver();
+        }
+        return promise;
+      };
+    `, context);
+    if (operation === 'read')
+      assert.deepEqual(await vm.runInContext('litePersonalRead(5, null)', context), context.saved.slice(2));
+    else
+      assert.equal(await vm.runInContext('litePersonalSave(5, saved.slice(2), ["call"], null)', context), true);
+    assert.equal(context.waitedForPanel, true);
+  }
+});
+test('a declined Lite save reads and verifies the existing record before sending any write command', async () => {
+  const context = fixture();
+  vm.runInContext(`
+    globalThis.ops = [];
+    const saved = Uint8Array.of(16, 0, ...Array(16).fill(9));
+    document.getElementById = id => id === 'mtusize' ? { value: 244 } : null;
+    write = async (cmd, [op, record, schema, token, ...data]) => {
+      ops.push(op);
+      if (op !== 0) throw new Error('declined save must not touch storage');
+      const reply = new Uint8Array(data.length ? 9 + saved.length : 13);
+      reply.set([0xad, op, record, token, 0]);
+      const view = new DataView(reply.buffer);
+      view.setUint16(7, saved.length, true);
+      if (data.length) reply.set(saved, 9);
+      else {
+        view.setUint16(5, 1548, true);
+        view.setUint32(9, holidayCrc32(saved), true);
+      }
+      handleNotify(view);
+      return true;
+    };
+  `, context);
+  const result = await vm.runInContext(`litePersonalSave(5, saved.slice(2), [], null, previous => {
+    globalThis.previous = previous;
+    return false;
+  })`, context);
+  assert.equal(result, null);
+  assert.deepEqual(Array.from(context.previous), Array(16).fill(9));
+  assert.deepEqual(Array.from(context.ops), [0, 0]);
+});
+test('Lite save aborts a reserved upload if the existing record changed before BEGIN', async () => {
+  const context = fixture();
+  vm.runInContext(`
+    globalThis.ops = [];
+    write = async (cmd, [op, record, schema, token]) => {
+      ops.push(op);
+      const reply = new Uint8Array(op === 0 ? 13 : 7);
+      reply.set([0xad, op, record, token, 0]);
+      const fields = new DataView(reply.buffer);
+      if (op === 0) {
+        fields.setUint16(5, 1548, true);
+        if (ops.length > 1) {
+          fields.setUint16(7, 23, true);
+          fields.setUint32(9, 11, true);
+        }
+      }
+      handleNotify(fields);
+      return true;
+    };
+  `, context);
+  await assert.rejects(vm.runInContext('litePersonalSave(5, new Uint8Array(21), [], null, () => true)', context), /设备待办在保存期间已变化/);
+  assert.deepEqual(Array.from(context.ops), [0, 2, 0, 5]);
 });
 test('holiday upload at MTU20 verifies committed data by complete readback', async () => {
   const context=holidayUploadFixture();

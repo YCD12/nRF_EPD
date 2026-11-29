@@ -130,8 +130,26 @@ let broadcastToken = 0;
 let holidayWaiter = null;
 let holidayToken = 0;
 const LITE_CALENDAR_RECORD = 6;
+const LITE_TODO_RECORD = 5;
+const LITE_IDLE_TIMEOUT_RECORD = 7;
+const LITE_IDLE_TIMEOUT_DEFAULT = 120;
+const LITE_IDLE_TIMEOUT_PRESETS = [60, 120, 300, 600, 0];
+const LITE_PANEL_REPLY_TIMEOUT_MS = 45000;
+const LITE_HOLIDAY_STATUS_TIMED_TODO = 4;
+const LITE_HOLIDAY_STATUS_IDLE_TIMEOUT = 8;
+const LITE_HOLIDAY_STATUS_TODO_16PX = 16;
+const LITE_HOLIDAY_STATUS_TODO_CALENDAR_FONT = 32;
+const LITE_HOLIDAY_STATUS_TODO_FONT_UPLOAD = 64;
+const LITE_HOLIDAY_STATUS_TODO_COUNTS = 128;
 let liteCalendarSyncSupported = false;
 let liteCalendarCapacity = 0;
+let liteTimedTodoSupported = false;
+let liteTodo16px = false;
+let liteTodoCalendarFont = false;
+let liteTodoFontUpload = false;
+let liteTodoCounts = false;
+let liteIdleTimeoutSupported = false;
+let liteIdleTimeout = null;
 
 function holidayCrc32(bytes) {
   let crc = 0xffffffff;
@@ -169,7 +187,9 @@ function encodeHolidayTable(value, minimum, maximum) {
   view.setUint32(12, holidayCrc32(bytes.subarray(16)), true);
   return bytes;
 }
-async function holidayRequest(op, payload, token, owner, timeoutMs = op === 4 ? 30000 : 5000, record = 3, schema = 1) {
+async function holidayRequest(op, payload, token, owner, timeoutMs, record = 3, schema = 1) {
+  // A scheduled full refresh can start in the gap between two TODO requests.
+  timeoutMs ??= record === LITE_TODO_RECORD ? LITE_PANEL_REPLY_TIMEOUT_MS : op === 4 ? 30000 : 5000;
   const generation = connectionGeneration;
   const subject = record === LITE_CALENDAR_RECORD ? '历法数据' : record === 3 ? '年度表' : record === 4 ? '日期标注' : '待办';
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -206,6 +226,12 @@ async function loadHolidayStatus(owner, timeoutMs) {
   const state = { min: view.getUint16(5, true), max: view.getUint16(7, true), year: view.getUint16(9, true),
     length: view.getUint16(11, true), crc: view.getUint32(13, true) };
   liteCalendarSyncSupported = !!(response[19] & 2);
+  liteTimedTodoSupported = !!(response[19] & LITE_HOLIDAY_STATUS_TIMED_TODO);
+  liteTodo16px = !!(response[19] & LITE_HOLIDAY_STATUS_TODO_16PX);
+  liteTodoCalendarFont = !!(response[19] & LITE_HOLIDAY_STATUS_TODO_CALENDAR_FONT);
+  liteTodoFontUpload = !!(response[19] & LITE_HOLIDAY_STATUS_TODO_FONT_UPLOAD);
+  liteTodoCounts = !!(response[19] & LITE_HOLIDAY_STATUS_TODO_COUNTS);
+  liteIdleTimeoutSupported = !!(response[19] & LITE_HOLIDAY_STATUS_IDLE_TIMEOUT);
   const element = document.getElementById('liteHolidayState');
   if (element) element.textContent = `可更新 ${state.min}–${state.max} 年中有历法数据的年份。${state.length ? `已保存 ${state.year} 年覆盖表` : '使用内置年度表'}。`;
   return state;
@@ -321,7 +347,8 @@ async function uploadLiteCalendarRecord(bytes, state, owner, record, year, count
 // One-byte firmware predates capability negotiation. Preserve its existing
 // full-client fallback; an explicitly reported zero mask means no features.
 function deviceSupports(bit) {
-  return !(deviceCapabilitiesKnown || deviceCapabilities) || !!(deviceCapabilities & (1 << bit));
+  return !(deviceCapabilitiesKnown || deviceCapabilities) || !!(deviceCapabilities & (1 << bit)) ||
+    (bit === 3 && deviceSupportsLiteTimedTodo());
 }
 
 function applyDeviceIdentity(data) {
@@ -330,11 +357,18 @@ function applyDeviceIdentity(data) {
   appVersion = data.getUint8(0);
   deviceCapabilitiesKnown = data.byteLength >= 4;
   deviceCapabilities = deviceCapabilitiesKnown ? data.getUint16(2, true) : 0;
+  liteTimedTodoSupported = false;
+  liteTodo16px = false;
+  liteTodoCalendarFont = false;
+  liteTodoFontUpload = false;
+  liteTodoCounts = false;
+  liteIdleTimeoutSupported = false;
+  liteIdleTimeout = null;
 }
 
 function deviceProfileLabel() {
   if (!(deviceCapabilitiesKnown || deviceCapabilities)) return '旧版固件（类型未上报）';
-  if (deviceUsesLitePersonal(3)) return 'Lite · 4.2 寸 SSD1619';
+  if (deviceIsLite420()) return 'Lite · 4.2 寸 SSD1619';
   return ['Full 完整版', 'Lite 精简版', '未知产品类型', '类型 3'][deviceCapabilities >>> 14];
 }
 
@@ -350,7 +384,33 @@ function deviceModeSupported(mode) {
 
 function deviceUsesLitePersonal(bit) {
   return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 &&
-    deviceSupports(8) && deviceSupports(bit);
+    ((bit === 3 && deviceSupportsLiteTimedTodo()) || (deviceSupports(8) && deviceSupports(bit)));
+}
+
+function deviceSupportsLiteTimedTodo() {
+  return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 && liteTimedTodoSupported;
+}
+
+function deviceIsLite420() {
+  // The original identity bits distinguish panel families for existing DFU clients.
+  return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 &&
+    (deviceCapabilities & 0x108) === 0x108;
+}
+
+function deviceUsesLiteTodo16px() {
+  return deviceIsLite420() && liteTodo16px;
+}
+
+function deviceUsesLiteTodoCalendarFont() {
+  return deviceUsesLiteTodo16px() && liteTodoCalendarFont;
+}
+
+function deviceSupportsLiteTodoFontUpload() {
+  return deviceUsesLiteTodo16px() && liteTodoFontUpload;
+}
+
+function deviceSupportsLiteTodoCounts() {
+  return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 && liteTodoCounts;
 }
 
 async function litePersonalState(record, owner, timeoutMs = 45000) {
@@ -366,9 +426,13 @@ const LITE_PERSONAL_READ_SCHEMA = 2;
 const LITE_PERSONAL_REPLY_MAX = 64;
 let litePersonalReadCache = { deviceId: '', records: new Map() };
 
-async function litePersonalRead(record, owner) {
+function litePersonalBody(bytes) {
+  return bytes.slice(2, 2 + (bytes[0] | bytes[1] << 8));
+}
+
+async function litePersonalRead(record, owner, state, withGlyphs = false) {
   const deviceId = bleDevice?.id || '', generation = connectionGeneration;
-  const { length, crc } = await litePersonalState(record, owner);
+  const { length, crc } = state ?? await litePersonalState(record, owner);
   if (generation !== connectionGeneration) throw new Error('连接已更换，请重新读取内置存储');
   if (deviceId !== litePersonalReadCache.deviceId) litePersonalReadCache = { deviceId, records: new Map() };
   const cache = deviceId ? litePersonalReadCache.records : null;
@@ -377,7 +441,8 @@ async function litePersonalRead(record, owner) {
     return null;
   }
   const cached = cache?.get(record);
-  if (cached?.length === length && cached.crc === crc) return cached.data.slice();
+  if (cached?.length === length && cached.crc === crc)
+    return withGlyphs ? cached.payload.slice() : litePersonalBody(cached.payload);
   const bytes = new Uint8Array(length);
   let token = nextHolidayToken();
   let schema = currentMtuValue() > 20 ? LITE_PERSONAL_READ_SCHEMA : 1;
@@ -385,7 +450,7 @@ async function litePersonalRead(record, owner) {
     const payload = [offset & 255, offset >> 8];
     let reply;
     try {
-      reply = await holidayRequest(0, payload, token, owner, 5000, record, schema);
+      reply = await holidayRequest(0, payload, token, owner, undefined, record, schema);
     } catch (error) {
       if (offset !== 0 || schema !== LITE_PERSONAL_READ_SCHEMA || error.status !== 1) throw error;
       schema = 1; // Older firmware only understands schema 1.
@@ -402,9 +467,8 @@ async function litePersonalRead(record, owner) {
   const dataLength = bytes[0] | bytes[1] << 8;
   if (holidayCrc32(bytes) !== crc || dataLength < 16 || dataLength + 2 > length)
     throw new Error('内置存储回读校验失败');
-  const data = bytes.slice(2, 2 + dataLength);
-  if (cache) cache.set(record, { length, crc, data: data.slice() });
-  return data;
+  if (cache) cache.set(record, { length, crc, payload: bytes });
+  return withGlyphs ? bytes.slice() : litePersonalBody(bytes);
 }
 
 function litePersonalCodepoints(texts) {
@@ -440,25 +504,42 @@ function litePersonalGlyphs(codes) {
   return glyphs;
 }
 
-function litePersonalPack(data, texts, capacity) {
-  const codes = litePersonalCodepoints(texts);
-  const length = 2 + data.length + 20 * codes.length;
-  if (length > capacity) throw new Error(`文字和字模需要 ${length} B，设备上限 ${capacity} B；请缩短文字或减少不同汉字。`);
+function litePersonalPack(data, texts, capacity, uploadedGlyphs = null) {
+  const uploaded = uploadedGlyphs ? window.EPDLiteTodoFont.pack(uploadedGlyphs) : null;
+  const codes = uploaded ? [] : litePersonalCodepoints(texts);
+  const length = 2 + data.length + (uploaded ? uploaded.length : 20 * codes.length);
+  if (length > capacity) {
+    const error = new Error(`待办文字和字模需要 ${length} B，设备上限 ${capacity} B。请缩短内容、替换或删除事项后再保存。`);
+    error.code = 'LITE_PERSONAL_CAPACITY';
+    error.requiredBytes = length;
+    throw error;
+  }
   const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
   view.setUint16(0, data.length, true);
   bytes.set(data, 2);
-  let offset = 2 + data.length;
-  for (const [code, bitmap] of litePersonalGlyphs(codes)) {
-    view.setUint16(offset, code, true);
-    bytes.set(bitmap, offset + 2);
-    offset += 20;
+  if (uploaded) bytes.set(uploaded, 2 + data.length);
+  else {
+    let offset = 2 + data.length;
+    for (const [code, bitmap] of litePersonalGlyphs(codes)) {
+      view.setUint16(offset, code, true);
+      bytes.set(bitmap, offset + 2);
+      offset += 20;
+    }
   }
   return bytes;
 }
 
-async function litePersonalSave(record, data, texts, owner) {
+async function litePersonalSave(record, data, texts, owner, acceptExisting, uploadedGlyphs = null) {
+  if (uploadedGlyphs && (record !== LITE_TODO_RECORD || !deviceSupportsLiteTodoFontUpload()))
+    throw new Error('当前固件不支持上传待办字模');
+  const deviceId = bleDevice?.id || '', generation = connectionGeneration;
   const state = await litePersonalState(record, owner);
-  const bytes = litePersonalPack(data, texts, state.max), crc = holidayCrc32(bytes);
+  if (generation !== connectionGeneration) throw new Error('连接已更换，请重新读取内置存储');
+  if (acceptExisting && state.length) {
+    const existing = await litePersonalRead(record, owner, state);
+    if (!acceptExisting(existing)) return null;
+  }
+  const bytes = litePersonalPack(data, texts, state.max, uploadedGlyphs), crc = holidayCrc32(bytes);
   const token = nextHolidayToken(), begin = new Uint8Array(10), fields = new DataView(begin.buffer);
   fields.setUint16(4, bytes.length, true);
   fields.setUint32(6, crc, true);
@@ -466,6 +547,13 @@ async function litePersonalSave(record, data, texts, owner) {
   let done = false;
   try {
     await request(2, begin);
+    if (acceptExisting) {
+      // BEGIN holds the Flash staging lease. Verify that the record did not
+      // change before the lease was acquired.
+      const current = await litePersonalState(record, owner);
+      if (current.length !== state.length || current.crc !== state.crc)
+        throw new Error('设备待办在保存期间已变化，请再次保存。');
+    }
     const step = Math.max(10, Math.min(244, currentMtuValue() || 20) - 10);
     for (let offset = 0; offset < bytes.length; offset += step) {
       const chunk = bytes.subarray(offset, offset + step), crc16 = holidayCrc16(chunk);
@@ -477,6 +565,10 @@ async function litePersonalSave(record, data, texts, owner) {
     if (reply.length !== 13 || new DataView(reply.buffer, reply.byteOffset).getUint32(9, true) !== crc)
       throw new Error('设备未确认写入内置 Flash');
     done = true;
+    if (deviceId && generation === connectionGeneration) {
+      if (deviceId !== litePersonalReadCache.deviceId) litePersonalReadCache = { deviceId, records: new Map() };
+      litePersonalReadCache.records.set(record, { length: bytes.length, crc, payload: bytes });
+    }
     return true;
   } finally {
     if (!done) { try { await request(5, []); } catch (_) {} }
@@ -499,6 +591,7 @@ function devicePacketSupported(packet) {
     case 0x26: return deviceSupports(5);
     case 0x27: {
       if (packet[2] === LITE_CALENDAR_RECORD) return liteCalendarSyncSupported;
+      if (packet[2] === LITE_IDLE_TIMEOUT_RECORD) return liteIdleTimeoutSupported;
       if (packet[2] === 2 && packet[1] === 1 && packet[5] === 1 && !deviceOnDemandWakeSupported()) return false;
       if (packet[2] === 4 || packet[2] === 5) return deviceUsesLitePersonal(packet[2] === 4 ? 4 : 3);
       const bit = {1: 11, 2: 10, 3: 9}[packet[2]];
@@ -509,23 +602,24 @@ function devicePacketSupported(packet) {
   }
 }
 
-async function broadcastRequest(op, payload, owner) {
-  const waiter = { token: (broadcastToken = broadcastToken % 255 + 1), generation: connectionGeneration, op };
+async function broadcastRequest(op, payload, owner, timeoutMs = 30000, record = 2) {
+  const subject = record === LITE_IDLE_TIMEOUT_RECORD ? '空闲断开设置' : '广播设置';
+  const waiter = { token: (broadcastToken = broadcastToken % 255 + 1), generation: connectionGeneration, op, record };
   waiter.promise = new Promise(resolve => { waiter.resolve = resolve; });
   broadcastWaiter = waiter;
   try {
-    if (!await write(0x27, [op, 2, 1, waiter.token, ...payload], true, true, true, owner))
-      throw new Error('广播设置请求发送失败');
-    const response = await withTimeout(waiter.promise, 30000, '广播设置确认超时');
-    if (!response || response[4]) throw new Error(`广播设置失败（状态 ${response ? response[4] : '断连'}）`);
+    if (!await write(0x27, [op, record, 1, waiter.token, ...payload], true, true, true, owner))
+      throw new Error(`${subject}请求发送失败`);
+    const response = await withTimeout(waiter.promise, timeoutMs, `${subject}确认超时`);
+    if (!response || response[4]) throw new Error(`${subject}失败（状态 ${response ? response[4] : '断连'}）`);
     return response;
   } finally {
     if (broadcastWaiter === waiter) broadcastWaiter = null;
   }
 }
 
-async function loadBroadcastSettings(owner) {
-  const response = await broadcastRequest(0, [], owner);
+async function loadBroadcastSettings(owner, timeoutMs) {
+  const response = await broadcastRequest(0, [], owner, timeoutMs);
   if (response.length !== 16) throw new Error('广播设置回读长度错误');
   const demandSupported = deviceOnDemandWakeSupported();
   document.getElementById('liteBroadcastMode').value = demandSupported ? String(response[5]) : '0';
@@ -563,6 +657,70 @@ async function saveBroadcastSettings() {
     await loadBroadcastSettings(owner);
     showToast('广播设置已保存，断开连接后应用');
     return true;
+  });
+}
+
+function liteIdleDescription() {
+  if (liteIdleTimeoutSupported && liteIdleTimeout === null) return '暂未读取到空闲断开设置。';
+  if (liteIdleTimeout === 0) return '已设置为一直连接。';
+  return `业务空闲约 ${liteIdleTimeout ?? LITE_IDLE_TIMEOUT_DEFAULT} 秒后自动断开，继续操作请点击“重新连接”。`;
+}
+
+function updateLiteIdleControls(forceDisabled = false) {
+  const available = liteIdleTimeoutSupported && !!gattServer?.connected;
+  const disabled = !available || isConnecting || forceDisabled || !!DeviceOperations.current;
+  const panel = document.getElementById('liteIdleSettings');
+  const mode = document.getElementById('liteIdleMode');
+  const custom = document.getElementById('liteIdleCustomField');
+  const seconds = document.getElementById('liteIdleSeconds');
+  const button = document.getElementById('saveLiteIdleButton');
+  if (panel) panel.hidden = !available;
+  if (mode) mode.disabled = disabled;
+  if (custom) custom.hidden = mode?.value !== 'custom';
+  if (seconds) seconds.disabled = disabled || mode?.value !== 'custom';
+  if (button) button.disabled = disabled;
+}
+
+function applyLiteIdleTimeout(timeout) {
+  liteIdleTimeout = timeout;
+  const mode = document.getElementById('liteIdleMode');
+  const seconds = document.getElementById('liteIdleSeconds');
+  const state = document.getElementById('liteIdleState');
+  const selection = timeout ?? LITE_IDLE_TIMEOUT_DEFAULT;
+  if (mode) mode.value = LITE_IDLE_TIMEOUT_PRESETS.includes(selection) ? String(selection) : 'custom';
+  if (seconds) seconds.value = String(selection || LITE_IDLE_TIMEOUT_DEFAULT);
+  if (state) state.textContent = liteIdleDescription();
+  updateLiteIdleControls();
+}
+
+async function requestLiteIdleTimeout(op, payload, owner, timeoutMs) {
+  const response = await broadcastRequest(op, payload, owner, timeoutMs, LITE_IDLE_TIMEOUT_RECORD);
+  DeviceOperations.assert(owner);
+  if (response.length !== 7) throw new Error('空闲断开设置回读长度错误');
+  return response[5] | response[6] << 8;
+}
+
+async function saveLiteIdleTimeout() {
+  return runDeviceOperation('idle-timeout', async owner => {
+    const state = document.getElementById('liteIdleState');
+    try {
+      if (!liteIdleTimeoutSupported) throw new Error('当前固件不支持设置空闲断开时长。');
+      const mode = document.getElementById('liteIdleMode').value;
+      const timeout = Number(mode === 'custom' ? document.getElementById('liteIdleSeconds').value : mode);
+      const valid = mode === 'custom' ? Number.isInteger(timeout) && timeout >= 1 && timeout <= 65535
+        : LITE_IDLE_TIMEOUT_PRESETS.includes(timeout);
+      if (!valid) throw new Error('请输入 1–65535 秒的整数时长。');
+      state.textContent = '正在保存连接设置…';
+      const confirmed = await requestLiteIdleTimeout(1, [timeout & 255, timeout >> 8], owner);
+      if (confirmed !== timeout) throw new Error('空闲断开设置确认不一致，请重新连接读取实际值。');
+      applyLiteIdleTimeout(confirmed);
+      setStatus(`已连接。${liteIdleDescription()}`);
+      showToast('连接设置已保存并生效');
+      return true;
+    } catch (error) {
+      if (DeviceOperations.current === owner && state) state.textContent = error.message;
+      throw error;
+    }
   });
 }
 let configReadToken = 0;
@@ -790,6 +948,13 @@ function resetVariables() {
   holidayWaiter = null;
   liteCalendarSyncSupported = false;
   liteCalendarCapacity = 0;
+  liteTimedTodoSupported = false;
+  liteTodo16px = false;
+  liteTodoCalendarFont = false;
+  liteTodoFontUpload = false;
+  liteTodoCounts = false;
+  liteIdleTimeoutSupported = false;
+  liteIdleTimeout = null;
   if (initWaiter) initWaiter.resolve(false);
   initWaiter = null;
   if (modeWaiter) modeWaiter.resolve(false);
@@ -1532,6 +1697,7 @@ function updateButtonStatus(forceDisabled = false) {
     : '间隔越长，发现设备通常越慢。设置在下一次广播时生效。';
   const saveBroadcast = document.getElementById('saveBroadcastButton');
   if (saveBroadcast) saveBroadcast.disabled = !!status;
+  updateLiteIdleControls(forceDisabled);
   const holiday = document.getElementById('liteHolidaySettings');
   if (holiday) holiday.hidden = !(deviceCapabilities & (1 << 9));
   for (const id of ['uploadHolidayButton', 'downloadHolidayButton']) {
@@ -1552,6 +1718,7 @@ function updateButtonStatus(forceDisabled = false) {
 function disconnect() {
   const isInternalRetryDisconnect = internalDisconnectInProgress || Date.now() < internalDisconnectSuppressUntil;
   const supportsIdleDisconnect = !!(deviceCapabilities & (1 << 13));
+  const idleEnabled = supportsIdleDisconnect && liteIdleTimeout !== 0;
   resetVariables();
   updateButtonStatus();
   updateBatteryVoltageDisplay(null);
@@ -1559,7 +1726,7 @@ function disconnect() {
   if (!isInternalRetryDisconnect) {
     clearLogOnNextSuccessfulConnect = true;
     lastWeekStartSent = null;
-    addLog(supportsIdleDisconnect
+    addLog(idleEnabled
       ? '设备已断开；支持空闲省电断连，继续操作请点击“重新连接”。'
       : '已断开连接.');
     if (supportsIdleDisconnect) setStatus('设备已断开，请点击“重新连接”继续操作。');
@@ -2043,7 +2210,7 @@ async function reConnect() {
 function handleNotify(value) {
   const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   if (data[0] === 0xad) {
-    if (data.length >= 5 && data[2] === 2 && broadcastWaiter &&
+    if (data.length >= 5 && broadcastWaiter && data[2] === broadcastWaiter.record &&
         broadcastWaiter.generation === connectionGeneration && broadcastWaiter.token === data[3] &&
         broadcastWaiter.op === data[1]) broadcastWaiter.resolve(Uint8Array.from(data));
     if (data.length >= 5 && holidayWaiter && data[2] === holidayWaiter.record &&
@@ -2437,11 +2604,11 @@ async function connect() {
       ensureConnected();
     }
     if (deviceCapabilities & (1 << 10)) {
-      await loadBroadcastSettings(setupOperation);
+      await loadBroadcastSettings(setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
       ensureConnected();
     }
     if (deviceCapabilities & (1 << 9)) {
-      await loadHolidayStatus(setupOperation);
+      await loadHolidayStatus(setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
       ensureConnected();
       if (liteCalendarSyncSupported) {
         try {
@@ -2451,6 +2618,17 @@ async function connect() {
         } catch (error) {
           ensureConnected();
           addLog(`读取历法容量失败，同步时会重试：${error.message}`);
+        }
+      }
+      if (liteIdleTimeoutSupported) {
+        applyLiteIdleTimeout(null);
+        try {
+          const timeout = await requestLiteIdleTimeout(0, [], setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
+          ensureConnected();
+          applyLiteIdleTimeout(timeout);
+        } catch (error) {
+          ensureConnected();
+          addLog(`读取空闲断开设置失败：${error.message}`);
         }
       }
     }
@@ -2467,8 +2645,9 @@ async function connect() {
 
     document.getElementById("connectbutton").innerHTML = '断开';
     if (deviceCapabilities & (1 << 13)) {
-      addLog('业务空闲约 120 秒后设备会自动断开以省电；继续操作请点击“重新连接”，网页不会自动重连。');
-      setStatus('已连接；业务空闲约 120 秒后自动断开，可点击“重新连接”继续操作。');
+      const description = liteIdleDescription();
+      addLog(description);
+      setStatus(`已连接。${description}`);
     }
     updateButtonStatus();
   } catch (e) {

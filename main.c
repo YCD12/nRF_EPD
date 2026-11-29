@@ -1054,8 +1054,13 @@ static void idle_state_handle(void) {
         SEGGER_SYSVIEW_Mark(1); // 触发主循环空闲事件标记
     }
 #else
-    if (NRF_LOG_PROCESS() == false)  // 处理日志缓冲区，如果没有待处理的日志
-        nrf_pwr_mgmt_run();          // 进入低功耗模式（等待事件唤醒）
+    if (NRF_LOG_PROCESS() == false) {
+#if EPD_FEATURE_LITE_TODO
+        /* A tick during the panel wait may already have consumed its wakeup. */
+        if (ble_epd_lite_todo_check_ready(&m_epd)) return;
+#endif
+        nrf_pwr_mgmt_run();  // 进入低功耗模式（等待事件唤醒）
+    }
 #endif
 }
 

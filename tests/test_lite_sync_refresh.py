@@ -7,7 +7,7 @@ import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
 source='\n'.join((ROOT/p).read_text(encoding='utf-8') for p in (
-    'EPD/service/epd_service_cmd.c','EPD/service/EPD_service.c'))
+    'EPD/service/epd_service_cmd.c','EPD/service/EPD_service.c','main.c'))
 def function(name):
     match=re.search(r'(?:static )?(?:bool|void|uint32_t) '+name+r'\([^;]+?\{',source)
     assert match,name
@@ -16,8 +16,13 @@ def function(name):
         depth+=(source[end]=='{')-(source[end]=='}');end+=1
     return source[match.start():end]
 production='\n'.join(function(n) for n in ('epd_parse_time_payload',
-    'epd_config_apply','epd_update_display_mode','ble_epd_on_timer',
-    'cmd_set_config','cmd_set_time','cmd_sync_time_silent'))
+    'epd_config_apply','epd_update_display_mode','ble_epd_lite_todo_check_ready',
+    'epd_lite_todo_process','ble_epd_on_timer','cmd_set_config','cmd_set_time',
+    'cmd_sync_time_silent','idle_state_handle'))
+display_source=(ROOT/'EPD/service/epd_service_display.c').read_text(encoding='utf-8')
+guard_start=display_source.index('    if (p_epd->mode_ack_pending || p_epd->initial_notify ||')
+guard_end=display_source.index('    if (!epd_display_queue_begin',guard_start)
+production+='\nstatic void try_start_frame(ble_epd_t *p_epd) {\n'+display_source[guard_start:guard_end]+'    ++frames;\n}\n'
 fixture=r'''
 #include <assert.h>
 #include <stdio.h>
@@ -35,28 +40,49 @@ fixture=r'''
 typedef struct {
     epd_config_t config;
     struct { bool transfer_active; } transfer_ctx;
+    struct { bool pending,scheduled; } display_queue;
     bool force_full_refresh,is_refreshing,low_battery_screen_active;
     bool battery_poll_pending,battery_blink_pending,annotations_rx_abort_requested;
+    bool mode_ack_pending,init_pending,init_ack_pending,disconnect_pending;
+    unsigned initial_notify;
+    bool lite_todo_check_pending;
+    uint32_t lite_todo_rendered;
     uint32_t last_set_time_ts,last_full_clear,last_refresh_start,annotations_rx_last_activity;
 } ble_epd_t;
 static uint32_t epoch=1794441600U,uptime=100;
-static bool valid=true,retry;
-static unsigned requests,saves,syncs;
+static bool valid=true,retry,retry_wait,store_busy,holiday_busy;
+static uint32_t todo_selection,window_start;
+static unsigned requests,saves,syncs,frames;
 static unsigned retires,loads;
+static ble_epd_t m_epd;
+static unsigned sleeps;
+static void app_feed_wdt(void) {}
+static void nrf_pwr_mgmt_run(void) { ++sleeps; }
+#define NRF_LOG_PROCESS() false
 static bool epd_config_validate(const epd_config_t *cfg) {
-    return cfg->display_mode<=MODE_CALENDAR && cfg->week_start<=6U;
+    return epd_display_mode_valid(cfg->display_mode) && cfg->week_start<=6U;
 }
 static void epd_panel_retire(ble_epd_t *e) { (void)e; ++retires; }
 static void EPD_GPIO_Load(epd_config_t *cfg) { (void)cfg; ++loads; }
 static bool resource_protocol_entered(void) { return false; }
+static bool resource_transfer_reply_pending(void) { return false; }
 static bool epd_resources_ready(void) { return true; }
 static bool calendar_annotations_rx_active(void) { return false; }
 static bool epd_display_retry_scheduled(void) { return retry; }
-static bool epd_display_retry_waiting(void) { return false; }
+static bool epd_display_retry_waiting(void) { return retry && retry_wait; }
 static void epd_display_retry_reset(void) { retry=false; }
+#define CRITICAL_REGION_ENTER() ((void)0)
+#define CRITICAL_REGION_EXIT() ((void)0)
 static bool todo_items_ready(void) { return true; }
 static bool todo_items_selection_changed(uint32_t ts) { (void)ts;return false; }
 static bool lite_time_valid(void) { return valid; }
+static bool lite_store_busy(void) { return store_busy; }
+static bool lite_holiday_transfer_busy(void) { return holiday_busy; }
+static uint32_t lite_personal_todo_selection(uint32_t ts, bool synced) {
+    assert(ts==epoch && synced);
+    if (window_start && (ts<window_start || ts-window_start>=12U)) return 0U;
+    return todo_selection;
+}
 static uint32_t timestamp(void) { return epoch; }
 static uint32_t app_uptime_seconds(void) { return uptime; }
 static void set_timestamp(uint32_t ts) { epoch=ts;valid=true;++syncs; }
@@ -101,8 +127,8 @@ int main(void) {
     assert(requests==2);rendered(&e);
     packet(p,epoch-86400);cmd_sync_time_silent(&e,p,6);
     assert(requests==3);rendered(&e);
-    /* Legacy mode 2..5 cannot switch lite or force a same-day redraw. */
-    for(unsigned mode=2;mode<=5;mode++) {
+    /* Clock and split TODO modes remain unsupported on Lite. */
+    for(unsigned mode=2;mode<=4;mode++) {
         uptime+=11;packet(p,epoch+1);p[6]=mode;
         cmd_set_time(&e,p,7);
         assert(requests==3 && !saves && e.config.display_mode==MODE_CALENDAR);
@@ -142,7 +168,70 @@ int main(void) {
     unsigned saved=saves;
     change_config(&e,offsetof(epd_config_t,display_mode),MODE_CLOCK);
     assert(requests==11 && saves==saved && e.config.display_mode==MODE_CALENDAR);
-    puts("PASS: same-day sync avoids redraw; SYNC/date/mode/retry still refresh; pictures preserved");
+
+    uptime+=11;packet(p,epoch+1);p[6]=MODE_TODO;cmd_set_time(&e,p,7);
+    assert(e.config.display_mode==MODE_TODO && requests==12);rendered(&e);
+    ble_epd_on_timer(&e,epoch,false);epd_lite_todo_process(&e);
+    assert(requests==12);
+    todo_selection=1U;e.low_battery_screen_active=true;
+    ble_epd_on_timer(&e,epoch,false);epd_lite_todo_process(&e);
+    assert(requests==12);
+    e.low_battery_screen_active=false;
+
+    /* A short visibility window can end before the next tick. Keep the
+     * comparison queued through a Flash write and the transfer's ACK. */
+    store_busy=true;
+    ble_epd_on_timer(&e,epoch,false);epd_lite_todo_process(&e);
+    assert(requests==12 && e.lite_todo_check_pending);
+    store_busy=false;holiday_busy=true;++epoch;
+    epd_lite_todo_process(&e);
+    assert(requests==12 && e.lite_todo_check_pending);
+    holiday_busy=false;epd_lite_todo_process(&e);
+    assert(requests==13 && !e.lite_todo_check_pending);
+    e.lite_todo_rendered=todo_selection;rendered(&e);
+    ble_epd_on_timer(&e,epoch,false);epd_lite_todo_process(&e);
+    assert(requests==13);
+
+    /* A text-only redraw fails before midnight. Its phases still match the
+     * previous frame. Keep the uptime backoff and retry after it expires. */
+    epoch=(epoch/86400U+1U)*86400U-1U;rendered(&e);
+    ble_epd_on_timer(&e,epoch,false);epd_lite_todo_process(&e);
+    retry=retry_wait=e.force_full_refresh=true;
+    ++epoch;ble_epd_on_timer(&e,epoch,false);epd_lite_todo_process(&e);
+    assert(retry && requests==13);
+    retry_wait=false;epoch+=10U;ble_epd_on_timer(&e,epoch,false);
+    assert(requests==14);
+
+    /* A commit ACK or a Flash lease can still be pending when a queued
+     * worker starts. Keep its request alive until both have drained. */
+    e.display_queue.pending=e.display_queue.scheduled=true;
+    holiday_busy=true;try_start_frame(&e);
+    assert(!frames && e.display_queue.pending && !e.display_queue.scheduled);
+    holiday_busy=false;store_busy=true;e.display_queue.scheduled=true;try_start_frame(&e);
+    assert(!frames && e.display_queue.pending && !e.display_queue.scheduled);
+    store_busy=false;e.display_queue.scheduled=true;try_start_frame(&e);assert(frames==1);
+
+    /* A 12 s task overlaps one tick while a frame is in progress. After the
+     * panel wait, main must run the pending check before going back to sleep. */
+    m_epd.config.display_mode=MODE_TODO;
+    retry=retry_wait=false;
+    window_start=epoch+3U;todo_selection=2U;
+    unsigned before=requests;
+    ble_epd_on_timer(&m_epd,epoch,false);epd_lite_todo_process(&m_epd);
+    assert(requests==before);
+    epoch+=10U;m_epd.is_refreshing=true;
+    ble_epd_on_timer(&m_epd,epoch,false);epd_lite_todo_process(&m_epd);
+    assert(requests==before && m_epd.lite_todo_check_pending);
+    ++epoch;m_epd.is_refreshing=false;
+    store_busy=true;idle_state_handle();assert(sleeps==1);
+    store_busy=false;idle_state_handle();assert(sleeps==1);
+    epd_lite_todo_process(&m_epd);
+    assert(requests==before+1U && !m_epd.lite_todo_check_pending);
+    m_epd.lite_todo_rendered=todo_selection;
+    idle_state_handle();assert(sleeps==2);
+    epoch+=9U;ble_epd_on_timer(&m_epd,epoch,false);epd_lite_todo_process(&m_epd);
+    assert(requests==before+2U);
+    puts("PASS: Lite TODO waits for panel/Flash/ACK, preserves midnight retry and skips unchanged frames");
 }
 '''
 out=ROOT/'_build/host_tests';out.mkdir(parents=True,exist_ok=True)

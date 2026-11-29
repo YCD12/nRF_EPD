@@ -6,8 +6,8 @@
 #include "nrf_gpio.h"
 #include <string.h>
 static epd_config_t requested, snapshot, saved;
-static bool pending, active, clearing, clearing_broadcast, cleared, valid, result_pending, deleting;
-static uint8_t result;
+static bool pending, active, clearing, cleared, valid, result_pending, deleting;
+static uint8_t result, clear_type;
 static uint32_t revision, crc, saved_revision, saved_crc;
 
 uint32_t epd_config_init(epd_config_t *cfg) {
@@ -18,8 +18,9 @@ uint32_t epd_config_init(epd_config_t *cfg) {
     nrf_gpio_pin_set(12U);
     nrf_gpio_cfg_output(12U);
     for (unsigned pin=13U; pin<=15U; ++pin) nrf_gpio_cfg_default(pin);
-    pending=active=clearing=clearing_broadcast=cleared=valid=result_pending=false;
+    pending=active=clearing=cleared=valid=result_pending=false;
     deleting=false;
+    clear_type=1U;
     return 0;
 }
 void epd_config_read(epd_config_t *cfg) {
@@ -57,29 +58,26 @@ void epd_config_process(void) {
     lite_nvm_process();
     if(active) {
         bool ok;
-        if(!lite_nvm_take(clearing_broadcast?2:1,&ok,&revision,&crc)) return;
+        if(!lite_nvm_take(clear_type,&ok,&revision,&crc)) return;
         active=false; result=ok?RS_OK:RS_IO;
-        if(clearing_broadcast) {
-            clearing_broadcast=false;
-            if(ok) { cleared=true; clearing=false; valid=false; }
-            else { clearing=false; result_pending=true; }
-        } else if(ok && deleting) {
-            /* Clear the persisted advertising settings before acknowledging reset.
-             * Annual tables and anchors retain their own records. */
-            clearing_broadcast=true;
+        if(ok && deleting) {
+            /* Finish clearing Bluetooth settings before allowing the reset. */
             valid=false;
+            if(clear_type==1U) clear_type=2U;
+            else if(clear_type==2U) clear_type=LITE_IDLE_CONFIG_TYPE;
+            else { clear_type=1U; cleared=true; clearing=false; }
         } else {
             if(ok) {
                 saved=snapshot; valid=true;
                 saved_revision=revision; saved_crc=crc;
             }
             result_pending=true;
-            if(!ok) clearing=false;
+            if(!ok) { clear_type=1U; clearing=false; }
         }
     }
     if(active || cleared || result_pending) return;
     if(clearing) {
-        if(lite_nvm_submit(clearing_broadcast?2:1,NULL,0)) { active=true; deleting=true; }
+        if(lite_nvm_submit(clear_type,NULL,0)) { active=true; deleting=true; }
     } else if(pending) {
         CRITICAL_REGION_ENTER(); snapshot=requested; pending=false; CRITICAL_REGION_EXIT();
         if(valid && !memcmp(&snapshot,&saved,sizeof(saved))) {

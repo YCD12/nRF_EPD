@@ -17,7 +17,7 @@ const SW = read('html/sw.js');
 const CONSOLE_UI = read('html/js/console_ui.js');
 
 const EAGER_COUNT = 19;
-const LAZY_COUNT = 14;
+const LAZY_COUNT = 15;
 const PRECACHE_TOTAL = 29;
 const CORE_COUNT = 10;
 const OPTIONAL_COUNT = 19;
@@ -93,6 +93,7 @@ test('eager page assets share one ?v= version; lazy scripts are declared in JSON
   const eagerPaths = new Set(eager.map(assetPath));
   for (const name of ['js/china_holidays.js', 'js/china_holiday_ui.js', 'js/calendar_sync.js']) assert.ok(eagerPaths.has(name));
   assert.ok(manifest.scripts.includes('js/china_holiday_sync.js'));
+  assert.ok(manifest.scripts.indexOf('js/lite_todo_font.js') > manifest.scripts.indexOf('js/font_builder.js'));
   for (const lazy of manifest.scripts) {
     assert.equal(eagerPaths.has(lazy), false, `${lazy} must not also load eagerly`);
     assert.ok(fs.existsSync(path.join(ROOT, 'html', lazy)), `lazy script missing on disk: ${lazy}`);

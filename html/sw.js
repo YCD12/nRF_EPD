@@ -23,11 +23,11 @@
  */
 'use strict';
 
-const ASSET_VERSION = '20261126a';
+const ASSET_VERSION = '20261129f';
 const asset = path => path + '?v=' + ASSET_VERSION;
 
 const CACHE_PREFIX = 'epd-console-';
-const CACHE_VERSION = '20261126-1';
+const CACHE_VERSION = '20261129-6';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 // Mandatory shell: if any of these is missing the install must fail so the

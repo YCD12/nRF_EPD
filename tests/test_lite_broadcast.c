@@ -1,31 +1,41 @@
 #include "lite_broadcast.h"
 #include "lite_nvm.h"
 #include "resource_store.h"
+#include "epd_ext_protocol.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-static bool exists, active, complete, success, saved_config=true;
+static bool exists, idle_exists, active, complete, success, saved_config=true;
 static uint8_t stored[5], staging[5];
+static uint8_t stored_idle[4], writing_type;
+static uint16_t writing_length;
 static const uint8_t *write_source;
 static unsigned submissions;
 static uint32_t rev;
 bool epd_config_is_saved(const epd_config_t *p) { (void)p;return saved_config; }
 bool lite_store_read(uint8_t type,void *p,uint16_t capacity,uint16_t *length,uint32_t *r,uint32_t *crc) {
+    if(type==LITE_IDLE_CONFIG_TYPE) {
+        assert(capacity==sizeof(stored_idle));
+        if(!idle_exists)return false;
+        memcpy(p,stored_idle,sizeof(stored_idle));*length=sizeof(stored_idle);return true;
+    }
     assert(type==2 && capacity==5);
     if(!exists)return false;
     memcpy(p,stored,5);*length=5;*r=rev;*crc=42;return true;
 }
 bool lite_nvm_submit(uint8_t type,const void *p,uint16_t length) {
-    assert(type==2 && length==5);
+    assert((type==2 && length==5) || (type==LITE_IDLE_CONFIG_TYPE && length==sizeof(stored_idle)));
     if(active)return false;
-    write_source=p;memcpy(staging,p,5);active=true;complete=false;++submissions;return true;
+    write_source=p;memcpy(staging,p,length);writing_type=type;writing_length=length;
+    active=true;complete=false;++submissions;return true;
 }
 bool lite_nvm_take(uint8_t type,bool *ok,uint32_t *r,uint32_t *crc) {
-    assert(type==2);
-    if(active)assert(!memcmp(write_source,staging,5));
+    assert(type==writing_type);
+    if(active)assert(!memcmp(write_source,staging,writing_length));
     if(!complete)return false;
     complete=active=false;*ok=success;
-    if(success) {memcpy(stored,staging,5);exists=true;++rev;}
+    if(success && type==2) {memcpy(stored,staging,5);exists=true;++rev;}
+    if(success && type==LITE_IDLE_CONFIG_TYPE) {memcpy(stored_idle,staging,writing_length);idle_exists=true;}
     *r=success?rev:99;*crc=success?42:456;return true;
 }
 void resource_put_u32(uint8_t *p,uint32_t n) { for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(n>>(i*8)); }
@@ -121,5 +131,37 @@ int main(void) {
     complete=success=true;lite_broadcast_process(&config);response(14,RS_OK);
     assert(stored[0]==0);lite_broadcast_response_sent();
     lite_broadcast_init();assert(!lite_broadcast_on_demand() && lite_broadcast_interval()==1609);
-    puts("PASS: broadcast durable ACK, interval edits, demand rejection/legacy recovery, failure and reconnect");
+
+    uint8_t idle_get[]={EPD_CMD_EXT,EPD_EXT_OP_GET,EPD_EXT_RECORD_IDLE_TIMEOUT,1,13};
+    uint8_t idle_set[]={EPD_CMD_EXT,EPD_EXT_OP_SET,EPD_EXT_RECORD_IDLE_TIMEOUT,1,14,44,1};
+    assert(lite_idle_timeout_seconds()==EPD_IDLE_TIMEOUT_DEFAULT_S);
+    lite_broadcast_request(idle_get,sizeof(idle_get),7);lite_broadcast_process(&config);
+    assert(resource_decode_u16(response(7,RS_OK)+5)==EPD_IDLE_TIMEOUT_DEFAULT_S);
+    lite_broadcast_response_sent();
+    before=submissions;
+    lite_broadcast_request(idle_set,sizeof(idle_set)-1,7);lite_broadcast_process(&config);
+    response(5,RS_INVALID);lite_broadcast_response_sent();assert(submissions==before);
+    lite_broadcast_request(idle_set,sizeof(idle_set),7);lite_broadcast_process(&config);
+    assert(active && writing_type==LITE_IDLE_CONFIG_TYPE);
+    assert(lite_idle_timeout_seconds()==EPD_IDLE_TIMEOUT_DEFAULT_S);response(0,0);
+    complete=success=true;lite_broadcast_process(&config);
+    assert(resource_decode_u16(response(7,RS_OK)+5)==300 && lite_idle_timeout_seconds()==300);
+    lite_broadcast_response_sent();
+    lite_broadcast_request(idle_set,sizeof(idle_set),7);lite_broadcast_process(&config);
+    response(7,RS_OK);lite_broadcast_response_sent();assert(submissions==before+1);
+
+    idle_set[5]=idle_set[6]=0;
+    lite_broadcast_request(idle_set,sizeof(idle_set),7);lite_broadcast_process(&config);
+    complete=true;success=false;lite_broadcast_process(&config);
+    response(5,RS_IO);lite_broadcast_response_sent();assert(lite_idle_timeout_seconds()==300);
+    lite_broadcast_request(idle_set,sizeof(idle_set),7);lite_broadcast_process(&config);
+    lite_broadcast_disconnect();lite_broadcast_request(idle_get,sizeof(idle_get),8);
+    complete=success=true;lite_broadcast_process(&config);
+    p=lite_broadcast_response(&n,&generation);
+    assert(n==7 && generation==8 && p[2]==EPD_EXT_RECORD_IDLE_TIMEOUT && p[3]==idle_get[4]);
+    assert(resource_decode_u16(p+5)==0);lite_broadcast_response_sent();
+    lite_broadcast_init();assert(lite_idle_timeout_seconds()==0 && lite_broadcast_interval()==1609);
+    stored_idle[0]=0; /* Unrelated metadata cannot change the connection policy. */
+    lite_broadcast_init();assert(lite_idle_timeout_seconds()==EPD_IDLE_TIMEOUT_DEFAULT_S);
+    puts("PASS: broadcast and idle settings, durable ACK, dedup, failure and reconnect");
 }

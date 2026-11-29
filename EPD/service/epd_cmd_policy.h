@@ -114,7 +114,7 @@ typedef struct {
 static inline bool epd_display_mode_valid(uint8_t mode)
 {
     return mode <= (EPD_IS_LITE ? 1U : 5U) ||
-           (EPD_FEATURE_LITE_PERSONAL && mode == 5U);
+           (EPD_FEATURE_LITE_TODO && mode == 5U);
 }
 
 /* SET_TIME：限频只挡时间，不挡模式 */

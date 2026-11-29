@@ -220,6 +220,14 @@ bool todo_items_init(void)
 bool todo_items_ready(void) { return m_ready; }
 void todo_items_suspend_display(void) { m_ready = false; todo_items_invalidate(); }
 uint8_t todo_items_count(void) { return m_ready ? m_count : 0U; }
+uint8_t todo_items_remaining_count(void)
+{
+    uint8_t count = todo_items_count(), remaining = count;
+    for (uint8_t index = 0; index < count; ++index) {
+        if (m_flags[index] & TODO_ITEM_COMPLETED) --remaining;
+    }
+    return remaining;
+}
 uint8_t todo_items_font_size(void) { return m_font_size; }
 uint8_t todo_items_font_slot(void) { return m_font_slot; }
 uint32_t todo_items_font_key(void) { return m_font_key; }
@@ -251,16 +259,9 @@ bool todo_items_read(uint8_t index, todo_item_t *item)
 
 todo_phase_t todo_items_phase(uint8_t index, uint32_t now)
 {
-    if (!m_ready || index >= m_count || (m_flags[index] & TODO_ITEM_COMPLETED) != 0U)
-        return TODO_PHASE_HIDDEN;
-    if ((m_flags[index] & TODO_ITEM_PERMANENT) != 0U) return TODO_PHASE_RESIDENT;
-    if (now >= m_items[index].end) {
-        return now - m_items[index].end < (uint32_t)m_retain_minutes * 60U ?
-            TODO_PHASE_EXPIRED : TODO_PHASE_HIDDEN;
-    }
-    if (now >= m_items[index].start) return TODO_PHASE_ACTIVE;
-    return m_items[index].start - now <= (uint32_t)m_lead_minutes * 60U ?
-        TODO_PHASE_UPCOMING : TODO_PHASE_HIDDEN;
+    if (!m_ready || index >= m_count) return TODO_PHASE_HIDDEN;
+    return todo_phase_at(m_flags[index], m_items[index].start, m_items[index].end, now,
+                         (uint32_t)m_lead_minutes * 60U, (uint32_t)m_retain_minutes * 60U);
 }
 
 uint8_t todo_items_daily_count(uint32_t now)

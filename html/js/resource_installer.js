@@ -480,6 +480,15 @@
   }
 
   async function refresh(parent = null) { return task(refreshOperation, parent); }
+  async function probeTodoCounts() {
+    const session = client;
+    if (!session || session.capabilities || root.DeviceOperations?.current) return;
+    await task(async () => {
+      try { await session.status(); }
+      catch (_) { /* A preview capability probe can fall back to the old title. */ }
+    });
+    if (session === client) root.TodoCalendar?.controls?.();
+  }
   async function refreshOperation() {
     if (running) return;
     const session = client;
@@ -1093,5 +1102,6 @@
   controls();
   root.ExternalResourceInstaller = { bind, disconnect, notification, refresh, readback, saveReadback, saveRecovery, retry, install, runOffline,
     erase, ensureFonts, saveTodo, readTodo, saveHolidays, saveCalendar, loadBundle, loadLatestOutput, controls, getBundle: () => bundle,
-    selectionVersion: () => bundleGeneration, busy: () => running };
+    selectionVersion: () => bundleGeneration, busy: () => running, probeTodoCounts,
+    supportsTodoCounts: () => client?.capabilities?.todoCounts === true };
 })(globalThis);

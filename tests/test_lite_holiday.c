@@ -9,7 +9,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_TODO
 #include "lite_personal.h"
 #endif
 
@@ -100,7 +100,7 @@ static unsigned reply(void) {
     if(n) { assert(gen==generation);memcpy(response,p,n);lite_holiday_reply_sent(); }
     return n;
 }
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_TODO
 static void personal_upload(uint8_t record, uint8_t token, const uint8_t *payload, uint16_t size)
 {
     request(2, token); command[2] = record;
@@ -123,6 +123,7 @@ static void personal_upload(uint8_t record, uint8_t token, const uint8_t *payloa
 
 static void personal_scenario(const lite_store_io_t *io)
 {
+#if EPD_FEATURE_LITE_PERSONAL
     uint8_t annotation[54] = {32, 0, 'A','N','N','O',1,16,1,0};
     put16(annotation + 18, 2026);
     annotation[20] = 11; annotation[21] = 21; annotation[22] = 1; annotation[23] = 3;
@@ -131,15 +132,41 @@ static void personal_scenario(const lite_store_io_t *io)
     put16(annotation + 34, 0x4e2d);
     assert(lite_personal_valid(LITE_ANNO_TYPE, annotation, sizeof(annotation)));
     personal_upload(EPD_EXT_RECORD_ANNOTATIONS, 21, annotation, sizeof(annotation));
+#endif
 
-    uint8_t todo[103] = {101, 0, 'T','O','D','O',4,80,1,0,5,9};
-    todo[18] = 1; todo[30] = 1; todo[31] = 4; memcpy(todo + 32, "Test", 4);
-    assert(lite_personal_valid(LITE_TODO_TYPE, todo, sizeof(todo)));
-    todo[30] = 0;
+    uint8_t resident[103] = {101, 0, 'T','O','D','O',4,80,1,0,5,9};
+    resident[18] = 1; resident[30] = 1; resident[31] = 4; memcpy(resident + 32, "Test", 4);
+    personal_upload(EPD_EXT_RECORD_TODO, 22, resident, sizeof(resident));
+    uint32_t resident_selection = lite_personal_todo_selection(1200, false);
+    assert(resident_selection && lite_personal_todo_selection(1200, true) == resident_selection);
+
+    uint8_t todo[183] = {181, 0, 'T','O','D','O',4,80,2,0,2,9};
+    memcpy(todo + 18, resident + 18, 80);
+    uint8_t *record = todo + 98;
+    record[0] = 2; record[13] = 4; memcpy(record + 14, "Call", 4);
     assert(!lite_personal_valid(LITE_TODO_TYPE, todo, sizeof(todo)));
-    todo[30] = 1;
-    personal_upload(EPD_EXT_RECORD_TODO, 22, todo, sizeof(todo));
+    resource_put_u32(record + 4, 1200);
+    resource_put_u32(record + 8, 1800);
+    uint8_t *timing = todo + sizeof(todo) - 5;
+    put16(timing + 1, 1441);
+    assert(!lite_personal_valid(LITE_TODO_TYPE, todo, sizeof(todo)));
+    put16(timing + 1, 10);
+    put16(timing + 3, 5);
+    assert(lite_personal_valid(LITE_TODO_TYPE, todo, sizeof(todo)));
+    personal_upload(EPD_EXT_RECORD_TODO, 24, todo, sizeof(todo));
     lite_store_init(io);
+
+    assert(lite_personal_todo_selection(1200, false) == resident_selection);
+    assert(lite_personal_todo_selection(599, true) == resident_selection);
+    uint32_t upcoming = lite_personal_todo_selection(600, true);
+    uint32_t active = lite_personal_todo_selection(1200, true);
+    uint32_t expired = lite_personal_todo_selection(1800, true);
+    assert(upcoming != resident_selection && active != upcoming && expired != active);
+    assert(lite_personal_todo_selection(1199, true) == upcoming);
+    assert(lite_personal_todo_selection(1799, true) == active);
+    assert(lite_personal_todo_selection(2099, true) == expired);
+    assert(lite_personal_todo_selection(2100, true) == resident_selection);
+
     request(0, 23); command[2] = EPD_EXT_RECORD_TODO;
     assert(command_reply(5) == 13);
     assert(u16(response + 5) == LITE_TODO_MAX && u16(response + 7) == sizeof(todo));
@@ -170,10 +197,16 @@ static void personal_scenario(const lite_store_io_t *io)
     assert(reply() == 20 && !memcmp(response + 9, todo, 11));
 
     uint16_t length;
-    const uint8_t *saved = lite_personal_data(LITE_ANNO_TYPE, &length);
-    assert(saved && length == 32 && !memcmp(saved, annotation + 2, length));
-    saved = lite_personal_data(LITE_TODO_TYPE, &length);
-    assert(saved && length == 101 && !memcmp(saved, todo + 2, length));
+#if EPD_FEATURE_LITE_PERSONAL
+    const uint8_t *saved_annotation = lite_personal_data(LITE_ANNO_TYPE, &length);
+    assert(saved_annotation && length == 32 && !memcmp(saved_annotation, annotation + 2, length));
+#endif
+    const uint8_t *saved = lite_personal_data(LITE_TODO_TYPE, &length);
+    assert(saved && length == sizeof(todo) - 2 && !memcmp(saved, todo + 2, length));
+
+    todo[10] = 1;
+    personal_upload(EPD_EXT_RECORD_TODO, 25, todo, sizeof(todo));
+    assert(lite_personal_todo_selection(1200, true) == resident_selection);
 }
 #endif
 static void calendar_stage(uint8_t token, const uint8_t *bytes, uint16_t length)
@@ -394,7 +427,13 @@ int main(void) {
     assert(calendar_resource_holiday(2027,1,7,&work) && work);
     request(0,20);send(5);lite_holiday_transfer_process(now,20);
     assert(reply()==20 && response[3]==20 && response[4]==RS_OK);
-#if EPD_FEATURE_LITE_PERSONAL
+    assert(response[19] & EPD_HOLIDAY_STATUS_IDLE_TIMEOUT);
+    assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_16PX) == EPD_FEATURE_LITE_TODO_16PX);
+    assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_CALENDAR_FONT) == EPD_FEATURE_LITE_TODO_16PX);
+    assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_FONT_UPLOAD) == EPD_FEATURE_LITE_TODO_16PX);
+    assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_COUNTS) == EPD_FEATURE_LITE_TODO);
+#if EPD_FEATURE_LITE_TODO
+    assert(response[19] & EPD_HOLIDAY_STATUS_TIMED_TODO);
     personal_scenario(&io);
 #endif
     calendar_scenario(&io);

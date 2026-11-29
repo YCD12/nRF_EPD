@@ -99,6 +99,7 @@ test('4.2 editor adds resident tasks, previews one 400x300 column and preserves 
   context.litePersonalCodepoints = () => [];
   context.litePersonalGlyphs = () => new Map();
   context.deviceUsesLitePersonal = (bit) => bit === 3;
+  context.deviceIsLite420 = () => true;
   api.items = [item(1)];
   api.controls();
   assert.equal(element('todoCalendarResident').checked, true);
@@ -113,6 +114,7 @@ test('4.2 editor adds resident tasks, previews one 400x300 column and preserves 
   assert.equal(api.items.find(entry => entry.id === 1).resident, false);
   await api.renderResourcePreview(start);
   assert.deepEqual([canvas.width, canvas.height, canvas.hidden], [400, 300, false]);
+  assert.equal(element('todoCalendarPreviewLayout').textContent, '400×300');
   assert.ok(rectangles.some(row => row.join() === '#000,0,0,400,26'));
   assert.deepEqual(rectangles.filter(row => row[3] === 6 && row[4] === 6).at(-1), ['#000', 8, 34, 6, 6]);
   assert.equal(api.visibleItems(start).length, 1);
@@ -126,6 +128,484 @@ test('4.2 editor adds resident tasks, previews one 400x300 column and preserves 
   assert.equal(element('todoCalendarResident').disabled, false);
   assert.equal(element('todoCalendarResident').checked, false);
   assert.equal(element('todoCalendarLayout').value, '4');
+});
+
+test('updated 4.2 previews enlarged glyphs, wraps long rows and shows an ellipsis at the eighth row', async () => {
+  const { api, context, element } = fixture({ dom: true, timing: { leadMinutes: 0, retainMinutes: 5 } });
+  const canvas = element('todoCalendarResourceCanvas'), rectangles = [];
+  const painter = { fillStyle: '', fillRect(...bounds) { rectangles.push([this.fillStyle, ...bounds]); } };
+  canvas.getContext = () => painter;
+  const fonts = [9, 12].map(size => new Uint8Array(fs.readFileSync(`html/resources/fonts/u8g2_font_wqy${size}_t_lunar.bin`)));
+  context.EPDFontStoreTool = { loadDefault: async () => fonts };
+  context.litePersonalCodepoints = () => [0x6708, 0x7530];
+  context.litePersonalGlyphs = codes => new Map(codes.map(code => [code, new Uint8Array(18).fill(255)]));
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = context.deviceIsLite420 = () => true;
+  api.limit = 8;
+  api.items = Array.from({ length: 7 }, (_, index) => item(index + 1, { resident: true, text: '田' }));
+  api.items.push(item(8, { start: start - 100, end: start - 1, text: 'W'.repeat(64) }));
+
+  await api.renderResourcePreview(start);
+  assert.ok(rectangles.some(rect => rect.join() === '#000,8,34,6,6'));
+  assert.ok(!rectangles.some(rect => rect.join() === '#000,8,35,8,8'));
+  rectangles.length = 0;
+  context.deviceUsesLiteTodo16px = () => true;
+  await api.renderResourcePreview(start);
+  assert.deepEqual([canvas.width, canvas.height, canvas.hidden], [400, 300, false]);
+  assert.ok(rectangles.some(rect => rect.join() === '#000,8,35,8,8'));
+  const painted = (x, y) => rectangles.some(([color, left, top, w, h]) =>
+    color === '#000' && left <= x && x < left + w && top <= y && y < top + h);
+  assert.ok(painted(22, 32) && painted(37, 47) && !painted(38, 47) && !painted(37, 48));
+  assert.ok(rectangles.some(rect => rect.join() === '#000,22,269,360,1'));
+  assert.ok(rectangles.some(rect => rect.join() === '#000,22,286,354,1'));
+  assert.ok(painted(355, 291) && painted(363, 291) && painted(371, 291) && !painted(390, 291));
+
+  rectangles.length = 0;
+  api.limit = 5;
+  api.items[0].text = 'W'.repeat(64);
+  await api.renderResourcePreview(start);
+  assert.ok(rectangles.some(([color, x, y]) => color === '#000' && x >= 22 && x < 35 && y === 68));
+  assert.ok(!painted(22, 80) && painted(22, 84));
+
+  api.items[0].text = '月7田';
+  rectangles.length = 0;
+  await api.renderResourcePreview(start);
+  assert.ok(painted(22, 32)); /* Previous 16px firmware would use the solid saved 月 bitmap. */
+  rectangles.length = 0;
+  context.deviceUsesLiteTodoCalendarFont = () => true;
+  await api.renderResourcePreview(start);
+  const glyphs = require('../html/js/font_builder.js').glyphs(fonts[1], 1);
+  for (const [char, x, baseline] of [['月', 22, 46], ['7', 39, 45]]) {
+    const glyph = glyphs.get(char.codePointAt(0));
+    for (let y = 32; y < 48; ++y) {
+      for (let col = x; col < x + glyph.advance; ++col) {
+        const row = y - baseline + glyph.y + glyph.height, dx = col - x - glyph.x;
+        const pixel = row >= 0 && row < glyph.height && dx >= 0 && dx < glyph.width && glyph.pixels[row * glyph.width + dx];
+        assert.equal(painted(col, y), !!pixel, `${char} at ${col},${y}`);
+      }
+    }
+  }
+  assert.ok(painted(48, 32) && painted(63, 47) && !painted(64, 47));
+});
+
+for (const compact of [true, false]) test(`${compact ? '4.2' : '7.5'} Lite previews unfinished and saved totals independently of visible rows`, async () => {
+  const { api, context, element } = fixture({ dom: true });
+  const canvas = element('todoCalendarResourceCanvas'), rectangles = [];
+  canvas.getContext = () => ({ fillStyle: '', fillRect(...bounds) { rectangles.push([this.fillStyle, ...bounds]); } });
+  context.EPDFontStoreTool = { loadDefault: async () => [new Uint8Array(fs.readFileSync('html/resources/fonts/u8g2_font_wqy9_t_lunar.bin'))] };
+  context.litePersonalCodepoints = () => [];
+  context.litePersonalGlyphs = () => new Map();
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  context.deviceIsLite420 = context.deviceUsesLiteTodo16px = () => compact;
+  api.limit = 1;
+  api.items = [item(1, { resident: true }), item(2, { start: start + 600 }),
+    item(3, { start: start - 1200, end: start - 600 }), item(4, { resident: true, completed: true })];
+  assert.equal(api.visibleItems(start).length, 1);
+  const headerPixels = () => rectangles.filter(([color, x, y, w, h]) => color === '#fff' && x >= (compact ? 60 : 49) && y + h < 26);
+  await api.renderResourcePreview(start);
+  assert.equal(canvas.getAttribute('aria-label'), '按当前显示资源绘制的设备预览');
+  assert.equal(headerPixels().length, 0);
+
+  context.deviceSupportsLiteTodoCounts = () => true;
+  rectangles.length = 0;
+  await api.renderResourcePreview(start);
+  assert.ok(headerPixels().length > 0);
+  assert.equal(canvas.getAttribute('aria-label'), '待办屏幕预览，剩余 3 项，总计 4 项');
+  assert.deepEqual([canvas.width, canvas.height], compact ? [400, 300] : [800, 480]);
+  const original = headerPixels();
+  api.items[1].completed = true;
+  rectangles.length = 0;
+  await api.renderResourcePreview(start);
+  assert.notDeepEqual(headerPixels(), original);
+  assert.equal(api.visibleItems(start).length, 1);
+  assert.equal(canvas.getAttribute('aria-label'), '待办屏幕预览，剩余 2 项，总计 4 项');
+
+  api.items = [];
+  rectangles.length = 0;
+  await api.renderResourcePreview(start);
+  assert.ok(headerPixels().length > 0);
+  assert.equal(canvas.getAttribute('aria-label'), '待办屏幕预览，剩余 0 项，总计 0 项');
+});
+
+test('Full preview exposes the saved count beside its current-screen and daily totals', () => {
+  const { api, context, element } = fixture({ dom: true });
+  api.limit = 1;
+  api.items = [item(1, { resident: true }), item(2, { resident: true, completed: true }),
+    item(3, { start: start - 1200, end: start - 600 })];
+  const label = element('todoCalendarPreviewLabel');
+  api.renderHeader(start);
+  assert.equal(label.textContent, 'TODO');
+  context.ExternalResourceInstaller.supportsTodoCounts = () => true;
+  api.renderHeader(start);
+  assert.equal(label.textContent, 'TODO 2/3');
+  assert.equal(element('todoCalendarPreviewShown').textContent, '1');
+  assert.equal(element('todoCalendarPreviewDaily').textContent, String(api.dailyCount(start)));
+});
+
+test('4.2 saves and reloads a single font subset for Chinese, ASCII and whitespace', async () => {
+  const { api, context, element } = fixture({ dom: true });
+  const font = require('../html/js/lite_todo_font.js');
+  const canvas = element('todoCalendarResourceCanvas'), rectangles = [];
+  canvas.getContext = () => ({ fillStyle: '', fillRect(...bounds) { rectangles.push([this.fillStyle, ...bounds]); } });
+  context.EPDFontStoreTool = { loadDefault: async () => [new Uint8Array(fs.readFileSync('html/resources/fonts/u8g2_font_wqy9_t_lunar.bin'))] };
+  const point = { x: 0, y: 0, width: 1, height: 1, advance: 17, pixels: Uint8Array.of(1) };
+  const glyphs = new Map([
+    [32, { ...point, width: 0, height: 0, advance: 5, pixels: new Uint8Array() }],
+    [46, { ...point, y: 12, advance: 4 }],
+    [65, { ...point, y: 3, advance: 6 }],
+    [0x6708, point],
+  ]);
+  let rasterCalls = 0;
+  context.EPDLiteTodoFont = { ...font, rasterize: async codes => {
+    ++rasterCalls;
+    assert.deepEqual(codes, [...glyphs.keys()]);
+    return glyphs;
+  } };
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = context.deviceIsLite420 = context.deviceSupportsLiteTodoFontUpload = () => true;
+  let wire;
+  context.litePersonalSave = async (record, bytes, texts, owner, accept, sent) => {
+    assert.equal(record, 5);
+    assert.equal(sent, glyphs);
+    assert.deepEqual(plain(texts), ['月 A']);
+    wire = Uint8Array.of(bytes.length & 255, bytes.length >> 8, ...bytes, ...font.pack(sent));
+    return true;
+  };
+  context.litePersonalRead = async (record, owner, state, withGlyphs) => {
+    assert.equal(record, 5);
+    assert.equal(withGlyphs, true);
+    return wire;
+  };
+  context.litePersonalBody = bytes => bytes.slice(2, 2 + (bytes[0] | bytes[1] << 8));
+  api.items = [item(1, { text: '月 A', resident: true })];
+  await api.renderResourcePreview(start);
+  assert.ok(rectangles.some(rect => rect.join() === '#000,22,32,1,1'));
+  assert.ok(rectangles.some(rect => rect.join() === '#000,44,35,1,1'));
+  assert.equal(await api.save(), true);
+  assert.equal(rasterCalls, 1);
+  api._liteRaster = api._liteSavedGlyphs = null;
+  assert.equal(await api.loadFromDevice(), true);
+  rectangles.length = 0;
+  await api.renderResourcePreview(start);
+  assert.ok(rectangles.some(rect => rect.join() === '#000,44,35,1,1'));
+  assert.equal(rasterCalls, 1);
+});
+
+test('timed Lite saves its schedule and shows the corresponding phases in preview', async () => {
+  const { api, context, element, field } = fixture({ dom: true });
+  const canvas = element('todoCalendarResourceCanvas'), rectangles = [];
+  const painter = { fillStyle: '', fillRect(...bounds) { rectangles.push([this.fillStyle, ...bounds]); } };
+  canvas.getContext = () => painter;
+  context.EPDFontStoreTool = { loadDefault: async () => [new Uint8Array(fs.readFileSync('html/resources/fonts/u8g2_font_wqy9_t_lunar.bin'))] };
+  context.litePersonalCodepoints = () => [];
+  context.litePersonalGlyphs = () => new Map();
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  context.deviceIsLite420 = () => false;
+  let stored;
+  context.litePersonalSave = async (record, bytes) => { assert.equal(record, 5); stored = bytes; return true; };
+  api.controls();
+  assert.equal(element('todoCalendarSchedule').hidden, false);
+  assert.equal(element('todoCalendarFontSize').disabled, true);
+  assert.equal(element('todoCalendarLeadMinutes').disabled, false);
+  assert.equal(element('todoCalendarSimulation').hidden, false);
+  field('todoCalendarText', 'Call');
+  field('todoCalendarStart', api.formatTime(start));
+  field('todoCalendarEnd', api.formatTime(start + 3600));
+  assert.equal(api.addOrUpdate(), true);
+  field('todoCalendarLeadMinutes', '7', 'change');
+  field('todoCalendarRetainMinutes', '3', 'change');
+  assert.equal(await api.save(), true);
+  const saved = api.unpack(stored);
+  assert.deepEqual([saved.items[0].resident, saved.items[0].start, saved.items[0].end], [false, start, start + 3600]);
+  assert.deepEqual([saved.fontSize, saved.leadMinutes, saved.retainMinutes], [9, 7, 3]);
+
+  await api.renderResourcePreview(start);
+  assert.deepEqual([canvas.width, canvas.height, canvas.hidden], [800, 480, false]);
+  assert.equal(element('todoCalendarPreviewLayout').textContent, '800×480');
+  assert.ok(rectangles.some(row => row.join() === '#f00,8,34,6,6'));
+  rectangles.length = 0;
+  await api.renderResourcePreview(start + 3600);
+  assert.ok(rectangles.some(row => row[0] === '#000' && row[1] === 22 && row[2] === 37 && row[4] === 1));
+  assert.equal(api.visibleItems(start + 3600 + 180).length, 0);
+  context.deviceIsLite420 = () => true;
+  api.controls();
+  await api.renderResourcePreview(start);
+  assert.deepEqual([canvas.width, canvas.height], [400, 300]);
+  assert.equal(element('todoCalendarPreviewLayout').textContent, '400×300');
+});
+
+test('a full Lite list can replace a chosen task with the new draft, then sync it explicitly', async () => {
+  const { api, context, element, field } = fixture({ dom: true });
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  const saved = [];
+  context.litePersonalSave = async (record, bytes) => { saved.push(api.unpack(bytes).items); return true; };
+  api.items = Array.from({ length: 8 }, (_, index) => item(index + 1, { completed: index === 0 }));
+  api.changed();
+  assert.equal(await api.save(), true);
+  assert.equal(element('todoCalendarCapacity').hidden, false);
+  assert.match(element('todoCalendarCapacityMessage').textContent, /8 条上限.*已完成或过期/);
+  assert.equal(element('todoCalendarSubmit').disabled, true);
+
+  const target = element('todoCalendarReplaceTarget');
+  assert.match(target.children.find(option => option.value === '1').textContent, /已完成/);
+  field('todoCalendarText', '新的定时待办');
+  field('todoCalendarStart', api.formatTime(start + 60));
+  field('todoCalendarEnd', api.formatTime(start + 120));
+  assert.equal(await api.save(), false);
+  assert.match(element('todoCalendarStatus').textContent, /替换所选事项/);
+  field('todoCalendarReplaceTarget', '1', 'change');
+  assert.equal(element('todoCalendarSubmit').disabled, false);
+  assert.equal(api.items[0].text, '事项 1');
+  assert.equal(element('todoCalendarText').value, '新的定时待办');
+
+  element('todoCalendarForm').dispatch('submit');
+  assert.equal(api.items.length, 8);
+  assert.equal(api.items[0].text, '新的定时待办');
+  assert.equal(api.items[0].completed, false);
+  assert.equal(api.items[1].text, '事项 2');
+  assert.equal(target.value, '');
+  assert.equal(saved.length, 1);
+  assert.equal(await api.save(), true);
+  const replacement = saved[1].find(entry => entry.id === 1);
+  assert.deepEqual([replacement.text, replacement.start, replacement.end], ['新的定时待办', start + 60, start + 120]);
+});
+
+test('an unread full device list survives a save and can be merged without discarding a colliding draft', async () => {
+  const state = fixture({ dom: true }), { api, context, element } = state;
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  const remote = Array.from({ length: 8 }, (_, index) => item(index + 1));
+  const original = api.pack({ items: remote, limit: 5, fontSize: 9, leadMinutes: 0, retainMinutes: 0 });
+  let stored = original;
+  context.litePersonalSave = async (record, bytes, texts, owner, acceptExisting) => {
+    if (!acceptExisting(stored)) return null;
+    stored = bytes;
+    return true;
+  };
+  api.items = [item(1, { text: 'New draft' })];
+  api.changed();
+  assert.equal(await api.save(), false);
+  assert.equal(stored, original);
+  assert.deepEqual(plain(api.items.map(item => item.text)), ['New draft']);
+  assert.equal(element('todoCalendarMergeDevice').hidden, false);
+  assert.match(element('todoCalendarCapacityMessage').textContent, /设备已有 8 条待办，已达上限/);
+
+  let resume;
+  const save = context.litePersonalSave;
+  context.litePersonalSave = async (...args) => {
+    await new Promise(resolve => { resume = resolve; });
+    return save(...args);
+  };
+  const pendingSave = api.save();
+  element('todoCalendarMergeDevice').dispatch('click');
+  resume();
+  assert.equal(await pendingSave, false);
+  assert.equal(stored, original);
+  context.litePersonalSave = save;
+  assert.equal(api.items.length, 9);
+  assert.equal(new Set(api.items.map(item => item.id)).size, 9);
+  assert.equal(element('todoCalendarMergeDevice').hidden, true);
+  assert.match(element('todoCalendarCapacityMessage').textContent, /删除至少 1 条/);
+  assert.equal(await api.save(), false);
+  assert.equal(stored, original);
+
+  api.remove(2);
+  assert.equal(await api.save(), true);
+  const saved = api.unpack(stored).items;
+  assert.equal(saved.length, 8);
+  assert.ok(saved.some(item => item.text === 'New draft'));
+  assert.ok(saved.some(item => item.text === '事项 1'));
+  assert.ok(!saved.some(item => item.text === '事项 2'));
+});
+
+test('editing a Lite draft during commit still advances its device base and leaves the newer draft unsaved', async () => {
+  const { api, context, element } = fixture({ dom: true });
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  let stored = api.pack({ items: Array.from({ length: 8 }, (_, i) => item(i + 1)), limit: 5, fontSize: 9 });
+  context.litePersonalRead = async () => stored;
+  assert.equal(await api.loadFromDevice(), true);
+  let resume, hold = true;
+  context.litePersonalSave = async (record, bytes, texts, owner, accept) => {
+    if (!accept(stored)) return null;
+    if (hold) await new Promise(resolve => { resume = resolve; });
+    stored = bytes;
+    return true;
+  };
+
+  api.items[0].text = 'First edit';
+  api.changed();
+  const first = api.save();
+  assert.equal(typeof resume, 'function');
+  api.items[0].text = 'Second edit';
+  api.changed();
+  resume();
+  assert.equal(await first, true);
+  assert.equal(api.unpack(stored).items[0].text, 'First edit');
+  assert.equal(api.hasUnsavedChanges(), true);
+  hold = false;
+  assert.equal(await api.save(), true);
+  assert.equal(api.unpack(stored).items[0].text, 'Second edit');
+  assert.equal(api.items.length, 8);
+  assert.equal(element('todoCalendarMergeDevice').hidden, true);
+
+  api.items[0].text = 'Third edit';
+  api.changed();
+  hold = true;
+  const beforeImport = api.save();
+  api.importJSON(JSON.stringify({ version: 1, items: [item(100)], limit: 5, fontSize: 9 }));
+  resume();
+  assert.equal(await beforeImport, true);
+  hold = false;
+  assert.equal(await api.save(), false);
+  assert.equal(api.items[0].id, 100);
+  assert.equal(api.unpack(stored).items[0].text, 'Third edit');
+  assert.equal(element('todoCalendarMergeDevice').hidden, false);
+});
+
+test('Lite merge keeps device timing and display settings unless the browser settings are explicitly selected', async () => {
+  for (const keepDraftOptions of [false, true]) {
+    const { api, context, element } = fixture({ dom: true, timing: null });
+    context.deviceUsesLitePersonal = bit => bit === 3;
+    context.deviceSupportsLiteTimedTodo = () => true;
+    let stored = api.pack({ items: [item(1)], limit: 8, fontSize: 9, leadMinutes: 60, retainMinutes: 30 });
+    context.litePersonalSave = async (record, bytes, texts, owner, accept) => {
+      if (!accept(stored)) return null;
+      stored = bytes;
+      return true;
+    };
+    api.items = [item(2)];
+    api.changed();
+    assert.equal(await api.save(), false);
+    assert.equal(element('todoCalendarKeepDraftOptionsField').hidden, false);
+    assert.equal(element('todoCalendarKeepDraftOptions').checked, false);
+    element('todoCalendarKeepDraftOptions').checked = keepDraftOptions;
+    element('todoCalendarMergeDevice').dispatch('click');
+    const expectedOptions = keepDraftOptions ? [5, 10, 5] : [8, 60, 30];
+    assert.deepEqual([api.limit, api.leadMinutes, api.retainMinutes], expectedOptions);
+    assert.equal(await api.save(), true);
+    const result = api.unpack(stored);
+    assert.deepEqual([result.limit, result.leadMinutes, result.retainMinutes], expectedOptions);
+    assert.equal(result.items.length, 2);
+  }
+});
+
+test('an explicitly saved empty Lite list requires reconciliation, while the first save can proceed', async () => {
+  const { api, context, element } = fixture({ dom: true, timing: null });
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  let stored = null;
+  context.litePersonalRead = async () => stored;
+  context.litePersonalSave = async (record, bytes, texts, owner, accept) => {
+    if (stored && !accept(stored)) return null;
+    stored = bytes;
+    return true;
+  };
+  api.items = [item(1)];
+  api.changed();
+  assert.equal(await api.save(), true);
+  assert.equal(await api.loadFromDevice(), true);
+
+  const empty = api.pack({ items: [], limit: 8, fontSize: 9, leadMinutes: 60, retainMinutes: 30 });
+  stored = empty;
+  api.items.push(item(2));
+  api.changed();
+  assert.equal(await api.save(), false);
+  assert.equal(stored, empty);
+  assert.match(element('todoCalendarCapacityMessage').textContent, /清单为空.*读取设备待办/);
+  const keepDraft = element('todoCalendarMergeDevice');
+  assert.equal(keepDraft.hidden, false);
+  assert.equal(keepDraft.textContent, '保留当前草稿');
+  assert.equal(element('todoCalendarKeepDraftOptionsField').hidden, false);
+
+  keepDraft.dispatch('click');
+  assert.equal(stored, empty);
+  assert.equal(keepDraft.hidden, true);
+  assert.deepEqual([api.limit, api.leadMinutes, api.retainMinutes], [8, 60, 30]);
+  assert.equal(await api.save(), true);
+  assert.deepEqual(plain(api.unpack(stored).items.map(item => item.id)), [1, 2]);
+
+  stored = empty;
+  assert.equal(await api.save(), false);
+  assert.equal(await api.loadFromDevice(), true);
+  assert.equal(api.items.length, 0);
+  assert.equal(keepDraft.hidden, true);
+  assert.equal(await api.save(), true);
+  assert.equal(api.unpack(stored).items.length, 0);
+});
+
+test('Lite shows a warning before saving a window shorter than a scheduler tick', async () => {
+  const { api, context, element, field } = fixture({ dom: true });
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  const warning = element('todoCalendarTimingWarning');
+  let writes = 0;
+  context.litePersonalSave = async () => { ++writes; return true; };
+  api.items = [item(1, { end: start + 5 }), item(2, { end: start + 1, completed: true })];
+  api.changed();
+  assert.equal(warning.hidden, false);
+  assert.match(warning.textContent, /事项 1.*不足 10 秒/);
+  assert.equal(writes, 0);
+  assert.equal(await api.save(), true);
+  assert.equal(warning.hidden, false);
+  field('todoCalendarRetainMinutes', '1', 'change');
+  assert.equal(warning.hidden, true);
+  field('todoCalendarRetainMinutes', '0', 'change');
+  api.items[0].end = start + 10;
+  api.changed();
+  assert.equal(warning.hidden, true);
+});
+
+test('Lite overflow opens the unfiltered list and deletion frees room without losing the editor draft', async () => {
+  const { api, context, calls, element, field } = fixture({ dom: true });
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  api.items = Array.from({ length: 9 }, (_, index) => item(index + 1, { completed: index < 2 }));
+  api.changed();
+  field('todoCalendarText', '等空位的事项');
+  assert.equal(await api.save(), false);
+  assert.equal(calls.length, 0);
+  assert.match(element('todoCalendarCapacityMessage').textContent, /删除至少 1 条/);
+  assert.equal(element('todoCalendarReplaceField').hidden, true);
+
+  field('todoCalendarFilter', 'pending', 'change');
+  assert.equal(element('todoCalendarList').children.length, 7);
+  element('todoCalendarManageCapacity').dispatch('click');
+  assert.equal(element('todoCalendarFilter').value, 'all');
+  assert.equal(element('todoCalendarFilter').focused, true);
+  assert.equal(element('todoCalendarList').children.length, 9);
+
+  for (const id of [1, 2]) {
+    const list = element('todoCalendarList');
+    const row = list.children.find(entry => entry.children[0].children[0].textContent === `事项 ${id}`);
+    row.children.at(-1).children.find(button => button.textContent === '删除').onclick();
+  }
+  assert.equal(element('todoCalendarCapacity').hidden, true);
+  assert.equal(element('todoCalendarText').value, '等空位的事项');
+  assert.equal(element('todoCalendarSubmit').textContent, '添加事项');
+  assert.equal(api.addOrUpdate(), true);
+  assert.equal(api.items.length, 8);
+  assert.ok(api.items.some(entry => entry.text === '等空位的事项'));
+});
+
+test('a Lite storage rejection offers cleanup below the record limit and clears when the list changes', async () => {
+  const { api, context, element } = fixture({ dom: true });
+  context.deviceUsesLitePersonal = bit => bit === 3;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  context.litePersonalSave = async () => { throw Object.assign(new Error('capacity'), { code: 'LITE_PERSONAL_CAPACITY' }); };
+  api.items = [item(1), item(2)];
+  api.changed();
+  assert.equal(element('todoCalendarCapacity').hidden, true);
+  assert.equal(await api.save(), false);
+  assert.equal(element('todoCalendarCapacity').hidden, false);
+  assert.equal(element('todoCalendarReplaceField').hidden, true);
+  assert.match(element('todoCalendarCapacityMessage').textContent, /缩短内容.*替换、删除/);
+  assert.equal(api.items.length, 2);
+  api.remove(1);
+  assert.equal(element('todoCalendarCapacity').hidden, true);
 });
 
 // Legacy wire fixtures exercise readback; production saves always use v4.

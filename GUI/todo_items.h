@@ -58,6 +58,17 @@ typedef enum {
     TODO_PHASE_RESIDENT,
 } todo_phase_t;
 
+/* Remaining-time comparisons also handle windows at the uint32_t limits. */
+static inline todo_phase_t todo_phase_at(uint8_t flags, uint32_t start, uint32_t end,
+                                         uint32_t now, uint32_t lead_s, uint32_t retain_s)
+{
+    if (flags & TODO_ITEM_COMPLETED) return TODO_PHASE_HIDDEN;
+    if (flags & TODO_ITEM_PERMANENT) return TODO_PHASE_RESIDENT;
+    if (now >= end) return now - end < retain_s ? TODO_PHASE_EXPIRED : TODO_PHASE_HIDDEN;
+    if (now >= start) return TODO_PHASE_ACTIVE;
+    return start - now <= lead_s ? TODO_PHASE_UPCOMING : TODO_PHASE_HIDDEN;
+}
+
 typedef struct {
     uint32_t id, start, end;
     uint8_t flags;
@@ -83,6 +94,7 @@ bool todo_items_init(void);
 void todo_items_reset(void);
 bool todo_items_ready(void);
 uint8_t todo_items_count(void);
+uint8_t todo_items_remaining_count(void);
 uint8_t todo_items_font_size(void);
 uint8_t todo_items_font_slot(void);
 uint32_t todo_items_font_key(void);

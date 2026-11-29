@@ -33,7 +33,8 @@ typedef enum {
     UI_COMP_CLOCK_BOTTOM_INFO,
     UI_COMP_TODO_SPLIT,
     UI_COMP_TODO_FULL,
-    UI_COMPONENT_COUNT
+    UI_COMPONENT_COUNT,
+    UI_COMP_TODO_TITLE = 48
 } ui_component_id_t;
 typedef enum {
     UI_KIND_TEXT = 1,

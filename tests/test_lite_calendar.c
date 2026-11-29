@@ -11,11 +11,17 @@ static bool downloaded_calendar;
 static const uint8_t calendar_2030[] = {
     0xee, 0x07, 0xee, 0x07, 0xa6, 0x1a, 0x9a, 0, 190, 166, 153, 0x54, 0x0b, 0x86, 0, 156, 162, 152,
 };
+static uint8_t todo_data[2U + TODO_ITEMS_HEADER_SIZE + 3U * TODO_ITEMS_RECORD_SIZE + TODO_ITEMS_TIMING_TAIL_SIZE];
+static bool todo_saved;
 static uint32_t pixels=2166136261U;
 bool lite_time_valid(void) { return synced; }
 bool lite_time_has_date(void) { return true; }
 const uint8_t *lite_store_view(uint8_t type, uint16_t *size, uint32_t *revision, uint32_t *crc) {
     (void)revision; (void)crc;
+    if (todo_saved && type == LITE_TODO_TYPE) {
+        if (size) *size = sizeof(todo_data);
+        return todo_data;
+    }
     if (!downloaded_calendar || type != LITE_CALENDAR_TYPE) return NULL;
     *size = sizeof(calendar_2030);
     return calendar_2030;
@@ -48,6 +54,65 @@ static void render(unsigned year,bool covered) {
     assert(GUI_RenderValid() && header_ink);
     assert(covered ? lunar_ink>0 : lunar_ink==0);
 }
+
+static void capture_todo_header(void *ctx, uint8_t *black, uint8_t *red,
+                                uint16_t x, uint16_t y, uint16_t w, uint16_t h)
+{
+    (void)red;
+    assert(x == 0 && w == 800);
+    uint8_t (*rows)[12] = ctx;
+    for (unsigned row = 0; row < h && y + row < 26; ++row)
+        memcpy(rows[y + row], black + row * (w / 8), sizeof(rows[0]));
+}
+
+static void assert_todo_header(const char *title)
+{
+    uint8_t actual[26][12], expected[26][12];
+    gui_data_t data = {.mode=MODE_TODO,.color=2,.width=800,.height=480,.timestamp=100};
+    DrawGUI(&data, capture_todo_header, actual);
+    assert(GUI_RenderValid());
+    Adafruit_GFX gfx;
+    GFX_begin_3c(&gfx, 800, 480, 0);
+    GFX_setFont(&gfx, u8g2_font_wqy9_t_lunar);
+    GFX_setFontMode(&gfx, 1);
+    GFX_setTextColor(&gfx, GFX_WHITE, GFX_BLACK);
+    GFX_firstPage(&gfx);
+    do {
+        GFX_fillRect(&gfx, 0, 0, 800, 26, GFX_BLACK);
+        GFX_drawUTF8(&gfx, 10, 17, title);
+    } while (GFX_nextPage(&gfx, capture_todo_header, expected));
+    GFX_end(&gfx);
+    assert(memcmp(actual, expected, sizeof(actual)) == 0);
+}
+
+static void test_todo_counts(void)
+{
+    assert_todo_header("TODO 0/0");
+    unsigned length = sizeof(todo_data) - 2U;
+    todo_data[0] = (uint8_t)length;
+    todo_data[1] = length >> 8;
+    memcpy(todo_data + 2, "TODO", 4);
+    todo_data[6] = TODO_ITEMS_TIMING_VERSION;
+    todo_data[7] = TODO_ITEMS_RECORD_SIZE;
+    todo_data[8] = 3;
+    todo_data[10] = 1;
+    todo_data[11] = 9;
+    uint8_t *records = todo_data + 2 + TODO_ITEMS_HEADER_SIZE;
+    for (unsigned index = 0; index < 3; ++index) {
+        uint8_t *record = records + index * TODO_ITEMS_RECORD_SIZE;
+        record[0] = index + 1U;
+        record[13] = 1;
+        record[14] = 'A' + index;
+    }
+    records[4] = 200; records[8] = 240; /* Future. */
+    records[TODO_ITEMS_RECORD_SIZE + 8] = 20; /* Expired. */
+    records[2U * TODO_ITEMS_RECORD_SIZE + 12] = TODO_ITEM_PERMANENT | TODO_ITEM_COMPLETED;
+    assert(lite_personal_valid(LITE_TODO_TYPE, todo_data, sizeof(todo_data)));
+    todo_saved = true;
+    assert_todo_header("TODO 2/3");
+    puts("PASS: 800x480 TODO title counts saved items outside the visible window");
+}
+
 int main(void) {
     /* Compact index/data must be byte-identical to the validated CAL1 source. */
     for(unsigned section=1;section<=BUILTIN_CALENDAR_SECTION_COUNT;section++) {
@@ -105,4 +170,5 @@ int main(void) {
     }
     printf("PIXELS=%08lx\n",(unsigned long)pixels);
     puts("PASS: compact CAL1 index/data/bounds, Gregorian-only rendering, valid lunar year and year-end terms");
+    test_todo_counts();
 }

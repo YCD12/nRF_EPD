@@ -6,6 +6,7 @@ The temporary outputs never replace release or hardware images.
 from pathlib import Path
 import os
 import json
+import re
 import shutil
 import shlex
 import struct
@@ -159,17 +160,15 @@ class ApplicationBuildTests(unittest.TestCase):
             self.assertRegex(result.stdout, rf'(?m)^#define {name} 0$')
         self.assertRegex(result.stdout, r'(?m)^#define FDS_VIRTUAL_PAGES 2$')
         self.assertRegex(result.stdout, r'(?m)^#define FDS_VIRTUAL_PAGE_SIZE 1024$')
-        # Keil has its own compiler settings, so migration must cover both
-        # targets and C/assembler/preprocessor sources of project definitions.
+        # Keil can supply these macros through Define or raw compiler options.
+        # Conflicting values should fail even if one source sets the macro to 0.
         project = ET.parse(ROOT / 'Keil/EPD-nRF52.uvprojx')
         for target in project.findall('./Targets/Target'):
             for field in ('Cads', 'Aads'):
-                defines = target.findtext('./TargetOption/TargetArmAds/' + field + '/VariousControls/Define')
+                controls = target.find('./TargetOption/TargetArmAds/' + field + '/VariousControls')
+                flags = ' '.join(controls.findtext(key) or '' for key in ('Define', 'MiscControls'))
                 for name in ('FDS_ENABLED', 'NRF_FSTORAGE_ENABLED'):
-                    self.assertRegex(defines, rf'\b{name}=0\b')
-            misc = target.findtext('./TargetOption/TargetArmAds/Aads/VariousControls/MiscControls')
-            for name in ('FDS_ENABLED', 'NRF_FSTORAGE_ENABLED'):
-                self.assertIn('-D' + name + '=0,', misc)
+                    self.assertEqual(set(re.findall(rf'\b{name}=([^\s,]+)', flags)), {'0'})
 
     def test_makefile_changes_recompile_and_relink(self):
         output = self.run_make('-W', MAKEFILE)

@@ -275,8 +275,8 @@
     return { fonts, added, customPreserved };
   }
 
-  async function rasterizeGlyph(code, slot, header, options = {}) {
-    codePoint(code); integer(slot, 0, 2, '字体槽位'); headerBits(header);
+  async function rasterizeBitmap(code, slot, options = {}) {
+    codePoint(code); integer(slot, 0, 2, '字体槽位');
     const document = options.document || root.document;
     if (!document || !document.fonts || typeof document.fonts.load !== 'function') fail('浏览器不支持字体加载和 Canvas 字形生成');
     const v3 = Object.hasOwn(options, 'fontSize');
@@ -331,6 +331,12 @@
           glyphFailure(`浏览器字体不支持 ${label(code)}，检测到缺字占位方框；请安装支持该字符的系统字体`);
       }
     }
+    return glyph;
+  }
+
+  async function rasterizeGlyph(code, slot, header, options = {}) {
+    headerBits(header);
+    const glyph = await rasterizeBitmap(code, slot, options);
     // Validate without mutating the font, and report field/geometry failures
     // before any BLE transfer. The compact bounding box is never cropped.
     const fitted = fitGlyph(header, code, glyph);
@@ -499,7 +505,7 @@
     }
     return { fonts, damaged, recovered };
   }
-  const api = { gatherMissing, encodeGlyph, decodeGlyph, fitGlyph, rasterizeGlyph, extendFonts, mergeFonts, validateGlyphs, glyph, glyphs, normalizeFonts, recoverFonts };
+  const api = { gatherMissing, encodeGlyph, decodeGlyph, fitGlyph, rasterizeBitmap, rasterizeGlyph, extendFonts, mergeFonts, validateGlyphs, glyph, glyphs, normalizeFonts, recoverFonts };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.EPDWebFonts = api;
 })(globalThis);

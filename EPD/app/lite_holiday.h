@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "epd_features.h"
 
-#define LITE_HOLIDAY_REPLY_BYTES (EPD_FEATURE_LITE_PERSONAL ? 64U : 20U)
+#define LITE_HOLIDAY_REPLY_BYTES (EPD_FEATURE_LITE_TODO ? 64U : 20U)
 /* HOL1: magic[4], schema:u8=1, reserved:u8=0, year:u16, count:u16,
  * length:u16, entries_crc32:u32; sorted entries:u16=(work<<9)|day_of_year.
  * Day is 1-based, bits 10..15 must be zero. One committed override year. */

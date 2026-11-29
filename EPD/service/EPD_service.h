@@ -164,6 +164,10 @@ typedef struct {
     uint16_t lite_annotations_offset, lite_annotations_total;
     uint32_t lite_annotations_crc, annotations_incompatible_crc;
 #endif
+#if EPD_FEATURE_LITE_TODO
+    volatile bool lite_todo_check_pending;
+    uint32_t lite_todo_rendered;
+#endif
 
     // 刷新消抖与校时保护
     uint32_t last_refresh_start; /**< 上一次物理刷新开始时间戳（秒），用于消抖 */
@@ -180,7 +184,6 @@ typedef struct {
 #if EPD_IS_LITE
 /* Main only, excluded during DFU/shutdown by the application. No new timer;
  * existing maintenance events drive the 120-second idle check. */
-#define EPD_CONNECTION_IDLE_TIMEOUT_S 120U
 void ble_epd_idle_process(ble_epd_t *p_epd);
 #endif
 
@@ -194,6 +197,9 @@ void ble_epd_idle_process(ble_epd_t *p_epd);
  */
 void ble_epd_sleep_prepare(ble_epd_t* p_epd);
 void ble_epd_process(ble_epd_t* p_epd);
+#if EPD_FEATURE_LITE_TODO
+bool ble_epd_lite_todo_check_ready(const ble_epd_t *p_epd);
+#endif
 /* Main consumes this only after the final reply has drained from the BLE TX queue. */
 bool ble_epd_take_offline_request(ble_epd_t *p_epd);
 

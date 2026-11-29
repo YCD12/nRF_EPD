@@ -25,6 +25,10 @@
 #if EPD_IS_LITE
 #include "lite_time.h"
 #endif
+#if EPD_FEATURE_LITE_TODO
+#include "lite_holiday_transfer.h"
+#include "lite_personal.h"
+#endif
 
 /* Failed display attempts use uptime, independent of wall-clock changes.
  * Explicit requests/resource activation and successful frames reset the delay. */
@@ -231,6 +235,11 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
     if (epd_is_todo_mode(data->mode)) {
         todo_items_successful_refresh(data->timestamp);
     }
+#if EPD_FEATURE_LITE_TODO
+    if (data->mode == MODE_TODO) {
+        p_epd->lite_todo_rendered = lite_personal_todo_selection(data->timestamp, lite_time_valid());
+    }
+#endif
 
     if (epd_battery_allows_clock_partial(data->voltage_mv) &&
         epd_is_clock_mode(data->mode)) {
@@ -281,6 +290,9 @@ void epd_gui_update(void* p_event_data, uint16_t event_size) {
      * HVX is full, otherwise LEAVE/MODE replies can never make progress. */
     if (p_epd->mode_ack_pending || p_epd->initial_notify ||
         resource_transfer_reply_pending() || resource_protocol_entered() ||
+#if EPD_FEATURE_LITE_TODO
+        (p_epd->config.display_mode == MODE_TODO && (lite_holiday_transfer_busy() || lite_store_busy())) ||
+#endif
         p_epd->init_pending || p_epd->init_ack_pending || p_epd->disconnect_pending) {
         CRITICAL_REGION_ENTER();
         p_epd->display_queue.scheduled = false;

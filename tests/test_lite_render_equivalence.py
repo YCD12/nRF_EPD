@@ -18,7 +18,7 @@ args = ['-Wall', '-Werror', '-std=c11', '-O2', '-DEPD_PROFILE_LITE=1',
         'GUI/fonts.c', 'GUI/font_geometry.c', 'GUI/Lunar.c',
         'GUI/calendar_resources.c', 'GUI/builtin_calendar_resources.c',
         'GUI/ui_resources_lite.c', 'GUI/calendar_annotations_lite.c',
-        'EPD/storage/resource_store_lite.c']
+        'EPD/app/lite_personal.c', 'EPD/storage/resource_store_lite.c']
 results=[]
 for generic in (False, True):
     exe=out/f'lite_render_equivalence_{int(generic)}.exe'

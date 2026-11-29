@@ -7,10 +7,8 @@ through USE_SYSVIEW and kept the CPU awake), and both build files defined
 DEVELOP_IN_NRF52840 even though production hardware is a custom nRF52811 board,
 not an image running on the nRF52840 development kit.
 
-The GNU LTO exceptions are checked too: with GCC 9.3.1 an IRQ handler that the
-linker keeps with -Wl,-u is internalized when its file is compiled with LTO and
-the vector then resolves to the startup file's weak Default_Handler. Only the
-files defining forced handlers may stay -fno-lto.
+The GNU application requires strong IRQ definitions from the LTO build.
+Guard the startup aliases so they cannot hide a missing application handler.
 
 The P1 lite image is built by uVision from its own single-target project
 (Keil/EPD-nRF52-lite.uvprojx). Its project file must stay release-equivalent to
@@ -33,6 +31,7 @@ KEIL = ROOT / 'Keil/EPD-nRF52.uvprojx'
 KEIL_FLASH = ROOT / 'Keil/flash_softdevice.uvprojx'
 KEIL_LITE = ROOT / 'Keil/EPD-nRF52-lite.uvprojx'
 MAKEFILE = ROOT / 'Makefile.nRF52_linux'
+STARTUP = ROOT / 'SDK/17.1.0_ddde560/modules/nrfx/mdk/gcc_startup_nrf52811.S'
 MAIN_C = ROOT / 'main.c'
 GEN_KEIL_LITE = ROOT / 'tools/gen_keil_lite_project.py'
 
@@ -49,18 +48,6 @@ ARMCC_ONLY_C_SOURCES = ('ac6_gnu_symbols.c', 'nrf_fprintf.c', 'nrf_fprintf_forma
 GCC_STARTUP_ASM = 'gcc_startup_nrf52811.S'
 ARMCC_STARTUP_ASM = 'arm_startup_nrf52811.s'
 
-HANDLER_LTO_EXCEPTIONS = (
-    'drv_rtc.c',
-    'nrf_sdh.c',
-    'nrfx_wdt.c',
-    'nrfx_spi.c',
-    'nrfx_spim.c',
-)
-DFU_FILES_WITHOUT_EXCEPTION = (
-    'ble_dfu.c',
-    'ble_dfu_unbonded.c',
-    'nrf_dfu_svci.c',
-)
 
 
 def _parse_keil_targets(path):
@@ -310,13 +297,16 @@ class BuildConfigParity(unittest.TestCase):
             self.assertEqual(softdevice['uAC6'], '0')
             self.assertIn('stage-softdevice-nrf52.bat', softdevice['after_prog1'])
 
-    def test_gcc_lto_exceptions_only_for_forced_irq_handlers(self):
-        rules = set(re.findall(
-            r'\$\(OUTPUT_DIRECTORY\)/nrf52811_xxaa/([\w.]+?\.c)\.o: CFLAGS \+= -fno-lto',
-            self.makefile))
-        self.assertEqual(rules, set(HANDLER_LTO_EXCEPTIONS))
-        for name in DFU_FILES_WITHOUT_EXCEPTION:
-            self.assertNotIn(name, rules)
+    def test_gcc_lto_requires_strong_application_irq_definitions(self):
+        self.assertIn('ASMFLAGS += -DEPD_REQUIRE_APP_IRQ_HANDLERS', self.makefile)
+        self.assertIn('--vectors', self.makefile)
+        startup = STARTUP.read_text(encoding='utf-8')
+        guarded_aliases = startup.split('#ifndef EPD_REQUIRE_APP_IRQ_HANDLERS\n', 1)[1].split('#endif', 1)[0]
+        aliases = set(re.findall(r'^\s*IRQ\s+(\w+)', guarded_aliases, re.M))
+        forced = set(re.findall(r'-Wl,-u,(\w+_IRQHandler)', self.makefile))
+        self.assertEqual(aliases, forced)
+        for name in forced:
+            self.assertEqual(len(re.findall(rf'^\s*IRQ\s+{name}\b', startup, re.M)), 1)
 
     def test_direct_wakeup_gpio_replaces_nrfx_gpiote_driver(self):
         self.assertNotIn('nrfx_gpiote.c', self.makefile)
@@ -402,7 +392,7 @@ class LiteBuildConfigParity(unittest.TestCase):
             'resource_protocol.c', 'ui_resources.c',
         }
         added = {
-            'calendar_annotations_lite.c', 'lite_holiday.c', 'lite_holiday_transfer.c',
+            'calendar_annotations_lite.c', 'lite_holiday.c', 'lite_holiday_transfer.c', 'lite_personal.c',
             'lite_broadcast.c',
             'lite_time.c', 'EPD_config_lite.c', 'lite_store.c', 'lite_nvm.c',
             'resource_store_lite.c', 'resource_protocol_lite.c',

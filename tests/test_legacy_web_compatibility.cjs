@@ -156,6 +156,36 @@ test('4-byte lite identity skips panel INIT/full queries and loads its own setti
   assert.deepEqual(state.writes.map(packet=>packet[0]),[0x23,0x27]);
 });
 
+test('Lite connects and discovers timed TODO when a full refresh delays setup replies', async () => {
+  const state = fixture(0x21, 'cancel', { identityBytes: [0x21, 1, 3, 0x7e] });
+  state.run(`globalThis.setupDeadlines = [];
+    let releaseReply;
+    const send = write, wait = withTimeout;
+    write = async (cmd, payload, ...args) => {
+      const sent = await send(cmd, payload, ...args);
+      if (cmd === 0x27 && payload[0] === 0 && (payload[1] === 2 || payload[1] === 3)) {
+        const record = payload[1], reply = new Uint8Array(record === 2 ? 16 : 20);
+        reply.set([0xad, 0, record, payload[3], 0]);
+        if (record === 3) reply[19] = 4;
+        releaseReply = () => handleNotify(new DataView(reply.buffer));
+      }
+      return sent;
+    };
+    withTimeout = async (promise, ms, description) => {
+      if (!releaseReply) return wait(promise, ms, description);
+      setupDeadlines.push(ms);
+      if (ms < 31000) throw new Error(description);
+      const deliver = releaseReply;
+      releaseReply = null;
+      deliver();
+      return promise;
+    };`);
+  await state.run('connect()');
+  assert.equal(state.device.gatt.connected, true);
+  assert.equal(state.run('deviceSupportsLiteTimedTodo()'), true);
+  assert.deepEqual(Array.from(state.run('setupDeadlines')), [45000, 45000]);
+});
+
 for (const version of [0x00, 0x19, 0x20]) {
   test(`firmware 0x${version.toString(16)} opens the old page without explicitly disconnecting`, async () => {
     const state = fixture(version);

@@ -223,6 +223,7 @@
     if (id === 'todoWorkspace' && global.TodoCalendar) {
       global.TodoCalendar.previewGeometry();
       if (typeof global.TodoCalendar.render === 'function') global.TodoCalendar.render();
+      global.ExternalResourceInstaller?.probeTodoCounts?.();
     }
     if (id === 'externalResources' && global.ExternalResourceEditor) global.ExternalResourceEditor.ensureReady();
     if (id === 'imageWorkspace' && global.CanvasView) global.CanvasView.refresh();

@@ -286,7 +286,7 @@
   function previewRuntime(mode) {
     return {mode,timestamp:root.TodoCalendar?.previewNow?.() ?? Math.floor(Date.now()/1000),
       temperature:root.TodoCalendar?._temperature ?? 25,voltage_mv:3100,ssid:root.bleDevice?.name||'EPD-1234',
-      week_start:Number($('weekStart')?.value)||0};
+      week_start:Number($('weekStart')?.value)||0, todoCounts:root.ExternalResourceInstaller?.supportsTodoCounts?.() === true};
   }
   function previewModel() { return base ? editModel() : null; }
   async function generate() {

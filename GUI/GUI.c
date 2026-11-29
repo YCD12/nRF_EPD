@@ -9,7 +9,7 @@
 #include "Lunar.h"
 #include "calendar_grid.h"
 #include "calendar_annotations.h"
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_TODO
 #include "lite_personal.h"
 #endif
 #include "calendar_resources.h"
@@ -520,6 +520,13 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
 #if EPD_FEATURE_ANNOTATIONS || EPD_FEATURE_LITE_PERSONAL
         const uint16_t highlight = today ? accent : GFX_WHITE;
 #endif
+#if EPD_FEATURE_LITE_PERSONAL
+        int16_t corner_width = corner ? lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label,
+                                                         0, -1, INT16_MAX, GFX_BLACK) : 0;
+        if (corner_width > m.cell_w - 8) corner_width = 0;
+        /* A visible label uses the top of the 37 px calendar cell. */
+        const int16_t corner_top = cell_y + (m.cell_h - 37) / 2;
+#endif
         gui_set_font(gfx, (gui_font_id_t)layout->font_primary);
         char day_text[3];
         size_t day_length = gui_format_int(day_text, sizeof(day_text), day, 1U);
@@ -542,10 +549,7 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
         int16_t day_x = cell.bx + (2 * cell.cr - GFX_getUTF8Width(gfx, day_text)) / 2;
 #endif
 #if EPD_FEATURE_LITE_PERSONAL
-        /* The 37 px six-week cell fits the corner bitmap at rows 1..12,
-         * Helvetica digits at 13..25 and WQY lunar text at 26..36. */
-        const int16_t corner_top = cell_y + (m.cell_h - 37) / 2;
-        day_y = corner_top + 26;
+        if (corner_width) day_y = corner_top + 26;
 #endif
         if (today) {
             GFX_fillCircle(gfx, cell.bx + cell.cr, today_y, s[UI_GRID_TODAY_RADIUS], accent);
@@ -599,7 +603,7 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
         GFX_setFontMode(gfx, 1);
         int16_t caption_y = day_y + GFX_getFontHeight(gfx) + s[UI_GRID_LABEL_GAP];
 #if EPD_FEATURE_LITE_PERSONAL
-        caption_y = corner_top + 36;
+        if (corner_width) caption_y = corner_top + 36;
         if (replace_below) {
             int16_t width = lite_personal_text(gfx, LITE_ANNO_TYPE, festival, 0, -1,
                                                m.cell_w - 2, anno_fg);
@@ -625,7 +629,7 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
             int16_t caption_x = cell.bx + (2 * cell.cr - width) / 2;
 #if EPD_FEATURE_LITE_PERSONAL
             if (today && width > 0)
-                DrawCalendarTextBackdrop(gfx, caption_x - 1, corner_top + 26, width + 2, 11,
+                DrawCalendarTextBackdrop(gfx, caption_x - 1, caption_y - 10, width + 2, 11,
                                          today_caption_fg, highlight);
 #endif
 #endif
@@ -642,11 +646,10 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
             corner_drawn = DrawCalendarCorner(gfx, anno.label, preferred, pad, date_top, anno_fg, highlight) ||
                 (preferred != small && DrawCalendarCorner(gfx, anno.label, small, pad, date_top, anno_fg, highlight));
 #elif EPD_FEATURE_LITE_PERSONAL
-            int16_t width = lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label, 0, -1, INT16_MAX, anno_fg);
-            if (width > 0 && width <= m.cell_w - 8) {
-                int16_t label_x = cell_x + m.cell_w - s[UI_GRID_CORNER_PAD] - width;
-                DrawCalendarTextBackdrop(gfx, label_x - 1, corner_top + 1, width + 2, 12, anno_fg, highlight);
-                lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label, label_x, corner_top + 11, width, anno_fg);
+            if (corner_width) {
+                int16_t label_x = cell_x + m.cell_w - s[UI_GRID_CORNER_PAD] - corner_width;
+                DrawCalendarTextBackdrop(gfx, label_x - 1, corner_top + 1, corner_width + 2, 12, anno_fg, highlight);
+                lite_personal_text(gfx, LITE_ANNO_TYPE, anno.label, label_x, corner_top + 11, corner_width, anno_fg);
                 corner_drawn = true;
             }
 #endif

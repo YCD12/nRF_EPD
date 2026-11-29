@@ -21,7 +21,7 @@ const annos = [{ date: '2026-09-14', label: '会', fontSize: 12, color: 1, posit
     { date: '2026-09-20', label: '', fontSize: 0, color: 2, position: 0 }];
 const cases = [];
 function add(name, mode, layout = ui.defaults(), config = { items: [], limit: 5, fontSize: 12 }, extra = {}) {
-    cases.push({ name, mode, layout, config, timestamp: now, week_start: 1, temperature: -12, voltage_mv: 3100, ssid: 'NRF_EPD_LONG_0123456789', ...extra });
+    cases.push({ name, mode, layout, config, todoCounts: true, timestamp: now, week_start: 1, temperature: -12, voltage_mv: 3100, ssid: 'NRF_EPD_LONG_0123456789', ...extra });
 }
 for (let mode = 1; mode <= 5; mode++)
     add('default-' + mode, mode);
@@ -30,7 +30,10 @@ for (const mode of [4, 5])
 add('full-three-tasks', 5, ui.defaults(), { ...tasks, items: tasks.items.slice(0, 3) });
 add('full-header-maximum', 5, ui.defaults(), { ...tasks, limit: 8,
     items: Array.from({length: 32}, (_, index) => ({ id: index + 1, text: '123', resident: true,
-        completed: false, start: 0, end: 0 })) }, { temperature: 127 });
+        completed: index === 31, start: 0, end: 0 })) }, { temperature: 127 });
+const narrowTitle = ui.defaults();
+narrowTitle.components.find(c => c.id === 48).width = 60;
+add('todo-narrow-title', 5, narrowTitle, tasks);
 const fiveTasks = { ...tasks, items: [...tasks.items,
     { id: 5, text: 'Another long title should stay within its own column', resident: true, completed: false, start: 0, end: 0 }] };
 add('full-odd-columns', 5, ui.defaults(), fiveTasks);

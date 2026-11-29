@@ -76,7 +76,8 @@ uint8_t resource_protocol_execute(const uint8_t *q, uint8_t n, uint8_t *a)
         if (n != 3) break;
         r = resource_store_mount();
         a[4] = RESOURCE_CAP_WRITE | RESOURCE_CAP_LARGE_PACKETS | RESOURCE_CAP_VERIFY |
-               RESOURCE_CAP_BUFFERED_WRITE | RESOURCE_CAP_ERASE | (m_handler ? RESOURCE_CAP_ACTIVATE | RESOURCE_CAP_OFFLINE : 0U);
+               RESOURCE_CAP_BUFFERED_WRITE | RESOURCE_CAP_ERASE | RESOURCE_CAP_TODO_COUNTS |
+               (m_handler ? RESOURCE_CAP_ACTIVATE | RESOURCE_CAP_OFFLINE : 0U);
         a[5] = RS_ABI;
         a[6] = (uint8_t)resource_store_active();
         a[7] = m_entered;

@@ -1,4 +1,4 @@
-# Lite profile: calendar + image only, business data on internal Flash.
+# Lite profile: calendar, image and fullscreen TODO; data on internal Flash.
 # Output is isolated from the full build; build_lite.bat/.sh wraps this profile.
 PROFILE_OUTPUT_DIR ?= _build_lite
 PROFILE_CFLAGS += -DEPD_PROFILE_LITE=1
@@ -38,3 +38,4 @@ PROFILE_SRC_FILES += $(PROJ_DIR)/EPD/app/lite_time.c
 PROFILE_SRC_FILES += $(PROJ_DIR)/EPD/app/lite_broadcast.c
 PROFILE_SRC_FILES += $(PROJ_DIR)/EPD/app/lite_holiday.c
 PROFILE_SRC_FILES += $(PROJ_DIR)/EPD/service/lite_holiday_transfer.c
+PROFILE_SRC_FILES += $(PROJ_DIR)/EPD/app/lite_personal.c

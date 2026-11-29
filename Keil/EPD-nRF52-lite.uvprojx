@@ -505,6 +505,11 @@
                 <FilePath>..\EPD\app\lite_time.c</FilePath>
               </File>
               <File>
+                <FileName>lite_personal.c</FileName>
+                <FileType>1</FileType>
+                <FilePath>..\EPD\app\lite_personal.c</FilePath>
+              </File>
+              <File>
                 <FileName>EPD_config_lite.c</FileName>
                 <FileType>1</FileType>
                 <FilePath>..\EPD\board\EPD_config_lite.c</FilePath>

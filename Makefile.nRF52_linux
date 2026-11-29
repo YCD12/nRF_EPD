@@ -249,8 +249,8 @@ LIB_FILES += \
 # 发布构建不预留堆，GUI 使用静态分页缓冲；保留 2 KiB 栈。
 # gcc_sbrk.c 仍拒绝超出链接器预留区的分配，避免意外引入动态分配后踩栈。
 # =============================================================================
-# Keep this small application's LTO code in one partition so shared helpers
-# remain visible to the size optimizer. The SDK's -fno-lto exceptions stay below.
+# Keep the application and SDK code in one LTO partition so the size
+# optimizer can share helpers across translation units.
 OPT = -Os -g3 -flto -flto-partition=one $(PROFILE_OPT)
 
 GUI_USE_EXTERNAL_FONTS ?= 1
@@ -338,6 +338,9 @@ ASMFLAGS += -DNRF_DFU_TRANSPORT_BLE=1
 ASMFLAGS += -DNRF_SD_BLE_API_VERSION=7
 ASMFLAGS += -DS112
 ASMFLAGS += -DSOFTDEVICE_PRESENT
+# The application supplies these handlers in C. Leave them undefined in the
+# startup object so GCC's LTO linker plugin has to resolve the strong symbols.
+ASMFLAGS += -DEPD_REQUIRE_APP_IRQ_HANDLERS
 
 LDFLAGS += $(OPT)
 LDFLAGS += -mthumb -mabi=aapcs -L$(SDK_ROOT)/modules/nrfx/mdk -T$(LINKER_SCRIPT)
@@ -356,19 +359,6 @@ CFLAGS += -D__HEAP_SIZE=0
 CFLAGS += -D__STACK_SIZE=2048
 ASMFLAGS += -D__HEAP_SIZE=0
 ASMFLAGS += -D__STACK_SIZE=2048
-
-# Remaining -fno-lto exceptions are load-bearing. Each of these files defines an
-# IRQ handler that LDFLAGS keeps with -Wl,-u (RTC1, WDT, SPIM0/SPIM1, SWI2).
-# With GCC 9.3.1 LTO, a handler defined inside the LTO unit is internalized and
-# the vector resolves to the startup file's weak Default_Handler instead, so the
-# interrupt would hang the device. Do not "optimize" these away. The DFU files
-# define no forced handler and are safe to compile with LTO (-192 B measured).
-$(OUTPUT_DIRECTORY)/nrf52811_xxaa/drv_rtc.c.o: CFLAGS += -fno-lto
-$(OUTPUT_DIRECTORY)/nrf52811_xxaa/nrf_sdh.c.o: CFLAGS += -fno-lto
-$(OUTPUT_DIRECTORY)/nrf52811_xxaa/nrfx_wdt.c.o: CFLAGS += -fno-lto
-$(OUTPUT_DIRECTORY)/nrf52811_xxaa/nrfx_spi.c.o: CFLAGS += -fno-lto
-$(OUTPUT_DIRECTORY)/nrf52811_xxaa/nrfx_spim.c.o: CFLAGS += -fno-lto
-
 
 LIB_FILES += -lc -lnosys -lm
 
@@ -414,12 +404,10 @@ endif
 # Relative script paths also work with native Windows Python under Cygwin Make.
 CLEAN_BUILD_OUTPUT ?= $(BUILD_PYTHON) tools/clean_build_output.py
 CHECK_APP_ELF = $(BUILD_PYTHON) tools/check_irq_handlers.py --nm "$(GNU_INSTALL_ROOT)arm-none-eabi-nm" \
-    --objdump "$(GNU_INSTALL_ROOT)arm-none-eabi-objdump"
+    --objdump "$(GNU_INSTALL_ROOT)arm-none-eabi-objdump" --vectors
 REPLACE_BUILD_FILE = $(BUILD_PYTHON) -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])'
 ifeq ($(DEBUG_LAYOUT),0)
-# Production images must preserve the main loop and all forced IRQ handlers.
-# GCC 9.3.1 LTO silently replaces LTO-compiled handlers with the startup
-# Default_Handler, which would hang the device on the first interrupt.
+# Verify the production main loop, IRQ symbols and linked vector table.
 .PHONY: flash_budget irq_handlers
 nrf52811_xxaa: flash_budget irq_handlers
 # Verify the ELF before generating either image, including on direct or

@@ -7,7 +7,6 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 source = (root / 'EPD/service/EPD_service.c').read_text(encoding='utf-8')
-header = (root / 'EPD/service/EPD_service.h').read_text(encoding='utf-8')
 
 
 def function(name):
@@ -29,8 +28,7 @@ fixture = r'''
 #include <string.h>
 #include "epd_offline.h"
 #include "epd_ext_protocol.h"
-#define EPD_IS_LITE 1
-#define EPD_FEATURE_LITE_PERSONAL 0
+#include "epd_features.h"
 #define BLE_CONN_HANDLE_INVALID UINT16_MAX
 #define BLE_GATT_ATT_MTU_DEFAULT 23U
 #define NRF_SUCCESS 0U
@@ -38,7 +36,6 @@ fixture = r'''
 #define BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION 0x13U
 #define CRITICAL_REGION_ENTER() ++critical
 #define CRITICAL_REGION_EXIT() --critical
-/* TIMEOUT */
 typedef struct {
     uint16_t conn_handle, max_data_len;
     uint32_t connection_last_activity;
@@ -67,6 +64,8 @@ static uint32_t now, sdk_result;
 static unsigned disconnects, critical;
 static bool config_busy, annotation_busy, broadcast_busy, holiday_busy, nvm_busy;
 static uint16_t time_generation;
+static uint16_t idle_timeout = EPD_IDLE_TIMEOUT_DEFAULT_S;
+static uint16_t lite_idle_timeout_seconds(void) { return idle_timeout; }
 static unsigned broadcast_requests, holiday_requests, broadcast_cancels, holiday_cancels;
 #define EPD_CMD_GET_CONFIG 0x93U
 #define EPD_CMD_RESOURCE 0x26U
@@ -130,6 +129,17 @@ int main(void) {
     assert(disconnects==1 && p.idle_disconnect_requested && p.conn_handle==7);
     /* Request success is not the disconnect event: no early state cleanup. */
     now=1000; ble_epd_idle_process(&p); assert(disconnects==1);
+    p=connect_at(100); idle_timeout=45;
+    now=144; ble_epd_idle_process(&p); assert(!disconnects);
+    now=145; ble_epd_idle_process(&p); assert(disconnects==1);
+    p=connect_at(100); idle_timeout=0;
+    now=100000; ble_epd_idle_process(&p); assert(!disconnects);
+    broadcast_busy=true; ble_epd_idle_process(&p); assert(p.connection_was_busy);
+    idle_timeout=10; broadcast_busy=false;
+    now=100020; ble_epd_idle_process(&p); assert(!disconnects);
+    now=100029; ble_epd_idle_process(&p); assert(!disconnects);
+    now=100030; ble_epd_idle_process(&p); assert(disconnects==1);
+    idle_timeout=EPD_IDLE_TIMEOUT_DEFAULT_S;
     p=connect_at(UINT32_MAX-60U);
     now=58; ble_epd_idle_process(&p); assert(!disconnects);
     now=59; ble_epd_idle_process(&p); assert(disconnects==1);
@@ -206,7 +216,7 @@ int main(void) {
     assert(!broadcast_requests && !holiday_requests && !p.time_status_pending);
     ble_evt_t write={.evt.gatts_evt.params.write={.handle=2,.len=2,.data={1,0}}};
     on_write(&p,&write); assert(p.is_notification_enabled && p.initial_notify==1);
-    ext[2]=EPD_EXT_RECORD_BROADCAST; epd_service_on_write(&p,ext,sizeof(ext));
+    ext[2]=EPD_EXT_RECORD_IDLE_TIMEOUT; epd_service_on_write(&p,ext,sizeof(ext));
     ext[2]=EPD_EXT_RECORD_HOLIDAY; epd_service_on_write(&p,ext,sizeof(ext));
     assert(broadcast_requests==1 && holiday_requests==1 && broadcast_busy && holiday_busy);
     nvm_busy=true; now=20; write.evt.gatts_evt.params.write.data[0]=0;
@@ -225,7 +235,6 @@ int main(void) {
     puts("PASS: lite idle deadline, pending work, TX drain, reconnect, rollover, SDK errors");
 }
 '''
-timeout = re.search(r'^#define EPD_CONNECTION_IDLE_TIMEOUT_S .*$', header, re.M).group()
 production = '\n'.join(function(name) for name in (
     'epd_lite_control_cancel', 'on_connect', 'epd_resource_idle', 'ble_epd_idle_process',
     'epd_service_on_write', 'on_write'))
@@ -238,8 +247,9 @@ assert 'connection_last_activity = app_uptime_seconds()' in cccd
 out = root / os.environ.get('HOST_TEST_OUT', '_build/host_tests')
 out.mkdir(parents=True, exist_ok=True)
 generated = out / 'lite_idle_generated.c'
-generated.write_text(fixture.replace('/* TIMEOUT */', timeout).replace('/* PRODUCTION */', production), encoding='utf-8')
+generated.write_text(fixture.replace('/* PRODUCTION */', production), encoding='utf-8')
 binary = out / 'test_lite_idle.exe'
 subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + [
-    '-std=c11', '-Wall', '-Werror', '-IEPD/service', str(generated), '-o', str(binary)], cwd=root, check=True)
+    '-std=c11', '-Wall', '-Werror', '-DEPD_PROFILE_LITE=1', '-IEPD/app', '-IEPD/service',
+    str(generated), '-o', str(binary)], cwd=root, check=True)
 subprocess.run([str(binary)], check=True)

@@ -58,6 +58,11 @@ int main(void) {
     complete(false);assert(take()==RS_IO && !epd_config_clear_complete());
     assert(!epd_config_is_saved(&cfg));
     epd_config_clear(&cfg);epd_config_process();complete(true);complete(true);
+    assert(owner==LITE_IDLE_CONFIG_TYPE && length==0 && !epd_config_clear_complete());
+    complete(false);assert(take()==RS_IO && !epd_config_clear_complete());
+    epd_config_clear(&cfg);epd_config_process();complete(true);complete(true);
+    assert(owner==LITE_IDLE_CONFIG_TYPE && length==0 && !epd_config_clear_complete());
+    complete(true);
     assert(epd_config_clear_complete());
     puts("PASS: config 14B, deferred ACK, dedup, save/clear ordering, clear failure");
 }

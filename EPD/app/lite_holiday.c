@@ -6,7 +6,7 @@
 #include "calendar_resources.h"
 #include "Lunar.h"
 #include <string.h>
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_TODO
 #include "lite_personal.h"
 #endif
 
@@ -93,8 +93,8 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
     uint16_t max_size=EPD_HOLIDAY_MAX_BYTES;
     r[2]=record;
     header(r,op,t,RS_INVALID);
-#if EPD_FEATURE_LITE_PERSONAL
-    if (record == EPD_EXT_RECORD_ANNOTATIONS || record == EPD_EXT_RECORD_TODO) {
+#if EPD_FEATURE_LITE_TODO
+    if (record == EPD_EXT_RECORD_TODO || (EPD_FEATURE_LITE_PERSONAL && record == EPD_EXT_RECORD_ANNOTATIONS)) {
         personal=true;
         type=record+2U;
         max_size=record==EPD_EXT_RECORD_ANNOTATIONS ? LITE_ANNO_MAX : LITE_TODO_MAX;
@@ -119,7 +119,12 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
             put16(r+5,calendar_resources_year_min()); put16(r+7,calendar_resources_year_max());
             put16(r+9,p?u16(p+6):0); put16(r+11,len); resource_put_u32(r+13,crc);
             put16(r+17,(uint16_t)rev);
-            r[19]=(stage!=NULL) | EPD_HOLIDAY_STATUS_CALENDAR_SYNC; return 20;
+            r[19] = (stage != NULL) | EPD_HOLIDAY_STATUS_CALENDAR_SYNC | EPD_HOLIDAY_STATUS_IDLE_TIMEOUT;
+            if (EPD_FEATURE_LITE_TODO) r[19] |= EPD_HOLIDAY_STATUS_TIMED_TODO | EPD_HOLIDAY_STATUS_TODO_COUNTS;
+            if (EPD_FEATURE_LITE_TODO_16PX)
+                r[19] |= EPD_HOLIDAY_STATUS_TODO_16PX | EPD_HOLIDAY_STATUS_TODO_CALENDAR_FONT |
+                         EPD_HOLIDAY_STATUS_TODO_FONT_UPLOAD;
+            return 20;
         }
         uint16_t offset=u16(q+5);
         if(offset>len) return header(r,op,t,RS_INVALID);
@@ -166,7 +171,7 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
             if(calendar) {
                 if(!calendar_lite_validate(stage,total)) return 5;
             } else
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_TODO
             if(personal) {
                 if(!lite_personal_valid(type,stage,total)) return 5;
             } else

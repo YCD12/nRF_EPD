@@ -668,7 +668,7 @@ static void test_protocol_defined_replies(void)
         expect_protocol_reply(q, 3U, RS_INVALID, NULL, 0U, dirty);
         q[0] = 0x26; q[1] = 0U;
         body[0] = RESOURCE_CAP_WRITE | RESOURCE_CAP_LARGE_PACKETS |
-                  RESOURCE_CAP_VERIFY | RESOURCE_CAP_BUFFERED_WRITE | RESOURCE_CAP_ERASE;
+                  RESOURCE_CAP_VERIFY | RESOURCE_CAP_BUFFERED_WRITE | RESOURCE_CAP_ERASE | RESOURCE_CAP_TODO_COUNTS;
         body[1] = RS_ABI;
         resource_put_u32(body + 8, FM25Q04B_SIZE_BYTES);
         expect_protocol_reply(q, 3U, RS_OK, body, 12U, dirty);

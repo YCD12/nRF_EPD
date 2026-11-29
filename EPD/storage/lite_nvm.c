@@ -40,7 +40,7 @@ void lite_nvm_init(void) {
     const lite_store_io_t io={(const uint8_t *)BASE,write_io,erase_io};
     finished=retrying=false;
     lite_store_init(&io);
-    owner=lite_store_migrate_calendar() ? MIGRATION_OWNER : 0U;
+    owner=lite_store_migrate() ? MIGRATION_OWNER : 0U;
 }
 bool lite_nvm_submit(uint8_t type,const void *data,uint16_t len) {
     if(owner || !lite_store_write(type,data,len)) return false;

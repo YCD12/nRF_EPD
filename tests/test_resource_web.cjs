@@ -293,6 +293,7 @@ test('capability flags accept hot reload and offline mode while retaining legacy
   status[4] = 7;
   assert.equal(parseStatus(status).hotReload, true);
   assert.equal(parseStatus(status).offline, true);
+  assert.equal(parseStatus(status).todoCounts, false);
   const { client, packets } = deviceClient({ status });
   await client.runOffline();
   assert.deepEqual(Array.from(packets[0]).slice(0, 2), [0x26, 8]);
@@ -448,6 +449,31 @@ function installerFixture(Client = ResourceClient, fetch) {
   return { installer: context.ExternalResourceInstaller, node, context,
     select: files => listeners.get('externalResourceFolder:change')({ target: { files } }) };
 }
+
+test('Full TODO preview reads and caches the title-counter capability per connection', async () => {
+  let reads = 0, controls = 0;
+  class Client {
+    async status() {
+      const bytes = statusBytes(0);
+      bytes[4] |= 128;
+      this.capabilities = parseStatus(bytes);
+      ++reads;
+      return bytes;
+    }
+    disconnect() {}
+  }
+  const { context, installer } = installerFixture(Client);
+  context.TodoCalendar = { controls() { ++controls; } };
+  installer.bind({});
+  assert.equal(installer.supportsTodoCounts(), false);
+  await installer.probeTodoCounts();
+  assert.equal(installer.supportsTodoCounts(), true);
+  assert.equal(controls, 1);
+  await installer.probeTodoCounts();
+  assert.equal(reads, 1);
+  installer.disconnect();
+  assert.equal(installer.supportsTodoCounts(), false);
+});
 
 for (const version of [firmwarePolicy.newWebMinVersion - 1, firmwarePolicy.newWebMinVersion, undefined]) {
   test(`UIR2 resource installation uses the shared new-web boundary for firmware ${version}`, async () => {

@@ -294,8 +294,8 @@ static void todo_fixture_put32(uint8_t *bytes, uint32_t value)
 
 static void install_todos(uint8_t count, uint8_t limit, uint8_t font_size, uint32_t now)
 {
-    uint8_t blob[TODO_ITEMS_HEADER_SIZE + TODO_ITEMS_MAX_VISIBLE * TODO_ITEMS_RECORD_SIZE + 64U] = {0};
-    assert(count <= TODO_ITEMS_MAX_VISIBLE);
+    uint8_t blob[TODO_ITEMS_MAX_BYTES] = {0};
+    assert(count <= TODO_ITEMS_MAX_RECORDS);
     todo_fixture_put32(blob, TODO_ITEMS_MAGIC);
     blob[4] = TODO_ITEMS_VERSION;
     blob[5] = TODO_ITEMS_RECORD_SIZE;
@@ -403,9 +403,9 @@ static void test_todo_header(void)
     for (unsigned full = 0; full < 2; ++full) {
         gui_data_t data = {.mode=full ? MODE_TODO : MODE_TODO_CALENDAR, .color=2, .width=800, .height=480,
                           .timestamp=now, .week_start=1};
-        install_todos(8U, 1U, 12U, now);
+        install_todos(32U, 1U, 12U, now);
         todo_selection_t selected;
-        assert(todo_items_select(now, &selected) && selected.count == 1U && selected.daily_count == 8U);
+        assert(todo_items_select(now, &selected) && selected.count == 1U && selected.daily_count == 32U);
         for (unsigned color = 1; color <= 2; ++color) {
             data.color = color;
             for (unsigned t = 0; t < sizeof(temperatures); ++t) {
@@ -425,7 +425,7 @@ static void test_todo_header(void)
 
                     GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY9]);
                     GFX_setTextColor(&gfx, GFX_WHITE, GFX_BLACK);
-                    draw_centered_header_text(&gfx, 23, 80, 28, "T O D O");
+                    draw_centered_header_text(&gfx, 23, 80, 28, "TODO 32/32");
                     GFX_setTextColor(&gfx, GFX_BLACK, GFX_WHITE);
                     GFX_drawUTF8(&gfx, 158, 28, "SHOWN");
                     GFX_drawUTF8(&gfx, 257, 28, "TODAY");
@@ -435,8 +435,8 @@ static void test_todo_header(void)
                     int shown_width = GFX_drawUTF8(&gfx, 0, -32, "1");
                     GFX_drawUTF8(&gfx, 148 - shown_width, 33, "1");
                     GFX_setTextColor(&gfx, GFX_BLACK, GFX_WHITE);
-                    int daily_width = GFX_drawUTF8(&gfx, 0, -32, "8");
-                    GFX_drawUTF8(&gfx, 247 - daily_width, 33, "8");
+                    int daily_width = GFX_drawUTF8(&gfx, 0, -32, "32");
+                    GFX_drawUTF8(&gfx, 247 - daily_width, 33, "32");
                     int number_width = GFX_drawUTF8(&gfx, 0, -32, labels[t]);
                     GFX_setExternalFont(&gfx, &sources[GUI_FONT_WQY12]);
                     int unit_width = GFX_drawUTF8(&gfx, 0, -32, "℃");

@@ -1,4 +1,4 @@
-"""Verify that forced IRQ handlers and the application main loop survive LTO.
+"""Verify that the application vectors, handlers and main loop survive LTO.
 
 With GCC 9.3.1 LTO, an IRQ handler that LDFLAGS keeps with `-Wl,-u` can be
 internalized: the vector table then resolves to the startup file's weak
@@ -6,14 +6,13 @@ internalized: the vector table then resolves to the startup file's weak
 device. This was measured on this project when nrfx_gpiote.c / drv_rtc.c /
 nrfx_wdt.c / nrfx_spim.c / nrf_sdh.c were compiled with LTO.
 
-Run after linking; exits non-zero when any forced handler is missing, weak, or
-aliases Default_Handler, or when --objdump cannot reach a recurring BLE worker
-call from main. This follows direct Thumb control flow and bounded PC-relative
-switch tables. No debug info is needed.
+The application startup leaves the required vectors undefined. Check that
+they resolve to strong Thumb handlers and inspect the real vector words with
+--vectors. With --objdump, also check that main repeatedly calls the BLE worker.
 
 Usage:
     python tools/check_irq_handlers.py --nm <arm-none-eabi-nm> \
-        --objdump <arm-none-eabi-objdump> \
+        --objdump <arm-none-eabi-objdump> --vectors \
         _build/nrf52811_xxaa.out
 """
 import argparse
@@ -21,14 +20,17 @@ import re
 import subprocess
 import sys
 
-FORCED_HANDLERS = (
-    'GPIOTE_IRQHandler',
-    'RTC1_IRQHandler',
-    'WDT_IRQHandler',
-    'SPIM0_SPIS0_SPI0_IRQHandler',
-    'TWIM0_TWIS0_TWI0_SPIM1_SPIS1_SPI1_IRQHandler',
-    'SWI2_IRQHandler',
-)
+# External IRQ numbers in the nRF52811 vector table.
+IRQ_NUMBERS = {
+    'GPIOTE_IRQHandler': 6,
+    'RTC1_IRQHandler': 17,
+    'WDT_IRQHandler': 16,
+    'SPIM0_SPIS0_SPI0_IRQHandler': 4,
+    'TWIM0_TWIS0_TWI0_SPIM1_SPIS1_SPI1_IRQHandler': 3,
+    'SWI2_IRQHandler': 22,
+}
+FORCED_HANDLERS = tuple(IRQ_NUMBERS)
+VECTOR_WORDS = re.compile(r'^ +([0-9a-f]+)((?: [0-9a-f]{8}){1,4})(?= {2}|\r?$)', re.M)
 
 # A weak alias of Default_Handler is 2 bytes on Cortex-M (`b .`). Real handlers
 # are at least a 4-byte branch/load, even for the SoftDevice event dispatcher.
@@ -91,6 +93,21 @@ def verify(nm_output, forced=FORCED_HANDLERS):
             errors.append(f'{name}: size {size} B (expected >= {MIN_STRONG_SIZE} B)')
         if default is not None and address == default[1]:
             errors.append(f'{name}: aliases Default_Handler at 0x{address:08x}')
+    return errors
+
+
+def verify_vectors(contents, address, symbols):
+    words = {}
+    for start, data in VECTOR_WORDS.findall(contents):
+        for offset, word in enumerate(data.split()):
+            words[int(start, 16) + 4 * offset] = int.from_bytes(bytes.fromhex(word), 'little')
+    errors = []
+    for name, number in IRQ_NUMBERS.items():
+        target = words.get(address + 4 * (16 + number))
+        expected = symbols[name][1] | 1  # Cortex-M vector entries must have the Thumb bit.
+        if target != expected:
+            actual = 'missing' if target is None else f'0x{target:08x}'
+            errors.append(f'{name}: vector is {actual}, expected 0x{expected:08x}')
     return errors
 
 
@@ -220,7 +237,10 @@ def main(argv=None):
     parser.add_argument('--nm', default='arm-none-eabi-nm',
                         help='path to arm-none-eabi-nm')
     parser.add_argument('--objdump', help='path to arm-none-eabi-objdump (check main)')
+    parser.add_argument('--vectors', action='store_true', help='check linked nRF52811 vector entries')
     args = parser.parse_args(argv)
+    if args.vectors and not args.objdump:
+        parser.error('--vectors requires --objdump')
     try:
         output = subprocess.run(
             [args.nm, '--print-size', '--radix=d', args.elf],
@@ -234,10 +254,30 @@ def main(argv=None):
               file=sys.stderr)
         for error in errors:
             print(f'  {error}', file=sys.stderr)
-        print('This image would hang on the first interrupt. Check the '
-              '-fno-lto exceptions and -Wl,-u list.', file=sys.stderr)
+        print('Check the application startup and required IRQ definitions.', file=sys.stderr)
         return 1
     print(f'IRQ handlers: {len(FORCED_HANDLERS)} forced handlers are strong T')
+    symbols = parse_symbols(output)
+    if args.vectors:
+        vector = symbols.get('__isr_vector')
+        end = 4 * (17 + max(IRQ_NUMBERS.values()))
+        if not vector or vector[2] < end:
+            print('ERROR: missing or truncated application vector table', file=sys.stderr)
+            return 1
+        address = vector[1]
+        try:
+            contents = subprocess.run(
+                [args.objdump, '-s', '-j', '.text', f'--start-address={address + 64:#x}',
+                 f'--stop-address={address + end:#x}', args.elf],
+                check=True, capture_output=True).stdout.decode('ascii', errors='replace')
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f'ERROR: cannot read the application vector table ({error})', file=sys.stderr)
+            return 2
+        errors = verify_vectors(contents, address, symbols)
+        if errors:
+            print('ERROR: ' + '\nERROR: '.join(errors), file=sys.stderr)
+            return 1
+        print(f'IRQ vectors: {len(IRQ_NUMBERS)} entries point to their Thumb handlers')
     if args.objdump:
         try:
             disassembly = subprocess.run(
@@ -247,7 +287,7 @@ def main(argv=None):
         except (OSError, subprocess.CalledProcessError) as error:
             print(f'ERROR: cannot disassemble main ({error})', file=sys.stderr)
             return 2
-        if not has_main_loop(disassembly, parse_symbols(output)):
+        if not has_main_loop(disassembly, symbols):
             print('ERROR: main has no reachable loop that calls the BLE worker. '
                   'Check LTO options, especially -fipa-pta with SoftDevice SVC calls.',
                   file=sys.stderr)

@@ -89,6 +89,120 @@ test('4.2 Lite allows only fullscreen TODO and internal personal records', () =>
   assert.equal(f.run('devicePacketSupported([0x27,2,5,1,1])'), false);
 });
 
+test('Lite negotiates timed TODO without changing either panel identity', async () => {
+  for (const [identity, compact] of [[[0x21, 1, 3, 0x7e], false], [[0x21, 1, 0x1b, 0x7f], true]]) {
+    const f = fixture();
+    f.identity(identity);
+    assert.equal(f.run('deviceSupportsLiteTimedTodo()'), false);
+    assert.equal(f.run('deviceUsesLiteTodo16px()'), false);
+    assert.equal(f.run('devicePacketSupported([0x27,2,5,1,1])'), compact);
+    f.run(`holidayRequest = async () => {
+      const reply = new Uint8Array(20);
+      reply[19] = 6;
+      return reply;
+    };`);
+    await f.run('loadHolidayStatus({})');
+    f.run('updateButtonStatus()');
+    assert.equal(f.run('deviceIsLite420()'), compact);
+    assert.equal(f.run('deviceWorkspaceAvailable("todoWorkspace")'), true);
+    assert.equal(f.element('todofullmodebutton').disabled, false);
+    assert.equal(f.run('deviceModeSupported(4)'), false);
+    assert.equal(f.run('deviceModeSupported(5)'), true);
+    assert.equal(f.run('devicePacketSupported([0x27,2,4,1,1])'), compact);
+    assert.equal(f.run('devicePacketSupported([0x27,2,5,1,1])'), true);
+    assert.equal(f.run('deviceUsesLiteTodo16px()'), false);
+    f.run(`holidayRequest = async () => {
+      const reply = new Uint8Array(20);
+      reply[19] = 22;
+      return reply;
+    };`);
+    await f.run('loadHolidayStatus({})');
+    assert.equal(f.run('deviceUsesLiteTodo16px()'), compact);
+    assert.equal(f.run('deviceUsesLiteTodoCalendarFont()'), false);
+    f.run(`holidayRequest = async () => {
+      const reply = new Uint8Array(20);
+      reply[19] = 54;
+      return reply;
+    };`);
+    await f.run('loadHolidayStatus({})');
+    assert.equal(f.run('deviceUsesLiteTodoCalendarFont()'), compact);
+    assert.equal(f.run('deviceSupportsLiteTodoFontUpload()'), false);
+    f.run(`let todoStatus = 118; holidayRequest = async () => {
+      const reply = new Uint8Array(20);
+      reply[19] = todoStatus;
+      return reply;
+    };`);
+    await f.run('loadHolidayStatus({})');
+    assert.equal(f.run('deviceSupportsLiteTodoFontUpload()'), compact);
+    assert.equal(f.run('deviceSupportsLiteTodoCounts()'), false);
+    f.run('todoStatus |= 128');
+    await f.run('loadHolidayStatus({})');
+    assert.equal(f.run('deviceSupportsLiteTodoCounts()'), true);
+    f.identity(identity);
+    assert.equal(f.run('deviceSupportsLiteTimedTodo()'), false);
+    assert.equal(f.run('deviceUsesLiteTodo16px()'), false);
+    assert.equal(f.run('deviceUsesLiteTodoCalendarFont()'), false);
+    assert.equal(f.run('deviceSupportsLiteTodoFontUpload()'), false);
+    assert.equal(f.run('deviceSupportsLiteTodoCounts()'), false);
+    assert.equal(f.run('devicePacketSupported([0x27,2,5,1,1])'), compact);
+  }
+});
+
+test('an oversized Lite TODO payload is reported before a write begins', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 0x1b, 0x7f]);
+  f.run('litePersonalState = async () => ({ max: 120 })');
+  await assert.rejects(f.run('litePersonalSave(5, new Uint8Array(101), ["新任务"], {})'),
+    { code: 'LITE_PERSONAL_CAPACITY' });
+  assert.deepEqual(f.writes, []);
+});
+
+test('Lite uploads the packed font atomically with TODO and reads both from the confirmed payload', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 0x1b, 0x7f]);
+  const font = require('../html/js/lite_todo_font.js');
+  f.context.window.EPDLiteTodoFont = font;
+  const glyph = { x: 0, y: 0, width: 16, height: 16, advance: 17, pixels: new Uint8Array(256).fill(1) };
+  const glyphs = new Map([46, 65, 0x6708].map(code => [code, glyph]));
+  f.context.glyphs = glyphs;
+  f.run(`bleDevice.id = 'lite-420-font'; liteTodo16px = liteTodoFontUpload = true;
+    let max = 120, crc = 0, declared = 0, data = [], committed = false, ops = [];
+    litePersonalState = async () => ({ max, length: committed ? data.length : 0, crc });
+    holidayRequest = async (op, payload, token, owner, timeout, record) => {
+      if (record !== 5) throw new Error('wrong record');
+      ops.push(op);
+      if (op === 2) {
+        const fields = new DataView(payload.buffer);
+        declared = fields.getUint16(4, true);
+        crc = fields.getUint32(6, true);
+      }
+      if (op === 3) {
+        const chunk = payload.slice(5);
+        if ((payload[0] | payload[1] << 8) !== data.length || payload[2] !== chunk.length ||
+          holidayCrc16(chunk) !== (payload[3] | payload[4] << 8)) throw new Error('invalid chunk');
+        data.push(...chunk);
+        return Uint8Array.of(0xad, 3, 5, token, 0, data.length & 255, data.length >> 8);
+      }
+      if (op === 4) {
+        if (data.length !== declared || holidayCrc32(data) !== crc) throw new Error('wrong payload');
+        committed = true;
+        const reply = new Uint8Array(13);
+        new DataView(reply.buffer).setUint32(9, crc, true);
+        return reply;
+      }
+    };`);
+  const save = 'litePersonalSave(5, new Uint8Array(101), ["月A"], {}, null, glyphs)';
+  await assert.rejects(f.run(save), { code: 'LITE_PERSONAL_CAPACITY', requiredBytes: 243 });
+  assert.equal(f.run('ops.length'), 0);
+  f.run('max = 1548;');
+  assert.equal(await f.run(save), true);
+  const bytes = await f.run('litePersonalRead(5, {}, undefined, true)');
+  assert.deepEqual(await f.run('litePersonalRead(5, {})'), new Uint8Array(101));
+  assert.deepEqual(font.unpack(bytes.subarray(103)), glyphs);
+  assert.equal(f.run('ops[0]'), 2);
+  assert.equal(f.run('ops.at(-1)'), 4);
+});
+
 test('old one-byte identity keeps compatibility; explicit zero caps and unknown product are not full', () => {
   const f=fixture();
   f.identity([0x21]);
@@ -176,6 +290,57 @@ test('Lite interval-only save commits constant mode and never touches the recove
   assert.equal(await f.run('saveBroadcastSettings()'),true);
   assert.deepEqual(JSON.parse(f.run('JSON.stringify(broadcastCalls)')),[[1,[0,0xd0,7,1,0]],[0,[]]]);
   assert.deepEqual(f.writes,[]);
+});
+
+test('only a Lite that reports idle settings can save a custom duration or stay connected', async () => {
+  for (const identity of [[0x21, 1, 3, 0x7e], [0x21, 1, 0x1b, 0x7f]]) {
+    const f = fixture();
+    f.identity(identity);
+    const packet = '[0x27,0,7,1,1]';
+    assert.equal(f.element('liteIdleSettings').hidden, true);
+    assert.equal(f.run(`devicePacketSupported(${packet})`), false);
+    assert.match(f.run('liteIdleDescription()'), /120 秒/);
+    f.run(`holidayRequest = async () => {
+        const reply = new Uint8Array(20); reply[19] = 8; return reply;
+      };
+      let savedTimeout = 420, rejectSave = false;
+      epdCharacteristic.writeValueWithResponse = async request => {
+        capture(request);
+        if (request[1] === 1 && !rejectSave) savedTimeout = request[5] | request[6] << 8;
+        const result = rejectSave ? [0xad, request[1], request[2], request[4], 3]
+          : [0xad, request[1], request[2], request[4], 0, savedTimeout & 255, savedTimeout >> 8];
+        handleNotify(new DataView(Uint8Array.from(result).buffer));
+      };`);
+    await f.run('loadHolidayStatus({})');
+    await f.run(`runDeviceOperation('read', async owner => applyLiteIdleTimeout(await requestLiteIdleTimeout(0, [], owner)))`);
+    assert.equal(f.run(`devicePacketSupported(${packet})`), true);
+    assert.equal(f.element('liteIdleSettings').hidden, false);
+    assert.equal(f.element('liteIdleMode').value, 'custom');
+    assert.equal(f.element('liteIdleSeconds').value, '420');
+
+    f.element('liteIdleSeconds').value = '0';
+    assert.equal(await f.run('saveLiteIdleTimeout()'), false);
+    assert.match(f.element('liteIdleState').textContent, /整数时长/);
+    assert.equal(f.writes.length, 1);
+    f.element('liteIdleSeconds').value = '901';
+    assert.equal(await f.run('saveLiteIdleTimeout()'), true);
+    assert.deepEqual(f.writes.at(-1), [0x27, 1, 7, 1, 2, 0x85, 3]);
+    assert.match(f.element('status').innerHTML, /901 秒/);
+
+    f.element('liteIdleMode').value = '0';
+    f.run('updateLiteIdleControls(); rejectSave = true;');
+    assert.equal(f.element('liteIdleCustomField').hidden, true);
+    assert.equal(await f.run('saveLiteIdleTimeout()'), false);
+    assert.equal(f.run('liteIdleTimeout'), 901);
+    f.run('rejectSave = false');
+    assert.equal(await f.run('saveLiteIdleTimeout()'), true);
+    assert.deepEqual(f.writes.at(-1).slice(5), [0, 0]);
+    assert.match(f.element('status').innerHTML, /一直连接/);
+
+    f.run('disconnect()');
+    assert.equal(f.element('liteIdleSettings').hidden, true);
+    assert.equal(f.run(`devicePacketSupported(${packet})`), false);
+  }
 });
 
 test('lite rejects unsupported direct mode, config, time, resource and raw writes before GATT', async () => {

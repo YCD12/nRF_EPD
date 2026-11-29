@@ -92,6 +92,9 @@
 #include "lite_holiday_transfer.h"
 #include "epd_ext_protocol.h"
 #endif
+#if EPD_FEATURE_LITE_TODO
+#include "lite_personal.h"
+#endif
 
 #define LOW_BATTERY_POLL_INTERVAL_S 10  // 低电量模式电压轮询周期(秒)
 #define EPD_ANNOTATIONS_RX_TIMEOUT_S 10U
@@ -526,6 +529,7 @@ static bool epd_resource_idle(const ble_epd_t *p_epd)
 void ble_epd_idle_process(ble_epd_t *p_epd)
 {
     uint32_t now = app_uptime_seconds();
+    uint16_t timeout = lite_idle_timeout_seconds();
     CRITICAL_REGION_ENTER();
     if (p_epd->conn_handle != BLE_CONN_HANDLE_INVALID &&
         !p_epd->disconnect_pending && !p_epd->idle_disconnect_requested &&
@@ -542,8 +546,7 @@ void ble_epd_idle_process(ble_epd_t *p_epd)
         if (busy || p_epd->connection_was_busy) {
             p_epd->connection_last_activity = now;
             p_epd->connection_was_busy = busy;
-        } else if ((uint32_t)(now - p_epd->connection_last_activity) >=
-                   EPD_CONNECTION_IDLE_TIMEOUT_S) {
+        } else if (timeout && (uint32_t)(now - p_epd->connection_last_activity) >= timeout) {
             uint32_t result = sd_ble_gap_disconnect(p_epd->conn_handle,
                 BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
             p_epd->idle_disconnect_requested = result == NRF_SUCCESS ||
@@ -641,6 +644,27 @@ bool ble_epd_take_offline_request(ble_epd_t *p_epd)
     return true;
 }
 
+#if EPD_FEATURE_LITE_TODO
+bool ble_epd_lite_todo_check_ready(const ble_epd_t *p_epd)
+{
+    return p_epd->lite_todo_check_pending && !p_epd->is_refreshing &&
+        !lite_store_busy() && !lite_holiday_transfer_busy();
+}
+
+static void epd_lite_todo_process(ble_epd_t *p_epd)
+{
+    if (!ble_epd_lite_todo_check_ready(p_epd)) return;
+    p_epd->lite_todo_check_pending = false;
+    if (p_epd->config.display_mode != MODE_TODO || p_epd->display_queue.pending ||
+        p_epd->low_battery_screen_active || p_epd->transfer_ctx.transfer_active ||
+        !lite_time_valid() || epd_display_retry_waiting()) return;
+
+    uint32_t now = timestamp();
+    if (lite_personal_todo_selection(now, true) != p_epd->lite_todo_rendered)
+        epd_display_request(p_epd, now);
+}
+#endif
+
 /* The GNU release check follows the worker call from main without DWARF. */
 #if defined(__GNUC__)
 __attribute__((noinline))
@@ -667,6 +691,9 @@ void ble_epd_process(ble_epd_t* p_epd) {
         calendar_annotations_store_process();
     }
     epd_control_notifications_process(p_epd);
+#if EPD_FEATURE_LITE_TODO
+    epd_lite_todo_process(p_epd);
+#endif
     epd_bulk_reply_process(p_epd);
     epd_record_ack_process(p_epd);
     epd_config_readback_process(p_epd);
@@ -699,12 +726,13 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
         if (!p_epd->is_notification_enabled) return;
         if (length >= 5U && (p_data[2] == EPD_EXT_RECORD_HOLIDAY ||
             p_data[2] == EPD_EXT_RECORD_CALENDAR ||
-            (EPD_FEATURE_LITE_PERSONAL && (p_data[2] == EPD_EXT_RECORD_ANNOTATIONS ||
-                                          p_data[2] == EPD_EXT_RECORD_TODO)))) {
+            (EPD_FEATURE_LITE_PERSONAL && p_data[2] == EPD_EXT_RECORD_ANNOTATIONS) ||
+            (EPD_FEATURE_LITE_TODO && p_data[2] == EPD_EXT_RECORD_TODO))) {
             lite_holiday_receive(p_data, length, p_epd->connection_generation);
             return;
         }
-        if (length >= 5U && p_data[2] == EPD_EXT_RECORD_BROADCAST) {
+        if (length >= 5U && (p_data[2] == EPD_EXT_RECORD_BROADCAST ||
+                            p_data[2] == EPD_EXT_RECORD_IDLE_TIMEOUT)) {
             lite_broadcast_request(p_data, length, p_epd->connection_generation);
             return;
         }
@@ -1119,8 +1147,13 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
     /* Explicit boot/user refreshes may show the missing-resource fallback.
      * Periodic work must wait for a successful activation: retrying an erased
      * font/layout cannot repair it and can starve BLE recovery commands. */
-    if ((!force_update && !epd_resources_ready()) || p_epd->transfer_ctx.transfer_active ||
-        (p_epd->is_refreshing && !force_update)) return;
+    if ((!force_update && !epd_resources_ready()) || p_epd->transfer_ctx.transfer_active) return;
+    if (p_epd->is_refreshing && !force_update) {
+#if EPD_FEATURE_LITE_TODO
+        if (p_epd->config.display_mode == MODE_TODO) p_epd->lite_todo_check_pending = true;
+#endif
+        return;
+    }
 
     // ========================================================================
     // 跨天判定链 (Cross-day detection)
@@ -1144,7 +1177,10 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
         day_rolled_over = true;
     }
 
-    if (day_rolled_over) epd_display_retry_reset();
+    /* Lite's fullscreen TODO has no daily canvas change. Keep a failed frame
+     * pending even when its phases still match the last successful frame. */
+    if (day_rolled_over && !(EPD_FEATURE_LITE_TODO && p_epd->config.display_mode == MODE_TODO))
+        epd_display_retry_reset();
     if (!force_update && epd_display_retry_waiting())
         return;
 
@@ -1156,6 +1192,13 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
     if (epd_display_retry_scheduled() &&
         (!epd_is_todo_mode((display_mode_t)p_epd->config.display_mode) || todo_items_ready()))
         force_update = true;
+#if EPD_FEATURE_LITE_TODO
+    if (p_epd->config.display_mode == MODE_TODO && !force_update) {
+        /* The 10 s tick cannot read the store while main compacts its pages. */
+        p_epd->lite_todo_check_pending = true;
+        return;
+    }
+#endif
     if (p_epd->config.display_mode == MODE_CALENDAR &&
         p_epd->last_full_clear / 86400U != current_day) {
         force_update = true;

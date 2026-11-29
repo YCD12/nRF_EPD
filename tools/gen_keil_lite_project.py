@@ -63,6 +63,7 @@ LITE_ADD_SOURCES = (
     ('GUI', 'calendar_annotations_lite.c', r'..\GUI\calendar_annotations_lite.c'),
     ('EPD', 'lite_broadcast.c', r'..\EPD\app\lite_broadcast.c'),
     ('EPD', 'lite_time.c', r'..\EPD\app\lite_time.c'),
+    ('EPD', 'lite_personal.c', r'..\EPD\app\lite_personal.c'),
     ('EPD', 'EPD_config_lite.c', r'..\EPD\board\EPD_config_lite.c'),
     ('EPD', 'lite_store.c', r'..\EPD\storage\lite_store.c'),
     ('EPD', 'lite_nvm.c', r'..\EPD\storage\lite_nvm.c'),

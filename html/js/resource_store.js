@@ -47,6 +47,7 @@
     return { code: reply[3], abi: reply[5], active: reply[6], entered: !!reply[7],
       hotReload: !!(reply[4] & 2), offline: !!(reply[4] & 4),
       largePackets: !!(reply[4] & 8), verify: !!(reply[4] & 16), buffered: !!(reply[4] & 32), erase: !!(reply[4] & 64),
+      todoCounts: !!(reply[4] & 128),
       received: u32(reply, 8), capacity: u32(reply, 12) };
   }
   function validateTarget(pack, partitions) {

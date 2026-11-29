@@ -188,7 +188,7 @@
                     right: Math.max(box.right, right), bottom: Math.max(box.bottom, bottom) }
                     : { left, top, right, bottom };
             }
-            return { ...(box || { left: 0, top: 0, right: 0, bottom: 0 }), complete };
+            return { ...(box || { left: 0, top: 0, right: 0, bottom: 0 }), complete, advance: x };
         }
         function text(str, x, y) { for (const char of str) {
             const g = glyph(char), m = metrics();
@@ -249,7 +249,18 @@
             case 'todo_daily': return String(chosen.daily);
             default: return '';
         } }
-        function rich(c) { const chunks = []; let role = 0, color = c.foreground; for (const part of c.text[0].split(/(\{[^{}]+\})/)) {
+        function rich(c) {
+            let source = c.text[0];
+            if (runtime.todoCounts && c.id === 48 && [4, 5].includes(runtime.mode ?? 4) && (source === 'T O D O' || source === 'TODO')) {
+                const items = todo.items || [];
+                const title = `TODO ${items.filter(item => !item.completed).length}/${items.length}`;
+                slot = c.fonts[0];
+                const box = textBounds(title), space = c.width - box.advance;
+                const left = c.align === 1 ? trunc(space / 2) : c.align === 2 ? space : 0;
+                if (box.complete && space >= 0 && left + box.left >= 0 && left + box.right <= c.width &&
+                    c.style.baseline + box.top >= 0 && c.style.baseline + box.bottom <= c.height) source = title;
+            }
+            const chunks = []; let role = 0, color = c.foreground; for (const part of source.split(/(\{[^{}]+\})/)) {
             if (/^\{f[0-2]\}$/.test(part))
                 role = Number(part[2]);
             else if (/^\{c[0-2]\}$/.test(part))
@@ -504,63 +515,125 @@
         image.data[at + 2] = color === 1 ? 255 : 0;
         image.data[at + 3] = 255;
     } ctx.putImageData(image, 0, 0); return pixels; }
-    function drawLiteTodo(canvas, font, items, limit, bitmaps) {
+    function drawLiteTodo(canvas, font, items, limit, bitmaps, width = 400, height = 300, large = false, calendarFont = null,
+                          uploadedGlyphs = null, title = 'TODO') {
         const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('浏览器无法绘制 4.2 寸预览');
-        canvas.width = 400;
-        canvas.height = 300;
+        if (!ctx) throw new Error('浏览器无法绘制 Lite 预览');
+        canvas.width = width;
+        canvas.height = height;
         ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, 400, 300);
+        ctx.fillRect(0, 0, width, height);
         ctx.fillStyle = '#000';
-        ctx.fillRect(0, 0, 400, 26);
-        const glyphs = fontMaps([font])[0];
+        ctx.fillRect(0, 0, width, 26);
+        const [glyphs, calendarGlyphs] = fontMaps([font, calendarFont]);
+        const unscaled = coordinate => coordinate;
+        const scale = large ? coordinate => Math.round(4 * coordinate / 3) : unscaled;
+        const textWidth = width - 32, lineStep = large ? 17 : 16;
+        const markerSize = large ? 8 : 6, strikeOffset = large ? 7 : 5;
 
-        function putAscii(glyph, x, baseline) {
-            const top = baseline - glyph.y - glyph.height;
+        function putPixel(x, baseline, col, row, transform = scale) {
+            const left = transform(col), top = transform(row);
+            ctx.fillRect(x + left, baseline + top, transform(col + 1) - left, transform(row + 1) - top);
+        }
+
+        function putFontGlyph(glyph, x, baseline, transform = scale) {
+            const top = -glyph.y - glyph.height;
             for (let y = 0; y < glyph.height; ++y) {
                 for (let col = 0; col < glyph.width; ++col) {
-                    if (glyph.pixels[y * glyph.width + col]) ctx.fillRect(x + glyph.x + col, top + y, 1, 1);
+                    if (glyph.pixels[y * glyph.width + col]) putPixel(x, baseline, glyph.x + col, top + y, transform);
                 }
             }
         }
 
-        function putHeader(text, x, y) {
+        function putAsciiText(text, x, y) {
             for (const char of text) {
                 const glyph = glyphs.get(char.codePointAt(0));
                 if (!glyph) continue;
-                putAscii(glyph, x, y);
-                x += glyph.advance;
+                putFontGlyph(glyph, x, y);
+                x += scale(glyph.advance);
+            }
+        }
+
+        function glyphAdvance(code) {
+            if (uploadedGlyphs) return uploadedGlyphs.get(code)?.advance ?? 0;
+            const calendarGlyph = calendarGlyphs?.get(code);
+            if (calendarGlyph) return calendarGlyph.advance;
+            if (code >= 127) return large ? 17 : 13;
+            const glyph = glyphs.get(code);
+            if (!glyph) return 0;
+            return !large && glyph.width ? glyph.x + glyph.width : scale(glyph.advance);
+        }
+
+        function putGlyph(code, x, baseline) {
+            if (uploadedGlyphs) {
+                const glyph = uploadedGlyphs.get(code);
+                if (glyph) putFontGlyph({ ...glyph, y: 13 - glyph.height - glyph.y }, x, baseline, unscaled);
+                return;
+            }
+            const calendarGlyph = calendarGlyphs?.get(code);
+            if (calendarGlyph) {
+                putFontGlyph(calendarGlyph, x, baseline + Number(code >= 127), unscaled);
+                return;
+            }
+            const glyph = code < 127 ? glyphs.get(code) : null;
+            if (glyph) putFontGlyph(glyph, x, baseline);
+            const bitmap = bitmaps.get(code);
+            if (!bitmap) return;
+            for (let pixel = 0; pixel < 144; ++pixel) {
+                if (bitmap[pixel >> 3] & (128 >> (pixel & 7)))
+                    putPixel(x, baseline, pixel % 12, Math.floor(pixel / 12) - 10);
             }
         }
 
         ctx.fillStyle = '#fff';
-        putHeader('TODO', 10, 17);
+        putAsciiText(title, 10, large ? 19 : 17);
         ctx.fillStyle = '#000';
-        if (!items.length) putHeader('NO TASKS', 172, 151);
+        if (!items.length) {
+            const label = 'NO TASKS';
+            const labelWidth = large ? scale([...label].reduce((sum, char, index) => {
+                const glyph = glyphs.get(char.codePointAt(0));
+                return sum + (index === label.length - 1 && glyph.width ? glyph.x + glyph.width : glyph.advance);
+            }, 0)) : 56;
+            putAsciiText(label, Math.floor((width - labelWidth) / 2), Math.floor(height / 2) + (large ? 3 : 1));
+        }
+        const rowHeight = Math.floor((height - 36) / limit);
+        const maxLines = large ? 1 + Math.floor((rowHeight - 16) / lineStep) : 2;
+        const dotsWidth = 3 * glyphAdvance(46);
         items.forEach((item, index) => {
-            let baseline = 42 + index * Math.floor(264 / limit), used = 0, wrapped = false;
-            ctx.fillRect(8, baseline - 8, 6, 6);
-            for (const char of item.text) {
-                const code = char.codePointAt(0);
-                const glyph = code < 127 ? glyphs.get(code) : null;
-                let advance = code >= 127 ? 13 : (glyph?.advance || 0);
-                if (glyph?.width) advance = glyph.x + glyph.width;
-                if (used + advance > 368) {
-                    if (wrapped) break;
-                    baseline += 16;
-                    used = 0;
-                    wrapped = true;
+            let baseline = (large ? 45 : 42) + index * rowHeight;
+            const mark = baseline - (large ? 10 : 8);
+            const active = item.phase === 'active', expired = item.phase === 'expired';
+            ctx.fillStyle = active ? '#f00' : '#000';
+            ctx.fillRect(8, mark, markerSize, markerSize);
+            if (active || expired || item.phase === 'upcoming') {
+                const border = active ? 2 : 1;
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(8 + border, mark + border, markerSize - 2 * border, markerSize - 2 * border);
+            }
+            ctx.fillStyle = '#000';
+            if (expired) ctx.fillRect(9, mark + 3, markerSize - 2, 1);
+            const codes = Array.from(item.text, char => char.codePointAt(0));
+            const advances = codes.map(glyphAdvance);
+            let start = 0;
+            for (let lines = maxLines; lines > 0 && start < codes.length; --lines, baseline += lineStep) {
+                let used = 0, fitted = start, withDots = start;
+                for (; fitted < codes.length && used + advances[fitted] <= textWidth; ++fitted) {
+                    used += advances[fitted];
+                    if (used + dotsWidth <= textWidth) withDots = fitted + 1;
                 }
-                const x = 22 + used;
-                if (glyph) putAscii(glyph, x, baseline);
-                const bitmap = bitmaps.get(code);
-                if (bitmap) {
-                    for (let pixel = 0; pixel < 144; ++pixel) {
-                        if (bitmap[pixel >> 3] & (128 >> (pixel & 7)))
-                            ctx.fillRect(x + pixel % 12, baseline - 10 + Math.floor(pixel / 12), 1, 1);
-                    }
+                const ellipsis = large && lines === 1 && fitted < codes.length;
+                used = 0;
+                for (let col = start; col < (ellipsis ? withDots : fitted); ++col) {
+                    putGlyph(codes[col], 22 + used, baseline);
+                    used += advances[col];
                 }
-                used += advance;
+                if (ellipsis) {
+                    const dotAdvance = dotsWidth / 3;
+                    for (let dot = 0; dot < 3; ++dot) putGlyph(46, 22 + used + dot * dotAdvance, baseline);
+                    used += dotsWidth;
+                }
+                if (expired && used) ctx.fillRect(22, baseline - strikeOffset, used, 1);
+                start = fitted;
             }
         });
     }

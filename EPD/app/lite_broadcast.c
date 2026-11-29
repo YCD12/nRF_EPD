@@ -8,10 +8,11 @@
 
 /* interval is in 0.625 ms units; schema/flags complete the five-byte record. */
 static uint8_t saved[5], applied[5], candidate[5], request[10], reply[20];
+static uint16_t idle_timeout;
 static volatile uint8_t request_length;
-static uint8_t reply_length, operation, token;
+static uint8_t reply_length, operation, token, record, write_type;
 static uint32_t request_generation, reply_generation, revision, crc;
-static bool writing, reply_allowed;
+static bool reply_allowed;
 
 static bool valid(const uint8_t *data)
 {
@@ -47,12 +48,18 @@ void lite_broadcast_init(void)
         revision = crc = 0U;
     }
     memcpy(applied, saved, sizeof(saved));
-    request_length = reply_length = 0U;
-    writing = reply_allowed = false;
+    uint8_t idle[4];
+    idle_timeout = EPD_IDLE_TIMEOUT_DEFAULT_S;
+    if (lite_store_read(LITE_IDLE_CONFIG_TYPE, idle, sizeof(idle), &length, NULL, NULL) &&
+        length == sizeof(idle) && idle[0] == 'I' && idle[1] == 'D')
+        idle_timeout = resource_decode_u16(idle + 2);
+    request_length = reply_length = write_type = 0U;
+    reply_allowed = false;
 }
 
 bool lite_broadcast_on_demand(void) { return EPD_FEATURE_ON_DEMAND_WAKEUP && saved[0] == 1U; }
 uint16_t lite_broadcast_interval(void) { return (uint16_t)saved[1] | ((uint16_t)saved[2] << 8); }
+uint16_t lite_idle_timeout_seconds(void) { return idle_timeout; }
 void lite_broadcast_applied(bool on_demand)
 {
     memcpy(applied, saved, sizeof(saved));
@@ -82,11 +89,15 @@ static void respond(uint8_t result)
     if (reply_allowed) {
         reply[0] = EPD_RSP_EXT;
         reply[1] = operation;
-        reply[2] = EPD_EXT_RECORD_BROADCAST;
+        reply[2] = record;
         reply[3] = token;
         reply[4] = result;
         reply_length = 5U;
-        if (result == RS_OK && operation == EPD_EXT_OP_GET) {
+        if (result == RS_OK && record == EPD_EXT_RECORD_IDLE_TIMEOUT) {
+            reply[5] = (uint8_t)idle_timeout;
+            reply[6] = (uint8_t)(idle_timeout >> 8);
+            reply_length = 7U;
+        } else if (result == RS_OK && operation == EPD_EXT_OP_GET) {
             memcpy(reply + 5, saved, 5);
             memcpy(reply + 10, applied, 5);
             reply[15] = memcmp(saved, applied, 5) != 0;
@@ -103,15 +114,19 @@ static void respond(uint8_t result)
 
 void lite_broadcast_process(const epd_config_t *config)
 {
-    if (writing) {
+    if (write_type) {
         bool ok;
         uint32_t completed_revision, completed_crc;
-        if (!lite_nvm_take(2, &ok, &completed_revision, &completed_crc)) return;
-        writing = false;
+        if (!lite_nvm_take(write_type, &ok, &completed_revision, &completed_crc)) return;
         if (ok) {
-            memcpy(saved, candidate, sizeof(saved));
-            revision=completed_revision; crc=completed_crc;
+            if (write_type == LITE_IDLE_CONFIG_TYPE) {
+                idle_timeout = resource_decode_u16(candidate + 2);
+            } else {
+                memcpy(saved, candidate, sizeof(saved));
+                revision=completed_revision; crc=completed_crc;
+            }
         }
+        write_type = 0U;
         respond(ok ? RS_OK : RS_IO);
     }
     uint8_t data[10], length = 0U;
@@ -126,25 +141,31 @@ void lite_broadcast_process(const epd_config_t *config)
     CRITICAL_REGION_EXIT();
     if (!length) return;
     operation = data[1];
+    record = data[2];
     token = data[4];
     if (data[3] != 1U || token == 0U) { respond(RS_INVALID); return; }
     if (operation == EPD_EXT_OP_GET && length == 5U) { respond(RS_OK); return; }
-    if (operation != EPD_EXT_OP_SET || length != 10U || !valid(data + 5)) {
-        respond(RS_INVALID);
-        return;
+    if (operation != EPD_EXT_OP_SET) { respond(RS_INVALID); return; }
+
+    uint8_t type = 2U, size = sizeof(candidate);
+    if (record == EPD_EXT_RECORD_IDLE_TIMEOUT) {
+        if (length != 7U) { respond(RS_INVALID); return; }
+        if (resource_decode_u16(data + 5) == idle_timeout) { respond(RS_OK); return; }
+        candidate[0] = 'I'; candidate[1] = 'D';
+        candidate[2] = data[5]; candidate[3] = data[6];
+        type = LITE_IDLE_CONFIG_TYPE;
+        size = 4U;
+    } else {
+        if (length != 10U || !valid(data + 5)) { respond(RS_INVALID); return; }
+        if (data[5] && !EPD_FEATURE_ON_DEMAND_WAKEUP) { respond(RS_INCOMPATIBLE); return; }
+        if (data[5] && (!lite_broadcast_wakeup_valid(config) || !epd_config_is_saved(config))) {
+            respond(RS_INVALID); return;
+        }
+        memcpy(candidate, data + 5, sizeof(candidate));
+        if (revision && memcmp(saved, candidate, sizeof(saved)) == 0) { respond(RS_OK); return; }
     }
-    if (data[5] && !EPD_FEATURE_ON_DEMAND_WAKEUP) {
-        respond(RS_INCOMPATIBLE);
-        return;
-    }
-    if (data[5] && (!lite_broadcast_wakeup_valid(config) || !epd_config_is_saved(config))) {
-        respond(RS_INVALID);
-        return;
-    }
-    memcpy(candidate, data + 5, sizeof(candidate));
-    if (revision && memcmp(saved, candidate, sizeof(saved)) == 0) { respond(RS_OK); return; }
-    if (!lite_nvm_submit(2, candidate, sizeof(candidate))) { respond(RS_BUSY); return; }
-    writing = true;
+    if (!lite_nvm_submit(type, candidate, size)) { respond(RS_BUSY); return; }
+    write_type = type;
 }
 
 const uint8_t *lite_broadcast_response(uint16_t *length, uint32_t *generation)
@@ -154,4 +175,4 @@ const uint8_t *lite_broadcast_response(uint16_t *length, uint32_t *generation)
     return reply;
 }
 void lite_broadcast_response_sent(void) { reply_length = 0U; }
-bool lite_broadcast_busy(void) { return request_length || writing || reply_length; }
+bool lite_broadcast_busy(void) { return request_length || write_type || reply_length; }

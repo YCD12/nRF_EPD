@@ -72,6 +72,26 @@ class IrqHandlerCheckTests(unittest.TestCase):
     def test_strong_handlers_pass(self):
         self.assertEqual(checker.verify(STRONG_IMAGE, forced=checker.FORCED_HANDLERS), [])
 
+    def test_vector_words_must_point_to_the_strong_thumb_handlers(self):
+        symbols = checker.parse_symbols(STRONG_IMAGE)
+        address = 0x19000
+        words = [0] * 40
+        for handler, irq in checker.IRQ_NUMBERS.items():
+            words[16 + irq] = symbols[handler][1] | 1
+
+        def dump():
+            return '\n'.join(f' {address + index*4:x} ' + ' '.join(
+                word.to_bytes(4, 'little').hex() for word in words[index:index+4]) + '  ................'
+                for index in range(16, len(words), 4))
+
+        self.assertEqual(checker.verify_vectors(dump(), address, symbols), [])
+        words[16 + checker.IRQ_NUMBERS['SWI2_IRQHandler']] &= ~1
+        words[16 + checker.IRQ_NUMBERS['WDT_IRQHandler']] = symbols['Default_Handler'][1] | 1
+        errors = checker.verify_vectors(dump(), address, symbols)
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(any(error.startswith('SWI2_IRQHandler:') for error in errors))
+        self.assertTrue(any(error.startswith('WDT_IRQHandler:') for error in errors))
+
     def test_weak_aliases_are_rejected(self):
         errors = checker.verify(BROKEN_IMAGE, forced=checker.FORCED_HANDLERS)
         for name in checker.FORCED_HANDLERS:

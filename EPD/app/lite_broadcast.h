@@ -8,6 +8,8 @@ bool lite_broadcast_wakeup_valid(const epd_config_t *config);
 /* Product type 3 only; existing Full/Lite always keep advertising available. */
 bool lite_broadcast_on_demand(void);
 uint16_t lite_broadcast_interval(void);
+/* Business-idle seconds. Zero leaves the connection open while idle. */
+uint16_t lite_idle_timeout_seconds(void);
 void lite_broadcast_applied(bool on_demand);
 void lite_broadcast_request(const uint8_t *data, uint16_t length, uint32_t generation);
 /* Disconnect/CCCD disable discards transport state; accepted NVM still drains. */

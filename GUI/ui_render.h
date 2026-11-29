@@ -341,6 +341,27 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
         s_render_valid = false;
         return;
     }
+#if EPD_FEATURE_TODO
+    /* The installed default title already has room for both counts. Keep
+     * custom labels and titles whose fonts or geometry cannot fit the ratio. */
+    if (c->id == UI_COMP_TODO_TITLE && (data->mode == MODE_TODO || data->mode == MODE_TODO_CALENDAR) &&
+        todo_items_ready() && (!strcmp(source, "T O D O") || !strcmp(source, "TODO"))) {
+        memcpy(value, "TODO ", 5);
+        size_t used = 5 + gui_format_int(value + 5, sizeof(value) - 5, todo_items_remaining_count(), 1);
+        value[used++] = '/';
+        used += gui_format_int(value + used, sizeof(value) - used, todo_items_count(), 1);
+        gui_set_font(gfx, (gui_font_id_t)c->font_primary);
+        int16_t advance;
+        todo_text_extent(gfx, value, NULL, &advance);
+        gfx_text_bounds_t bounds;
+        if (advance <= c->w && GFX_getUTF8Bounds(gfx, value, &bounds)) {
+            int16_t left = c->align == 1 ? (c->w - advance) / 2 : c->align == 2 ? c->w - advance : 0;
+            if (left + bounds.left >= 0 && left + bounds.right <= c->w &&
+                style[UI_TEXT_BASELINE] + bounds.top >= 0 && style[UI_TEXT_BASELINE] + bounds.bottom <= c->h)
+                memcpy(source, value, used + 1);
+        }
+    }
+#endif
 #if EPD_IS_LITE
     /* Hide the entire dependent label, including literal suffixes such as
      * year/zodiac, rather than formatting year zero or a misleading placeholder. */
@@ -525,9 +546,9 @@ static void DrawCalendar420(Adafruit_GFX *gfx, const tm_t *tm, const struct Luna
 
 static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lunar_Date *lunar,
                               const gui_data_t *data) {
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_TODO
     if (data->mode == MODE_TODO) {
-        lite_personal_draw_todo(gfx);
+        lite_personal_draw_todo(gfx, data->timestamp, lite_time_valid());
         return;
     }
 #endif

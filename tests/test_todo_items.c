@@ -143,6 +143,7 @@ static void test_selection_and_expiry(void)
     set_item(7U, 100U, 300U, 400U, 0U, "future");
     set_item(8U, 8U, 0U, 0U, TODO_ITEM_PERMANENT, "always");
     assert(todo_items_init() && todo_items_count() == 9U);
+    assert(todo_items_remaining_count() == 7U);
     s = select_at(0U);
     assert(s.count == 3U && s.active_count == 3U && s.queued_count == 0U);
     assert(s.id[0] == 8U && s.id[1] == 9U && s.id[2] == 99U);
@@ -163,6 +164,7 @@ static void test_selection_and_expiry(void)
     assert(s.count == 2U && s.active_count == 2U);
     s = select_at(UINT32_MAX);
     assert(s.count == 2U);
+    assert(todo_items_remaining_count() == 7U && todo_items_count() == 9U);
     memset(&item, 0xA5, sizeof(item));
     assert(!todo_items_read(9U, &item) && item.id == 0U && item.text[0] == '\0');
 }
