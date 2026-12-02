@@ -36,7 +36,6 @@ Usage:
 """
 import argparse
 import base64
-import hashlib
 import importlib.util
 import json
 from dataclasses import dataclass, field
@@ -53,7 +52,7 @@ SOURCE_NAME = 'builtin_calendar_resources.c'
 HEADER_PATH = GUI_DIR / HEADER_NAME
 SOURCE_PATH = GUI_DIR / SOURCE_NAME
 
-GENERATOR_VERSION = '1.2.0'
+GENERATOR_VERSION = '1.3.0'
 GENERATED_FORMAT_VERSION = 1
 GENERATOR_COMMAND = 'python tools/embed_calendar_resources.py'
 
@@ -162,55 +161,6 @@ class GeneratedResources:
     ui_data: bytes
     components: list = field(default_factory=list)
     metadata: dict = field(default_factory=dict)
-
-
-# ---------------------------------------------------------------------------
-# Input hashing / provenance
-# ---------------------------------------------------------------------------
-
-# Text inputs are hashed in canonical LF form so the provenance digest does not
-# depend on the checkout's line-ending settings (core.autocrlf, .gitattributes).
-# Binary tables are hashed byte-for-byte.
-_TEXT_INPUT_SUFFIXES = frozenset({'.json', '.py'})
-
-
-def _input_entries(layout_path=UI_LAYOUT_PATH, calendar_data=None):
-    entries = [
-        ('ui-schema', UI_SCHEMA_PATH),
-        ('ui-layout', layout_path),
-        ('web-default-project', DEFAULT_PROJECT_PATH),
-    ]
-    for section, filename in CAL1_SOURCE_FILES:
-        entries.append((f'cal1-{section}', CALENDAR_DIR / filename))
-    entries.append(('codec-resource-pack', RESOURCE_PACK_PATH))
-    entries.append(('codec-ui-resource', UI_CODEC_PATH))
-    if calendar_data is not None:
-        entries.append(('calendar-data', calendar_data))
-    data = []
-    for label, path in entries:
-        try:
-            payload = Path(path).read_bytes()
-        except OSError as error:
-            raise ValueError(f'cannot read input {label} ({path}): {error}') from error
-        if Path(path).suffix.lower() in _TEXT_INPUT_SUFFIXES:
-            payload = payload.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
-        data.append((label, payload))
-    return data
-
-
-def input_sha256(layout_path=UI_LAYOUT_PATH, calendar_data=None):
-    """SHA-256 over every data/codec input used by the generated artifacts.
-
-    Text inputs are canonicalized to LF first, so the digest is stable across
-    Windows and Linux checkouts; binary tables are hashed byte-for-byte.
-    """
-    calendar_data = _resolve_calendar_data(calendar_data)
-    digest = hashlib.sha256()
-    for label, payload in _input_entries(layout_path, calendar_data):
-        digest.update(label.encode('ascii'))
-        digest.update(b'\0')
-        digest.update(hashlib.sha256(payload).digest())
-    return digest.hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -547,7 +497,7 @@ def _provenance_lines(metadata):
     cal1 = metadata['cal1']
     ui = metadata['ui']
     lines = [
-        ' * Data sources (input SHA-256 covers every file below):',
+        ' * Data sources:',
         ' *   resources/ui-schema.json          (UIR2 styles/tokens)',
         ' *   resources/ui-layout.json          (filtered by modes & 1, calendar mode)',
         ' *   tools/dist/                      (11 CAL1 text/festival .bin files)',
@@ -561,13 +511,11 @@ def _provenance_lines(metadata):
         ' *',
         f' * Generator version : {metadata["generator_version"]}',
         f' * Output format     : {metadata["format_version"]} (generated data layout)',
-        f' * Input SHA-256     : {metadata["input_sha256"]}',
         f' * CAL1              : {cal1["bytes"]} B, format {cal1["version"]}, '
         f'years {cal1["year_min"]}..{cal1["year_max"]}, holiday year '
-        f'{cal1["holiday_year"]}, SHA-256 {cal1["sha256"]}',
+        f'{cal1["holiday_year"]}',
         f' * UI table          : {ui["component_count"]} components '
-        f'(ids {_component_ids_from_metadata(ui)}), data {ui["data_bytes"]} B, '
-        f'SHA-256 {ui["sha256"]}',
+        f'(ids {_component_ids_from_metadata(ui)}), data {ui["data_bytes"]} B',
         f' * Read-only payload : {metadata["payload_bytes"]} B',
     ]
     return lines
@@ -598,7 +546,6 @@ def render_header(metadata):
              '#define BUILTIN_CALENDAR_GENERATOR_VERSION "'
              + metadata['generator_version'] + '"',
              f'#define BUILTIN_CALENDAR_FORMAT_VERSION {metadata["format_version"]}U',
-             f'#define BUILTIN_CALENDAR_INPUT_SHA256 "{metadata["input_sha256"]}"',
              '',
              f'#define BUILTIN_CALENDAR_CAL1_MAGIC {cal1["magic"]:#010x}UL',
              f'#define BUILTIN_CALENDAR_CAL1_FORMAT_VERSION {cal1["version"]}U',
@@ -606,12 +553,10 @@ def render_header(metadata):
              f'#define BUILTIN_CALENDAR_YEAR_MIN {cal1["year_min"]}U',
              f'#define BUILTIN_CALENDAR_YEAR_MAX {cal1["year_max"]}U',
              f'#define BUILTIN_CALENDAR_HOLIDAY_YEAR {cal1["holiday_year"]}U',
-             f'#define BUILTIN_CALENDAR_CAL1_SHA256 "{cal1["sha256"]}"',
              '',
              f'#define BUILTIN_CALENDAR_COMPONENT_COUNT {ui["component_count"]}U',
              f'#define BUILTIN_CALENDAR_UI_DATA_BYTES {ui["data_bytes"]}U',
              f'#define BUILTIN_CALENDAR_COMPONENT_IDS "{_component_ids_from_metadata(ui)}"',
-             f'#define BUILTIN_CALENDAR_UI_SHA256 "{ui["sha256"]}"',
              '/* Binding cases derive from the fixed templates; regenerate after layout edits. */',
              f'#define BUILTIN_CALENDAR_TOKEN_MASK 0x{ui["token_mask"]:08X}UL',
              '',
@@ -658,7 +603,6 @@ def render_source(metadata, cal1_blob, ui_data, components):
     lines = ['/* Generated by tools/embed_calendar_resources.py; do not edit. */',
              '/*',
              f' * Generator version : {metadata["generator_version"]}',
-             f' * Input SHA-256     : {metadata["input_sha256"]}',
              f' * CAL1              : {cal1["bytes"]} B, years {cal1["year_min"]}..'
              f'{cal1["year_max"]}, holiday year {cal1["holiday_year"]}',
              *override,
@@ -756,24 +700,21 @@ def render_source(metadata, cal1_blob, ui_data, components):
 
 def build(layout_path=UI_LAYOUT_PATH, calendar_data=None):
     """Build both generated file contents in memory (deterministic)."""
+    override = calendar_data is not None
     calendar_data = _resolve_calendar_data(calendar_data)
     cal1_blob, cal1_records, cal1_metadata = build_cal1(calendar_data)
     ui_data, components = build_components(layout_path)
-    input_digest = input_sha256(layout_path, calendar_data)
     component_ids = [component.id for component in components]
     metadata = {
         'generator_version': GENERATOR_VERSION,
         'format_version': GENERATED_FORMAT_VERSION,
-        'input_sha256': input_digest,
-        'cal1': {**cal1_metadata,
-                 'sha256': hashlib.sha256(cal1_blob).hexdigest()},
-        'ui': {'sha256': hashlib.sha256(ui_data).hexdigest(),
-               'data_bytes': len(ui_data),
+        'cal1': cal1_metadata,
+        'ui': {'data_bytes': len(ui_data),
                'component_count': len(components),
                'component_ids': component_ids,
                'token_mask': used_token_mask(components)},
         'payload_bytes': len(cal1_blob) + len(ui_data) + UIR2_RECORD_SIZE * len(components),
-        'calendar_data_override': calendar_data is not None,
+        'calendar_data_override': override,
     }
     header = render_header(metadata)
     source = render_source(metadata, cal1_blob, ui_data, components)
@@ -825,8 +766,7 @@ def _summary(result):
     return (f'CAL1 {cal1["bytes"]} B (years {cal1["year_min"]}..{cal1["year_max"]}, '
             f'holiday year {cal1["holiday_year"]}), UI {ui["component_count"]} '
             f'components / {ui["data_bytes"]} B data, read-only payload '
-            f'{result.metadata["payload_bytes"]} B, input sha256 '
-            f'{result.metadata["input_sha256"]}')
+            f'{result.metadata["payload_bytes"]} B')
 
 
 def main(argv=None):

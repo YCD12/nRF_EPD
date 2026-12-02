@@ -6,7 +6,6 @@ artifacts against the real CAL1 parser (GUI/calendar_resources.c), the real
 UIR2 layout (resources/ui-layout.json) and the web default project.
 """
 import base64
-import hashlib
 import importlib.util
 import json
 import os
@@ -357,8 +356,6 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
         for section_id in (9, 10):
             self.assertEqual(struct.unpack_from('<I', blob, base_offsets[section_id])[0],
                              year_min - 1)
-        self.assertEqual(hashlib.sha256(blob).hexdigest(),
-                         self.metadata['cal1']['sha256'])
 
     def test_cal1_is_derived_from_web_default_project_tables(self):
         """Lite and the web package share the calculation rows for 2025..2027."""
@@ -431,8 +428,6 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
         self.assertEqual(macro_int(result.header, 'BUILTIN_CALENDAR_HOLIDAY_YEAR'),
                          2027)
         self.assertNotEqual(blob, self.cal1)
-        self.assertNotEqual(result.metadata['input_sha256'],
-                            self.metadata['input_sha256'])
         holidays_record = next(record for record in result.cal1_records
                                if record['name'] == 'holidays')
         self.assertEqual(holidays_record['count'], 2)
@@ -448,13 +443,6 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
                          len(self.components))
         self.assertEqual(macro_int(self.header, 'BUILTIN_CALENDAR_UI_DATA_BYTES'),
                          len(self.ui_data))
-        self.assertEqual(macro_string(self.header, 'BUILTIN_CALENDAR_INPUT_SHA256'),
-                         gen.input_sha256())
-        self.assertEqual(self.metadata['input_sha256'], gen.input_sha256())
-        self.assertEqual(macro_string(self.header, 'BUILTIN_CALENDAR_CAL1_SHA256'),
-                         hashlib.sha256(self.cal1).hexdigest())
-        self.assertEqual(macro_string(self.header, 'BUILTIN_CALENDAR_UI_SHA256'),
-                         hashlib.sha256(self.ui_data).hexdigest())
         expected_payload = len(self.cal1) + len(self.ui_data) + 32 * len(self.components)
         self.assertEqual(self.metadata['payload_bytes'], expected_payload)
         self.assertLess(expected_payload, 4096)  # lite rodata budget guard
@@ -464,7 +452,7 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
         self.assertIn('builtin_calendar_cal1_blob', self.source)
         self.assertIn('builtin_calendar_components', self.source)
 
-    def test_input_hash_tracks_layout_changes(self):
+    def test_layout_changes_update_component_table(self):
         model = json.loads(read_text(UI_LAYOUT_PATH))
         label = next(component for component in model['components']
                      if component['id'] == 26)
@@ -473,12 +461,12 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
             path = Path(directory) / 'ui-layout.json'
             path.write_text(json.dumps(model), encoding='utf-8')
             result = gen.build(layout_path=path)
-        self.assertNotEqual(result.metadata['input_sha256'],
-                            self.metadata['input_sha256'])
         self.assertEqual(result.cal1_blob, self.cal1)
-        # The changed geometry lives in the component table, not in the blob.
+        # The changed geometry lives in the component table, not in the blob,
+        # so the header stays identical while the source table row changes.
         self.assertEqual(result.ui_data, self.ui_data)
-        self.assertNotEqual(result.header, self.header)
+        self.assertEqual(result.header, self.header)
+        self.assertNotEqual(result.source, self.source)
         regenerated = next(component for component in result.components
                            if component.id == 26)
         self.assertEqual(regenerated.record[8], 609)

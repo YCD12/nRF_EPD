@@ -3,20 +3,18 @@
  * lite build-time calendar resources: one CAL1 payload plus the
  * fixed calendar-mode ui_component_t table and its params/text blob.
  *
- * Data sources (input SHA-256 covers every file below):
+ * Data sources:
  *   resources/ui-schema.json          (UIR2 styles/tokens)
  *   resources/ui-layout.json          (filtered by modes & 1, calendar mode)
  *   tools/dist/                      (11 CAL1 text/festival .bin files)
  *   tools/resource_pack.py            (CAL1 assembly + default tables)
  *   tools/ui_resource_codec.py        (UIR2 validation and filtering)
  *   html/resources/default-project.json (calendar.ers cross-check)
- *   --calendar-data override          (not cross-checked against web)
  *
- * Generator version : 1.2.0
+ * Generator version : 1.3.0
  * Output format     : 1 (generated data layout)
- * Input SHA-256     : 5ad19f710ecbb32d9f4c9f36f5e34685f0f408fae20c617ea82fbce9a6ea757c
- * CAL1              : 1447 B, format 1, years 2026..2029, holiday year 2026, SHA-256 1571a94afc9c29bf3d217c10e589dac253cd29c86abba5bf33c9fbb78b4550b2
- * UI table          : 10 components (ids 1,2,3,24,25,26,27,42,43,44), data 228 B, SHA-256 6dba6c50b3a76ad6520758c6fe1a9309ec1ab52c7d83f9aa4107c258b47c09d9
+ * CAL1              : 1447 B, format 1, years 2026..2029, holiday year 2026
+ * UI table          : 10 components (ids 1,2,3,24,25,26,27,42,43,44), data 228 B
  * Read-only payload : 1995 B
  */
 #ifndef GUI_BUILTIN_CALENDAR_RESOURCES_H
@@ -27,9 +25,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define BUILTIN_CALENDAR_GENERATOR_VERSION "1.2.0"
+#define BUILTIN_CALENDAR_GENERATOR_VERSION "1.3.0"
 #define BUILTIN_CALENDAR_FORMAT_VERSION 1U
-#define BUILTIN_CALENDAR_INPUT_SHA256 "5ad19f710ecbb32d9f4c9f36f5e34685f0f408fae20c617ea82fbce9a6ea757c"
 
 #define BUILTIN_CALENDAR_CAL1_MAGIC 0x314c4143UL
 #define BUILTIN_CALENDAR_CAL1_FORMAT_VERSION 1U
@@ -37,12 +34,10 @@
 #define BUILTIN_CALENDAR_YEAR_MIN 2026U
 #define BUILTIN_CALENDAR_YEAR_MAX 2029U
 #define BUILTIN_CALENDAR_HOLIDAY_YEAR 2026U
-#define BUILTIN_CALENDAR_CAL1_SHA256 "1571a94afc9c29bf3d217c10e589dac253cd29c86abba5bf33c9fbb78b4550b2"
 
 #define BUILTIN_CALENDAR_COMPONENT_COUNT 10U
 #define BUILTIN_CALENDAR_UI_DATA_BYTES 228U
 #define BUILTIN_CALENDAR_COMPONENT_IDS "1,2,3,24,25,26,27,42,43,44"
-#define BUILTIN_CALENDAR_UI_SHA256 "6dba6c50b3a76ad6520758c6fe1a9309ec1ab52c7d83f9aa4107c258b47c09d9"
 /* Binding cases derive from the fixed templates; regenerate after layout edits. */
 #define BUILTIN_CALENDAR_TOKEN_MASK 0x000037E6UL
 
