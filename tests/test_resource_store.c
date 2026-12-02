@@ -2,6 +2,7 @@
 #include "resource_protocol.h"
 #include "resource_transfer.h"
 #include "persistent_record.h"
+#include "resource_layout.h"
 #include "fm25q04b.h"
 #include <assert.h>
 #include <setjmp.h>
@@ -327,8 +328,15 @@ static void test_persistent_record(void)
     assert(info.revision == 1 && info.length == sizeof(data));
     assert(!memcmp(actual, data, sizeof(data)));
     data[0] = 9;
-    assert(persistent_record_save(2, magic, data, sizeof(data), false, &info) == RS_OK);
+    const uint8_t tail[RS_CONFIG_TAIL_SIZE] = {1, 2, 3, 4};
+    assert(persistent_record_save_config(magic, data, sizeof(data), tail, &info) == RS_OK);
     assert(info.revision == 2);
+    assert(persistent_record_load(2, magic, actual, sizeof(data), &info) == RS_OK);
+    assert(info.length == sizeof(data) && !memcmp(actual, data, sizeof(data)));
+    assert(!memcmp(flash + RS_OFFSET_EPD_CONFIG + RS_SECTOR_SIZE - sizeof(tail), tail, sizeof(tail)));
+    uint8_t tail_read[RS_CONFIG_TAIL_SIZE];
+    assert(resource_store_read_config_tail(tail_read) == RS_OK);
+    assert(!memcmp(tail_read, tail, sizeof(tail)));
     assert(persistent_record_save(2, magic, NULL, 0, true, &info) == RS_OK);
     assert(info.revision == 3 && info.data_crc == 0);
     assert(persistent_record_load(2, magic, actual, sizeof(actual), &info) == RS_NOT_FOUND);
@@ -345,7 +353,7 @@ static uint32_t send_reply(void *context, uint32_t generation, uint8_t *p, uint1
 }
 static void process(unsigned gen, bool connected, unsigned now)
 {
-    resource_transfer_process(NULL, gen, connected, true, now, send_reply);
+    resource_transfer_process(NULL, gen, connected, true, now, resource_protocol_execute, send_reply);
 }
 static void test_protocol(void)
 {

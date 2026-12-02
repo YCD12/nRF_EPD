@@ -11,6 +11,7 @@
 #define RS_MAGIC 0x31535245UL /* ERS1, explicitly little endian */
 #define RS_COMMIT 0xA55AC33CUL
 #define RS_ABI 1U
+#define RS_CONFIG_TAIL_SIZE 12U
 
 typedef enum {
     RS_OK, RS_INVALID, RS_BUSY, RS_CRC, RS_NOT_FOUND, RS_IO,
@@ -49,6 +50,10 @@ rs_result_t resource_store_erase(uint16_t id, uint32_t offset);
 rs_result_t resource_store_write(uint32_t offset, const uint8_t *data, size_t length);
 /* Buffered DATA reports accepted bytes separately; full/final pages are durable. */
 rs_result_t resource_store_buffered_write(uint32_t offset, const uint8_t *data, size_t length);
+/* Read after loading the config package. The cached package locates the tail. */
+rs_result_t resource_store_read_config_tail(uint8_t data[RS_CONFIG_TAIL_SIZE]);
+/* Write independently checked data outside the legacy config package payload. */
+rs_result_t resource_store_write_config_tail(const uint8_t data[RS_CONFIG_TAIL_SIZE]);
 rs_result_t resource_store_commit(void);
 void resource_store_abort(void);
 uint16_t resource_store_active(void);

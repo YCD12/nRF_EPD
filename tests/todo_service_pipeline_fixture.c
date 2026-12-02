@@ -228,7 +228,7 @@ bool GUI_RenderValid(void) { return render_valid; }
 static void main_turn(void)
 {
     resource_transfer_process(current, current->connection_generation, true, true,
-                              now, resource_notification_send);
+                              now, resource_protocol_execute, resource_notification_send);
     epd_control_notifications_process(current);
     epd_display_queue_schedule(&current->display_queue, current, epd_gui_update);
     drain();

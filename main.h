@@ -6,6 +6,9 @@ uint32_t timestamp(void);
 void set_timestamp(uint32_t timestamp);
 void sleep_mode_enter(void);
 void app_feed_wdt(void);
+/* Full advertising uses the configured value on the next start. */
+void app_set_advertising_interval(uint16_t interval);
+uint16_t app_applied_advertising_interval(void);
 /* Lite only; stops accepting new writes while persistent state drains. */
 bool app_shutdown_pending(void);
 #ifndef BLE_LOG_REDIRECT_ALL_NRF_LOG

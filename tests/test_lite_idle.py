@@ -29,6 +29,7 @@ fixture = r'''
 #include "epd_offline.h"
 #include "epd_ext_protocol.h"
 #include "epd_features.h"
+#include "EPD_config.h"
 #define BLE_CONN_HANDLE_INVALID UINT16_MAX
 #define BLE_GATT_ATT_MTU_DEFAULT 23U
 #define NRF_SUCCESS 0U
@@ -87,7 +88,15 @@ static void lite_holiday_receive(uint8_t *p, unsigned n, unsigned generation) {
 static void resource_transfer_receive(uint8_t *p, unsigned n, unsigned generation) {
     (void)p; (void)n; (void)generation; assert(!"unexpected resource request");
 }
-static bool resource_protocol_entered(void) { return false; }
+static bool resource_session;
+static bool resource_protocol_entered(void) { return resource_session; }
+#if !EPD_IS_LITE
+static bool resource_pending;
+static bool resource_transfer_busy(void) { return resource_pending; }
+epd_ble_settings_t epd_config_ble_settings(void) {
+    return (epd_ble_settings_t){EPD_FULL_ADV_INTERVAL, idle_timeout};
+}
+#endif
 static bool resource_transfer_running(void) { return false; }
 static bool resource_blocks_display_command(uint8_t cmd) { (void)cmd; return false; }
 static bool is_bulk_data_command(uint8_t cmd) { (void)cmd; return false; }
@@ -102,7 +111,7 @@ static void epd_execute_command(ble_epd_t *p, uint8_t *data, unsigned len) {
 }
 static void epd_service_schedule_cmd(ble_epd_t *p) { (void)p; }
 static uint32_t app_uptime_seconds(void) { return now; }
-static bool epd_config_busy(void) { return config_busy; }
+bool epd_config_busy(void) { return config_busy; }
 static bool calendar_annotations_store_maintenance_ready(void) { return !annotation_busy; }
 static bool lite_broadcast_busy(void) { return broadcast_busy; }
 static bool lite_holiday_transfer_busy(void) { return holiday_busy; }
@@ -250,6 +259,49 @@ generated = out / 'lite_idle_generated.c'
 generated.write_text(fixture.replace('/* PRODUCTION */', production), encoding='utf-8')
 binary = out / 'test_lite_idle.exe'
 subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + [
-    '-std=c11', '-Wall', '-Werror', '-DEPD_PROFILE_LITE=1', '-IEPD/app', '-IEPD/service',
+    '-std=c11', '-Wall', '-Werror', '-DEPD_PROFILE_LITE=1', '-IEPD/app', '-IEPD/service', '-IEPD/board',
+    str(generated), '-o', str(binary)], cwd=root, check=True)
+subprocess.run([str(binary)], check=True)
+
+full_checks = r'''
+int main(void) {
+    ble_epd_t p = connect_at(100);
+    p.is_notification_enabled = true;
+    idle_timeout = 0;
+    now = 10000; ble_epd_idle_process(&p); assert(!disconnects);
+    idle_timeout = 120;
+
+    p = connect_at(0);
+    now = 121; ble_epd_idle_process(&p); assert(!disconnects);
+    p.is_notification_enabled = true;
+    p.connection_last_activity = now;
+
+    /* The periodic clock update delays the decision, but keeps the deadline. */
+    now = 180; p.display_queue.pending = true; ble_epd_idle_process(&p);
+    now = 181; p.display_queue.pending = false; ble_epd_idle_process(&p);
+    now = 241; p.display_queue.pending = true; ble_epd_idle_process(&p);
+    assert(!disconnects);
+    now = 242; p.display_queue.pending = false; ble_epd_idle_process(&p);
+    assert(disconnects == 1);
+
+    /* Wait for pending RX and the last ACK, then start a complete interval. */
+    p = connect_at(0); p.is_notification_enabled = true;
+    now = 130; resource_pending = true; ble_epd_idle_process(&p);
+    now = 131; resource_pending = false; p.offline.notifications = 1;
+    ble_epd_idle_process(&p); assert(!disconnects);
+    now = 250; p.offline.notifications = 0; ble_epd_idle_process(&p);
+    now = 369; ble_epd_idle_process(&p); assert(!disconnects);
+    now = 370; ble_epd_idle_process(&p); assert(disconnects == 1);
+    puts("PASS: Full default, service discovery, clock refresh, resource work and ACK drain");
+}
+'''
+generated = out / 'full_idle_generated.c'
+generated.write_text(
+    fixture.split('int main(void) {', 1)[0].replace('/* PRODUCTION */', production) + full_checks,
+    encoding='utf-8',
+)
+binary = out / 'test_full_idle.exe'
+subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + [
+    '-std=c11', '-Wall', '-Werror', '-Wno-unused-function', '-IEPD/app', '-IEPD/service', '-IEPD/board',
     str(generated), '-o', str(binary)], cwd=root, check=True)
 subprocess.run([str(binary)], check=True)

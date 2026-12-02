@@ -76,7 +76,7 @@ static uint32_t mock_send(void *context, uint32_t generation, uint8_t *data, uin
 }
 
 static void pump(uint32_t now) {
-    resource_transfer_process(NULL, 1U, true, true, now, mock_send);
+    resource_transfer_process(NULL, 1U, true, true, now, resource_protocol_execute, mock_send);
 }
 
 static void request(uint8_t token) {
@@ -134,7 +134,7 @@ int main(void) {
         request(0x40);
         pump(30U);
         assert(resource_transfer_reply_pending());
-        resource_transfer_process(NULL, 2U, false, true, 31U, mock_send);
+        resource_transfer_process(NULL, 2U, false, true, 31U, resource_protocol_execute, mock_send);
         assert(!resource_transfer_reply_pending());
     }
 

@@ -362,7 +362,8 @@ function applyDeviceIdentity(data) {
   liteTodoCalendarFont = false;
   liteTodoFontUpload = false;
   liteTodoCounts = false;
-  liteIdleTimeoutSupported = false;
+  liteIdleTimeoutSupported = deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 0 &&
+    !!(deviceCapabilities & (1 << 13));
   liteIdleTimeout = null;
 }
 
@@ -674,6 +675,11 @@ function updateLiteIdleControls(forceDisabled = false) {
   const custom = document.getElementById('liteIdleCustomField');
   const seconds = document.getElementById('liteIdleSeconds');
   const button = document.getElementById('saveLiteIdleButton');
+  const twoMinutes = document.getElementById('idleDefaultTwoMinutes');
+  const always = document.getElementById('idleDefaultAlways');
+  const full = (deviceCapabilities >>> 14) === 0;
+  if (twoMinutes) twoMinutes.textContent = full ? '2 分钟' : '2 分钟（默认）';
+  if (always) always.textContent = full ? '一直连接（默认）' : '一直连接';
   if (panel) panel.hidden = !available;
   if (mode) mode.disabled = disabled;
   if (custom) custom.hidden = mode?.value !== 'custom';
@@ -686,7 +692,7 @@ function applyLiteIdleTimeout(timeout) {
   const mode = document.getElementById('liteIdleMode');
   const seconds = document.getElementById('liteIdleSeconds');
   const state = document.getElementById('liteIdleState');
-  const selection = timeout ?? LITE_IDLE_TIMEOUT_DEFAULT;
+  const selection = timeout ?? ((deviceCapabilities >>> 14) === 0 ? 0 : LITE_IDLE_TIMEOUT_DEFAULT);
   if (mode) mode.value = LITE_IDLE_TIMEOUT_PRESETS.includes(selection) ? String(selection) : 'custom';
   if (seconds) seconds.value = String(selection || LITE_IDLE_TIMEOUT_DEFAULT);
   if (state) state.textContent = liteIdleDescription();
@@ -2620,16 +2626,16 @@ async function connect() {
           addLog(`读取历法容量失败，同步时会重试：${error.message}`);
         }
       }
-      if (liteIdleTimeoutSupported) {
-        applyLiteIdleTimeout(null);
-        try {
-          const timeout = await requestLiteIdleTimeout(0, [], setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
-          ensureConnected();
-          applyLiteIdleTimeout(timeout);
-        } catch (error) {
-          ensureConnected();
-          addLog(`读取空闲断开设置失败：${error.message}`);
-        }
+    }
+    if (liteIdleTimeoutSupported) {
+      applyLiteIdleTimeout(null);
+      try {
+        const timeout = await requestLiteIdleTimeout(0, [], setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
+        ensureConnected();
+        applyLiteIdleTimeout(timeout);
+      } catch (error) {
+        ensureConnected();
+        addLog(`读取空闲断开设置失败：${error.message}`);
       }
     }
 

@@ -152,10 +152,12 @@ typedef struct {
     uint8_t record_ack[12];
     volatile bool config_read_pending;
     uint8_t config_read_token;
-#if EPD_IS_LITE
+#if EPD_FEATURE_IDLE_DISCONNECT
     volatile uint32_t connection_last_activity;
     bool idle_disconnect_requested;
     bool connection_was_busy;
+#endif
+#if EPD_IS_LITE
     uint8_t time_status_token;
     bool time_status_pending;
     bool time_status_subscribed;
@@ -181,9 +183,9 @@ typedef struct {
 
 } ble_epd_t;
 
-#if EPD_IS_LITE
+#if EPD_FEATURE_IDLE_DISCONNECT
 /* Main only, excluded during DFU/shutdown by the application. No new timer;
- * existing maintenance events drive the 120-second idle check. */
+ * existing maintenance events drive the idle check. */
 void ble_epd_idle_process(ble_epd_t *p_epd);
 #endif
 

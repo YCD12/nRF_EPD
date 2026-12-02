@@ -84,13 +84,13 @@
 #include "resource_layout.h"
 #include "epd_resources.h"
 #include "todo_items.h"
-#if EPD_IS_LITE
 #include "ble_hci.h"
+#include "epd_ext_protocol.h"
+#if EPD_IS_LITE
 #include "lite_time.h"
 #include "lite_nvm.h"
 #include "lite_broadcast.h"
 #include "lite_holiday_transfer.h"
-#include "epd_ext_protocol.h"
 #endif
 #if EPD_FEATURE_LITE_TODO
 #include "lite_personal.h"
@@ -268,7 +268,7 @@ static void on_connect(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
     p_epd->conn_handle = p_ble_evt->evt.gap_evt.conn_handle;
     p_epd->max_data_len = BLE_GATT_ATT_MTU_DEFAULT - 3U;
     p_epd->offline.state = EPD_ONLINE;
-#if EPD_IS_LITE
+#if EPD_FEATURE_IDLE_DISCONNECT
     p_epd->connection_last_activity = app_uptime_seconds();
     p_epd->idle_disconnect_requested = false;
     p_epd->connection_was_busy = false;
@@ -521,32 +521,49 @@ static bool epd_resource_idle(const ble_epd_t *p_epd)
            !epd_config_busy() && calendar_annotations_store_maintenance_ready();
 }
 
-#if EPD_IS_LITE
+#if EPD_FEATURE_IDLE_DISCONNECT
 /* Last-busy + in-flight protection, not a link-supervision timeout. Keep the
  * existing disconnect event as the sole owner of cancellation/GPIO cleanup.
  * The application excludes DFU/shutdown. Serialize the final decision with
  * incoming commands so an accepted request cannot slip between check/call. */
 void ble_epd_idle_process(ble_epd_t *p_epd)
 {
-    uint32_t now = app_uptime_seconds();
+#if EPD_IS_LITE
     uint16_t timeout = lite_idle_timeout_seconds();
+#else
+    uint16_t timeout = epd_config_ble_settings().idle_timeout;
+    /* Let service discovery finish even at the shortest configured duration. */
+    if (timeout == 0U || !p_epd->is_notification_enabled) return;
+#endif
+    uint32_t now = app_uptime_seconds();
     CRITICAL_REGION_ENTER();
     if (p_epd->conn_handle != BLE_CONN_HANDLE_INVALID &&
         !p_epd->disconnect_pending && !p_epd->idle_disconnect_requested &&
         p_epd->offline.state == EPD_ONLINE) {
         bool busy = !epd_resource_idle(p_epd) || p_epd->cmd_queue.is_scheduled ||
-            p_epd->display_queue.pending || p_epd->display_queue.scheduled ||
-            p_epd->display_queue.processing || p_epd->picture_entry_pending ||
+            p_epd->picture_entry_pending ||
             p_epd->bulk_reply_pending || p_epd->record_ack_pending ||
             p_epd->config_read_pending || p_epd->offline.notifications ||
+#if EPD_IS_LITE
+            p_epd->display_queue.pending || p_epd->display_queue.scheduled ||
+            p_epd->display_queue.processing ||
             p_epd->time_status_pending || p_epd->annotations_incompatible_pending ||
             (p_epd->time_status_subscribed &&
              p_epd->time_status_generation != lite_time_generation()) ||
             lite_broadcast_busy() || lite_holiday_transfer_busy() || lite_nvm_busy();
+#else
+            resource_protocol_entered() || resource_transfer_busy();
+#endif
         if (busy || p_epd->connection_was_busy) {
             p_epd->connection_last_activity = now;
             p_epd->connection_was_busy = busy;
-        } else if (timeout && (uint32_t)(now - p_epd->connection_last_activity) >= timeout) {
+        } else if (timeout && (uint32_t)(now - p_epd->connection_last_activity) >= timeout
+#if !EPD_IS_LITE
+                   /* Periodic clock work defers the disconnect without moving its deadline. */
+                   && !p_epd->display_queue.pending && !p_epd->display_queue.scheduled &&
+                      !p_epd->display_queue.processing
+#endif
+                   ) {
             uint32_t result = sd_ble_gap_disconnect(p_epd->conn_handle,
                 BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
             p_epd->idle_disconnect_requested = result == NRF_SUCCESS ||
@@ -665,6 +682,15 @@ static void epd_lite_todo_process(ble_epd_t *p_epd)
 }
 #endif
 
+#if !EPD_IS_LITE
+static uint8_t epd_resource_execute(const uint8_t *data, uint8_t length, uint8_t *reply)
+{
+    if (length >= EPD_EXT_HEADER_LEN && data[0] == EPD_CMD_EXT)
+        return epd_full_ble_settings_execute(data, length, reply);
+    return resource_protocol_execute(data, length, reply);
+}
+#endif
+
 /* The GNU release check follows the worker call from main without DWARF. */
 #if defined(__GNUC__)
 __attribute__((noinline))
@@ -677,7 +703,13 @@ void ble_epd_process(ble_epd_t* p_epd) {
     resource_protocol_set_data_limit(p_epd->max_data_len);
     resource_transfer_process(p_epd, p_epd->connection_generation,
         p_epd->conn_handle != BLE_CONN_HANDLE_INVALID && !p_epd->disconnect_pending,
-        epd_resource_idle(p_epd), app_uptime_seconds(), resource_notification_send);
+        epd_resource_idle(p_epd), app_uptime_seconds(),
+#if EPD_IS_LITE
+        resource_protocol_execute,
+#else
+        epd_resource_execute,
+#endif
+        resource_notification_send);
     if (p_epd->annotations_rx_abort_requested) {
         (void)calendar_annotations_rx_cancel();
         CRITICAL_REGION_ENTER();
@@ -720,7 +752,11 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
     if (p_data == NULL || length == 0) return;
 #if EPD_IS_LITE
     if (app_shutdown_pending()) return;
+#endif
+#if EPD_FEATURE_IDLE_DISCONNECT
     p_epd->connection_last_activity = app_uptime_seconds();
+#endif
+#if EPD_IS_LITE
     if (p_data[0] == EPD_CMD_EXT) {
         /* This stop-and-wait channel requires a notification receiver. */
         if (!p_epd->is_notification_enabled) return;
@@ -756,7 +792,12 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
         }
         return;
     }
-    if (p_data[0] == EPD_CMD_RESOURCE) {
+    if (p_data[0] == EPD_CMD_RESOURCE || (!EPD_IS_LITE && p_data[0] == EPD_CMD_EXT)) {
+#if !EPD_IS_LITE
+        if (p_data[0] == EPD_CMD_EXT &&
+            (length < EPD_EXT_HEADER_LEN || !p_epd->is_notification_enabled ||
+             (p_data[2] != EPD_EXT_RECORD_BROADCAST && p_data[2] != EPD_EXT_RECORD_IDLE_TIMEOUT))) return;
+#endif
         resource_transfer_receive(p_data, length, p_epd->connection_generation);
         return;
     }
@@ -806,7 +847,7 @@ static void on_write(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
 
     // 检查是否是CCCD写入(通知启用/禁用)
     if ((p_evt_write->handle == p_epd->char_handles.cccd_handle) && (p_evt_write->len == 2)) {
-#if EPD_IS_LITE
+#if EPD_FEATURE_IDLE_DISCONNECT
         p_epd->connection_last_activity = app_uptime_seconds();
 #endif
         if (ble_srv_is_notification_enabled(p_evt_write->data)) {

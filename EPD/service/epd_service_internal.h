@@ -73,6 +73,9 @@ uint32_t resource_notification_send(void *context, uint32_t generation,
 void epd_record_ack_process(ble_epd_t *p_epd);
 void epd_config_readback_process(ble_epd_t *p_epd);
 void epd_control_notifications_process(ble_epd_t *p_epd);
+#if !EPD_IS_LITE
+uint8_t epd_full_ble_settings_execute(const uint8_t *request, uint8_t length, uint8_t *reply);
+#endif
 
 /* ---- epd_service_transfer.c ---- */
 uint16_t crc16_compute(const uint8_t* data, uint16_t len);

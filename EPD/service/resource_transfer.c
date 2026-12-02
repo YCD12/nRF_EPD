@@ -19,6 +19,7 @@ static struct {
 
 bool resource_transfer_running(void) { return m.running; }
 bool resource_transfer_reply_pending(void) { return m.reply_pending; }
+bool resource_transfer_busy(void) { return m.pending || m.running || m.reply_pending; }
 
 void resource_transfer_receive(const uint8_t *data, uint16_t length, uint32_t generation)
 {
@@ -35,6 +36,7 @@ void resource_transfer_receive(const uint8_t *data, uint16_t length, uint32_t ge
 
 void resource_transfer_process(void *context, uint32_t generation, bool connected,
                                bool idle, uint32_t now,
+                               uint8_t (*execute)(const uint8_t *, uint8_t, uint8_t *),
                                uint32_t (*send)(void *, uint32_t, uint8_t *, uint16_t))
 {
     /* Generation is supplied by the BLE service; an old reply is never sent
@@ -70,7 +72,7 @@ void resource_transfer_process(void *context, uint32_t generation, bool connecte
         CRITICAL_REGION_EXIT();
         const uint32_t request_crc = resource_crc32(0U, m.request, m.length);
         if (m.previous_length != m.length || m.previous_crc != request_crc) {
-            m.reply_length = resource_protocol_execute(m.request, m.length, m.reply);
+            m.reply_length = execute(m.request, m.length, m.reply);
             m.previous_crc = request_crc;
             m.previous_length = m.length;
         }

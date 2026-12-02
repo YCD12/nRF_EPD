@@ -48,6 +48,8 @@ typedef struct {
 } image_transfer_ctx_t;
 typedef struct {
     unsigned conn_handle, connection_generation, max_data_len;
+    uint32_t connection_last_activity;
+    bool idle_disconnect_requested, connection_was_busy;
     epd_offline_t offline;
     bool is_notification_enabled, gpio_connection_ref, disconnect_pending;
     bool init_pending, init_running, init_ack_pending, is_refreshing, force_full_refresh;

@@ -1,11 +1,7 @@
 #include "persistent_record.h"
+#include "epd_features.h"
+#include "resource_layout.h"
 #include <string.h>
-
-static void put_u16(uint8_t *p, uint16_t value)
-{
-    p[0] = (uint8_t)value;
-    p[1] = (uint8_t)(value >> 8);
-}
 
 uint32_t persistent_record_data_crc(const void *data, uint16_t length)
 {
@@ -22,8 +18,8 @@ static rs_result_t decode_header(const uint8_t header[PERSISTENT_RECORD_HEADER_S
 {
     uint16_t length = resource_decode_u16(header + 8);
     uint16_t flags = resource_decode_u16(header + 10);
-    if (resource_get_u32(header) != magic || resource_decode_u16(header + 4) != PERSISTENT_RECORD_SCHEMA ||
-        resource_decode_u16(header + 6) != PERSISTENT_RECORD_HEADER_SIZE ||
+    if (resource_get_u32(header) != magic ||
+        resource_get_u32(header + 4) != (PERSISTENT_RECORD_HEADER_SIZE << 16 | PERSISTENT_RECORD_SCHEMA) ||
         (flags & (uint16_t)~PERSISTENT_RECORD_FLAG_TOMBSTONE) != 0U ||
         package_length != PERSISTENT_RECORD_HEADER_SIZE + length || length > capacity ||
         ((flags & PERSISTENT_RECORD_FLAG_TOMBSTONE) != 0U && length != 0U))
@@ -59,9 +55,9 @@ rs_result_t persistent_record_load(uint16_t partition_id, uint32_t record_magic,
     return r;
 }
 
-rs_result_t persistent_record_save(uint16_t partition_id, uint32_t record_magic,
-                                   const void *data, uint16_t length, bool tombstone,
-                                   persistent_record_info_t *info)
+static rs_result_t save(uint16_t partition_id, uint32_t record_magic,
+                        const void *data, uint16_t length, bool tombstone,
+                        const uint8_t *tail, persistent_record_info_t *info)
 {
     uint8_t header[PERSISTENT_RECORD_HEADER_SIZE];
     rs_package_info_t old;
@@ -78,10 +74,9 @@ rs_result_t persistent_record_save(uint16_t partition_id, uint32_t record_magic,
     else if (r != RS_NOT_FOUND && r != RS_CRC && r != RS_INCOMPATIBLE) return r;
 
     resource_put_u32(header, record_magic);
-    put_u16(header + 4, PERSISTENT_RECORD_SCHEMA);
-    put_u16(header + 6, PERSISTENT_RECORD_HEADER_SIZE);
-    put_u16(header + 8, length);
-    put_u16(header + 10, tombstone ? PERSISTENT_RECORD_FLAG_TOMBSTONE : 0U);
+    resource_put_u32(header + 4, PERSISTENT_RECORD_HEADER_SIZE << 16 | PERSISTENT_RECORD_SCHEMA);
+    uint32_t flags = tombstone ? PERSISTENT_RECORD_FLAG_TOMBSTONE : 0U;
+    resource_put_u32(header + 8, flags << 16 | length);
     info->data_crc = persistent_record_data_crc(data, length);
     resource_put_u32(header + 12, info->data_crc);
     crc = resource_crc32(UINT32_MAX, header, sizeof(header));
@@ -90,6 +85,11 @@ rs_result_t persistent_record_save(uint16_t partition_id, uint32_t record_magic,
     r = resource_store_begin(partition_id, sizeof(header) + length, crc, revision);
     if (r == RS_OK) r = resource_store_write(0, header, sizeof(header));
     if (r == RS_OK && length != 0U) r = resource_store_write(sizeof(header), data, length);
+#if EPD_IS_LITE
+    (void)tail;
+#else
+    if (r == RS_OK && tail) r = resource_store_write_config_tail(tail);
+#endif
     if (r == RS_OK) r = resource_store_commit();
     if (r != RS_OK) resource_store_abort();
     else {
@@ -98,3 +98,19 @@ rs_result_t persistent_record_save(uint16_t partition_id, uint32_t record_magic,
     }
     return r;
 }
+
+rs_result_t persistent_record_save(uint16_t partition_id, uint32_t record_magic,
+                                   const void *data, uint16_t length, bool tombstone,
+                                   persistent_record_info_t *info)
+{
+    return save(partition_id, record_magic, data, length, tombstone, NULL, info);
+}
+
+#if !EPD_IS_LITE
+rs_result_t persistent_record_save_config(uint32_t record_magic, const void *data, uint16_t length,
+                                          const uint8_t tail[RS_CONFIG_TAIL_SIZE],
+                                          persistent_record_info_t *info)
+{
+    return save(RS_PART_EPD_CONFIG, record_magic, data, length, length == 0U, tail, info);
+}
+#endif

@@ -292,14 +292,20 @@ test('Lite interval-only save commits constant mode and never touches the recove
   assert.deepEqual(f.writes,[]);
 });
 
-test('only a Lite that reports idle settings can save a custom duration or stay connected', async () => {
-  for (const identity of [[0x21, 1, 3, 0x7e], [0x21, 1, 0x1b, 0x7f]]) {
+test('Full and Lite negotiate idle settings and can save a custom duration or stay connected', async () => {
+  for (const identity of [[0x21, 1, 3, 0x7e], [0x21, 1, 0x1b, 0x7f], [0x21, 1, 0xff, 0x34]]) {
     const f = fixture();
     f.identity(identity);
+    const full = identity[3] === 0x34;
     const packet = '[0x27,0,7,1,1]';
-    assert.equal(f.element('liteIdleSettings').hidden, true);
-    assert.equal(f.run(`devicePacketSupported(${packet})`), false);
-    assert.match(f.run('liteIdleDescription()'), /120 秒/);
+    assert.equal(f.element('liteIdleSettings').hidden, !full);
+    assert.equal(f.run(`devicePacketSupported(${packet})`), full);
+    if (full) {
+      assert.equal(f.element('liteBroadcastSettings').hidden, false);
+      assert.equal(f.element('liteOnDemandOption').hidden, true);
+    } else {
+      assert.match(f.run('liteIdleDescription()'), /120 秒/);
+    }
     f.run(`holidayRequest = async () => {
         const reply = new Uint8Array(20); reply[19] = 8; return reply;
       };
@@ -311,7 +317,7 @@ test('only a Lite that reports idle settings can save a custom duration or stay 
           : [0xad, request[1], request[2], request[4], 0, savedTimeout & 255, savedTimeout >> 8];
         handleNotify(new DataView(Uint8Array.from(result).buffer));
       };`);
-    await f.run('loadHolidayStatus({})');
+    if (!full) await f.run('loadHolidayStatus({})');
     await f.run(`runDeviceOperation('read', async owner => applyLiteIdleTimeout(await requestLiteIdleTimeout(0, [], owner)))`);
     assert.equal(f.run(`devicePacketSupported(${packet})`), true);
     assert.equal(f.element('liteIdleSettings').hidden, false);

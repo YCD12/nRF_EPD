@@ -42,6 +42,7 @@
 #include "app_util_platform.h"
 #include "main.h"
 #include "epd_features.h"
+#include "epd_ext_protocol.h"
 #if EPD_IS_LITE
 #include "lite_time.h"
 #include "lite_broadcast.h"
@@ -74,7 +75,7 @@
 
 #define DEVICE_NAME                      "NRF_EPD"                                      /**< Name of device. Will be included in the advertising data. */
                                                                                         /**< 设备名称。将包含在广播数据中。 */
-#define APP_ADV_INTERVAL                 400                                           /**< Advertising interval in 0.625 ms units (250 ms). */
+#define APP_ADV_INTERVAL                 EPD_FULL_ADV_INTERVAL                         /**< Advertising interval in 0.625 ms units (250 ms). */
                                                                                         /**< 广播间隔（以0.625毫秒为单位，此值对应250毫秒）。 */
 #define APP_ADV_TIMEOUT_IN_SECONDS       120                                            /**< The advertising timeout (in units of seconds). */
                                                                                         /**< 广播超时时间（以秒为单位）。 */
@@ -131,6 +132,17 @@ static bool lite_shutdown_handler(nrf_pwr_mgmt_evt_t event) {
 NRF_PWR_MGMT_HANDLER_REGISTER(lite_shutdown_handler, 0);
 #endif
 static ble_advertising_t m_advertising;
+#if !EPD_IS_LITE
+void app_set_advertising_interval(uint16_t interval)
+{
+    m_advertising.adv_modes_config.ble_adv_fast_interval = interval;
+}
+
+uint16_t app_applied_advertising_interval(void)
+{
+    return (uint16_t)m_advertising.adv_params.interval;
+}
+#endif
 NRF_SDH_BLE_OBSERVER(m_advertising_ble_obs, BLE_ADV_BLE_OBSERVER_PRIO,
                      epd_advertising_on_ble_evt, &m_advertising);
 static uint16_t                          m_conn_handle = BLE_CONN_HANDLE_INVALID;       /**< Handle of the current connection. */
@@ -999,7 +1011,8 @@ void gatt_init(void) {
  */
 static void advertising_init(void) {
     APP_ERROR_CHECK(epd_advertising_init(&m_advertising, &m_adv_uuid,
-                                          APP_ADV_INTERVAL,
+                                          EPD_IS_LITE ? APP_ADV_INTERVAL :
+                                              epd_config_ble_settings().interval,
                                           (EPD_IS_LITE ? 0 : APP_ADV_TIMEOUT_IN_SECONDS * 100),
                                           APP_BLE_CONN_CFG_TAG, on_adv_evt));
 }
@@ -1198,6 +1211,9 @@ int main(void) {
             m_lite_adv_restart = false;
             advertising_start();
         }
+#else
+        if (!m_advertising.adv_modes_config.ble_adv_on_disconnect_disabled)
+            ble_epd_idle_process(&m_epd);
 #endif
         app_sched_execute();  // 执行调度队列中的事件
         if (ble_epd_take_offline_request(&m_epd)) disconnect_for_run();

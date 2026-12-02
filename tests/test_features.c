@@ -58,10 +58,10 @@ int main(void)
     assert(EPD_FEATURE_EXTERNAL_FLASH == 1);
     assert(EPD_FEATURE_INTERNAL_STORAGE == 0);
     assert(EPD_FEATURE_HOLIDAY_TABLE == 0);
-    assert(EPD_FEATURE_BROADCAST_CONFIG == 0);
+    assert(EPD_FEATURE_BROADCAST_CONFIG == 1);
     assert(EPD_FEATURE_TIME_STATUS == 0);
-    assert(EPD_FEATURE_IDLE_DISCONNECT == 0);
-    assert(EPD_CAPABILITY_BITS == 0x10FFU);
+    assert(EPD_FEATURE_IDLE_DISCONNECT == 1);
+    assert(EPD_CAPABILITY_BITS == 0x34FFU);
 #endif
 
     printf("PASS: %s profile capabilities=0x%04X (LO=0x%02X HI=0x%02X)\n",

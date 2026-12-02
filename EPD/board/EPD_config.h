@@ -44,4 +44,13 @@ void epd_config_write(epd_config_t* cfg);  // 写入 Flash
 void epd_config_clear(epd_config_t* cfg);  // 清除 Flash 中的配置
 bool epd_config_empty(epd_config_t* cfg);  // 是否为空（全 0xFF）
 
+/* Full's BLE settings are separate from the 14-byte EPD configuration. */
+typedef struct {
+    uint16_t interval;
+    uint16_t idle_timeout;
+} epd_ble_settings_t;
+
+epd_ble_settings_t epd_config_ble_settings(void);
+uint8_t epd_config_save_ble_settings(epd_ble_settings_t settings, uint32_t *revision);
+
 #endif

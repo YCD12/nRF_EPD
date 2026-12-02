@@ -6,6 +6,7 @@
 #include "epd_cmd_policy.h"
 #include "epd_offline.h"
 #include "epd_protocol.h"
+#include "epd_ext_protocol.h"
 #include "resource_protocol.h"
 
 #define EPD_CMD_QUEUE_SIZE 2U
@@ -19,6 +20,8 @@ typedef struct {
     epd_offline_t offline;
     epd_cmd_queue_t cmd_queue;
     uint32_t connection_generation;
+    uint32_t connection_last_activity;
+    bool is_notification_enabled;
     bool config_read_pending;
     uint8_t config_read_token;
     bool mode_ack_pending;
@@ -39,6 +42,7 @@ uint32_t app_sched_event_put(void *data, uint16_t length,
 }
 bool resource_protocol_entered(void) { return false; }
 static bool resource_transfer_running(void) { return false; }
+static uint32_t app_uptime_seconds(void) { return 123; }
 static void resource_transfer_receive(uint8_t *data, uint16_t length, uint32_t generation)
 {
     (void)data; (void)length; (void)generation;

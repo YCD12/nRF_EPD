@@ -68,10 +68,10 @@
 #define EPD_FEATURE_EXTERNAL_FLASH      1
 #define EPD_FEATURE_INTERNAL_STORAGE    0
 #define EPD_FEATURE_HOLIDAY_TABLE       0
-#define EPD_FEATURE_BROADCAST_CONFIG    0
+#define EPD_FEATURE_BROADCAST_CONFIG    1
 #define EPD_FEATURE_TIME_STATUS         0
 #define EPD_FEATURE_LEGACY_COMMANDS     0
-#define EPD_FEATURE_IDLE_DISCONNECT    0
+#define EPD_FEATURE_IDLE_DISCONNECT    1
 #endif
 
 /* ------------------------------------------------------------------------- */

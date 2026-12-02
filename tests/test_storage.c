@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "EPD_config.h"
+#include "epd_ext_protocol.h"
 #include "calendar_annotations.h"
 #include "calendar_annotations_store.h"
 #include "persistent_record.h"
@@ -17,6 +18,8 @@ static bool clear_during_load;
 static rs_result_t load_forced = RS_OK;
 static uint32_t now = 1U;
 static rs_result_t forced = RS_OK;
+static uint8_t config_tail[RS_CONFIG_TAIL_SIZE];
+static uint16_t advertising_interval;
 static struct {
     bool valid, tombstone;
     uint32_t magic, revision, crc;
@@ -28,7 +31,19 @@ void test_critical_enter(void) { ++depth; }
 void test_critical_exit(void) { assert(depth); --depth; }
 void app_feed_wdt(void) {}
 uint32_t app_uptime_seconds(void) { return now; }
+void app_set_advertising_interval(uint16_t interval) { advertising_interval = interval; }
 ret_code_t fm25q04b_init(void) { return NRF_SUCCESS; }
+rs_result_t resource_store_read_config_tail(uint8_t data[RS_CONFIG_TAIL_SIZE])
+{
+    memcpy(data, config_tail, sizeof(config_tail));
+    return RS_OK;
+}
+
+uint32_t resource_get_u32(const uint8_t *p) { return resource_decode_u32(p); }
+void resource_put_u32(uint8_t *p, uint32_t value)
+{
+    for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(value >> (8U * i));
+}
 
 uint32_t persistent_record_data_crc(const void *data, uint16_t length)
 {
@@ -79,6 +94,7 @@ rs_result_t persistent_record_save(uint16_t id, uint32_t magic, const void *data
         return forced;
     }
     records[id].valid = true;
+    if (id == RS_PART_EPD_CONFIG) memset(config_tail, 0xFF, sizeof(config_tail));
     records[id].tombstone = tombstone;
     records[id].magic = magic;
     records[id].revision++;
@@ -87,6 +103,62 @@ rs_result_t persistent_record_save(uint16_t id, uint32_t magic, const void *data
     if (length) memcpy(records[id].data, data, length);
     *info = (persistent_record_info_t){records[id].revision, records[id].crc, length};
     return RS_OK;
+}
+
+rs_result_t persistent_record_save_config(uint32_t magic, const void *data, uint16_t length,
+                                          const uint8_t tail[RS_CONFIG_TAIL_SIZE],
+                                          persistent_record_info_t *info)
+{
+    rs_result_t result = persistent_record_save(RS_PART_EPD_CONFIG, magic, data, length,
+                                                length == 0U, info);
+    if (result == RS_OK && tail) memcpy(config_tail, tail, sizeof(config_tail));
+    return result;
+}
+
+static void test_full_ble_settings(void)
+{
+    const uint16_t id = RS_PART_EPD_CONFIG;
+    epd_config_t cfg = { .week_start = 1U, .model_id = 7U };
+    persistent_record_info_t info;
+    assert(persistent_record_save(id, CFG_MAGIC, &cfg, sizeof(cfg), false, &info) == RS_OK);
+    epd_config_t loaded;
+    epd_config_init(&loaded);
+    epd_config_read(&loaded);
+    assert(epd_config_ble_settings().interval == EPD_FULL_ADV_INTERVAL);
+    assert(epd_config_ble_settings().idle_timeout == 0U);
+
+    uint32_t revision;
+    epd_ble_settings_t settings = { 1600U, 300U };
+    forced = RS_IO;
+    assert(epd_config_save_ble_settings(settings, &revision) == RS_IO);
+    assert(epd_config_ble_settings().idle_timeout == 0U);
+    assert(advertising_interval == EPD_FULL_ADV_INTERVAL);
+    forced = RS_OK;
+    assert(epd_config_save_ble_settings(settings, &revision) == RS_OK);
+    assert(advertising_interval == settings.interval);
+    assert(epd_config_ble_settings().idle_timeout == 300U);
+    assert(records[id].length == sizeof(cfg));
+
+    epd_config_init(&loaded);
+    epd_config_read(&loaded);
+    assert(!memcmp(&cfg, &loaded, sizeof(cfg)));
+    assert(advertising_interval == settings.interval);
+    assert(epd_config_ble_settings().idle_timeout == 300U);
+
+    loaded.week_start = 0U;
+    epd_config_write(&loaded);
+    epd_config_process();
+    epd_config_init(&loaded);
+    epd_config_read(&loaded);
+    assert(loaded.week_start == 0U && epd_config_ble_settings().idle_timeout == 300U);
+
+    epd_config_clear(&loaded);
+    epd_config_process();
+    epd_config_init(&loaded);
+    epd_config_read(&loaded);
+    assert(epd_config_empty(&loaded));
+    assert(advertising_interval == EPD_FULL_ADV_INTERVAL);
+    assert(epd_config_ble_settings().idle_timeout == 0U);
 }
 
 static void on_applied(void) { ++applied; }
@@ -426,6 +498,7 @@ int main(void)
     test_config_read_recovery();
     test_annotation_read_recovery();
     test_annotation_clear_during_reload();
+    test_full_ble_settings();
     puts("PASS: external config/annotation records, dedup, retry, tombstone and deferred clear");
     return 0;
 }

@@ -346,6 +346,25 @@ rs_result_t resource_store_write(uint32_t offset, const uint8_t *data, size_t le
 rs_result_t resource_store_buffered_write(uint32_t offset, const uint8_t *data, size_t length)
 { return write_data(offset, data, length, true); }
 
+rs_result_t resource_store_read_config_tail(uint8_t data[RS_CONFIG_TAIL_SIZE])
+{
+    if (!data || !m_read_cache.valid || m_read_cache.id != RS_PART_EPD_CONFIG ||
+        m_read_cache.length > RS_SECTOR_SIZE - RS_HEADER_SIZE - RS_CONFIG_TAIL_SIZE) return RS_INVALID;
+    return read_flash(m_read_cache.offset + RS_SECTOR_SIZE - RS_CONFIG_TAIL_SIZE,
+                      data, RS_CONFIG_TAIL_SIZE);
+}
+
+rs_result_t resource_store_write_config_tail(const uint8_t data[RS_CONFIG_TAIL_SIZE])
+{
+    if (!data || m_update.active != RS_PART_EPD_CONFIG || m_update.failed ||
+        m_update.length > RS_SECTOR_SIZE - RS_HEADER_SIZE - RS_CONFIG_TAIL_SIZE) return RS_INVALID;
+    uint8_t check[RS_CONFIG_TAIL_SIZE];
+    uint32_t address = m_update.partition.offset + RS_SECTOR_SIZE - sizeof(check);
+    if (fm25q04b_write(address, data, sizeof(check)) != NRF_SUCCESS ||
+        read_flash(address, check, sizeof(check)) != RS_OK) return fail_io();
+    return memcmp(data, check, sizeof(check)) ? RS_CRC : RS_OK;
+}
+
 rs_result_t resource_store_commit(void)
 {
     uint8_t b[RS_HEADER_SIZE], check[RS_HEADER_SIZE];

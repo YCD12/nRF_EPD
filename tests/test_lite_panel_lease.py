@@ -28,8 +28,7 @@ def function(name, code=source):
 fixture = (ROOT / 'tests/service_lifecycle_fixture.c').read_text(encoding='utf-8')
 fixture = fixture[:fixture.index('/* PRODUCTION_HANDLERS */')]
 fixture = fixture.replace('bool config_read_pending;', '''bool config_read_pending;
-    unsigned connection_last_activity, lite_annotations_offset;
-    bool idle_disconnect_requested, connection_was_busy;
+    unsigned lite_annotations_offset;
     bool time_status_pending, time_status_subscribed, annotations_incompatible_pending;''')
 fixture = fixture.replace('assert(refs); sleeps++;',
                           '''assert(refs && current->is_refreshing); sleeps++;

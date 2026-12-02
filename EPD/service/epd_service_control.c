@@ -16,11 +16,14 @@
 #include "calendar_annotations_store.h"
 #include "resource_store.h"
 #include "resource_layout.h"
+#include "epd_ext_protocol.h"
 #if EPD_IS_LITE
 #include "lite_time.h"
 #include "lite_broadcast.h"
 #include "lite_holiday_transfer.h"
-#include "epd_ext_protocol.h"
+#else
+#include "persistent_record.h"
+#include "resource_protocol.h"
 #endif
 
 /* 拼 t=/v=/mtu= 通知串。 */
@@ -207,6 +210,70 @@ void epd_config_readback_process(ble_epd_t *p_epd)
     if (ble_epd_notification_try_send(p_epd, reply, sizeof(reply)) == NRF_SUCCESS)
         p_epd->config_read_pending = false;
 }
+
+#if !EPD_IS_LITE
+static void encode_broadcast(uint8_t *value, uint16_t interval)
+{
+    /* Always discoverable: mode, interval (LE), schema, reserved. */
+    resource_put_u32(value, (uint32_t)interval << 8 | (uint32_t)EPD_EXT_SCHEMA_V1 << 24);
+    value[4] = 0U;
+}
+
+uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t *reply)
+{
+    uint8_t op = q[1], record = q[2];
+    bool broadcast = record == EPD_EXT_RECORD_BROADCAST;
+    reply[0] = EPD_RSP_EXT;
+    reply[1] = op;
+    reply[2] = record;
+    reply[3] = q[4];
+    reply[4] = RS_INVALID;
+    bool set = op == EPD_EXT_OP_SET;
+    if (q[3] != EPD_EXT_SCHEMA_V1 || q[4] == 0U ||
+        (!broadcast && record != EPD_EXT_RECORD_IDLE_TIMEOUT) ||
+        (!set && op != EPD_EXT_OP_GET) ||
+        length != (set ? (broadcast ? 10U : 7U) : EPD_EXT_HEADER_LEN)) return EPD_EXT_RESP_HEADER_LEN;
+
+    epd_ble_settings_t settings = epd_config_ble_settings();
+    uint32_t revision;
+    if (set) {
+        if (broadcast) {
+            if (q[5] > 1U || q[8] != EPD_EXT_SCHEMA_V1 || q[9] != 0U) return EPD_EXT_RESP_HEADER_LEN;
+            settings.interval = resource_decode_u16(q + 6);
+            if (settings.interval < EPD_ADV_INTERVAL_MIN || settings.interval > EPD_ADV_INTERVAL_MAX)
+                return EPD_EXT_RESP_HEADER_LEN;
+            if (q[5] == 1U) {
+                reply[4] = RS_INCOMPATIBLE;
+                return EPD_EXT_RESP_HEADER_LEN;
+            }
+        } else {
+            settings.idle_timeout = resource_decode_u16(q + 5);
+        }
+        reply[4] = RS_BUSY;
+        if (resource_protocol_entered()) return EPD_EXT_RESP_HEADER_LEN;
+        reply[4] = epd_config_save_ble_settings(settings, &revision);
+        if (reply[4] != RS_OK) return EPD_EXT_RESP_HEADER_LEN;
+        if (broadcast) {
+            resource_put_u32(reply + 5, revision);
+            resource_put_u32(reply + 9, persistent_record_data_crc(q + 5, 5U));
+            reply[13] = settings.interval != app_applied_advertising_interval();
+            return 14U;
+        }
+    }
+
+    reply[4] = RS_OK;
+    if (!broadcast) {
+        reply[5] = (uint8_t)settings.idle_timeout;
+        reply[6] = (uint8_t)(settings.idle_timeout >> 8);
+        return 7U;
+    }
+    uint16_t applied = app_applied_advertising_interval();
+    encode_broadcast(reply + 5, settings.interval);
+    encode_broadcast(reply + 10, applied);
+    reply[15] = settings.interval != applied;
+    return 16U;
+}
+#endif
 
 /* Reliable control notifications are retried from main, never busy-waited
  * inside a BLE callback. Disconnect generations prevent replies leaking into

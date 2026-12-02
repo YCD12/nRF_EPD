@@ -3,10 +3,12 @@
 #include "resource_layout.h"
 #include "fm25q04b.h"
 #include "app_util_platform.h"
+#include "epd_ext_protocol.h"
 #include "main.h"
 #include <string.h>
 
 #define EPD_CONFIG_RECORD_MAGIC 0x31435045UL /* EPC1 */
+#define BLE_SETTINGS_MAGIC 0x31454C42UL /* BLE1 */
 
 /* BLE handlers may replace the requested value while main is writing. The
  * snapshot remains immutable for the complete erase/program/commit cycle. */
@@ -15,6 +17,67 @@ static volatile bool m_pending, m_busy, m_clear, m_clear_done, m_result_pending,
 static bool m_committed_valid;
 static uint8_t m_attempts, m_result;
 static uint32_t m_due, m_revision, m_data_crc;
+static epd_ble_settings_t m_ble = { EPD_FULL_ADV_INTERVAL, 0U };
+
+epd_ble_settings_t epd_config_ble_settings(void) { return m_ble; }
+
+static void apply_ble_settings(epd_ble_settings_t settings)
+{
+    m_ble = settings;
+    app_set_advertising_interval(settings.interval);
+}
+
+static rs_result_t load_ble_settings(epd_ble_settings_t *settings)
+{
+    uint8_t data[RS_CONFIG_TAIL_SIZE];
+    rs_result_t result = resource_store_read_config_tail(data);
+    if (result != RS_OK) return result;
+    uint16_t interval = resource_decode_u16(data + 4);
+    if (resource_get_u32(data) == BLE_SETTINGS_MAGIC &&
+        resource_get_u32(data + 8) == persistent_record_data_crc(data, 8U) &&
+        interval >= EPD_ADV_INTERVAL_MIN && interval <= EPD_ADV_INTERVAL_MAX) {
+        settings->interval = interval;
+        settings->idle_timeout = resource_decode_u16(data + 6);
+    }
+    return RS_OK;
+}
+
+static rs_result_t save_config(const epd_config_t *config, epd_ble_settings_t settings)
+{
+    uint8_t data[RS_CONFIG_TAIL_SIZE];
+    const uint8_t *tail = NULL;
+    if (config && (settings.interval != EPD_FULL_ADV_INTERVAL || settings.idle_timeout != 0U)) {
+        resource_put_u32(data, BLE_SETTINGS_MAGIC);
+        resource_put_u32(data + 4, (uint32_t)settings.idle_timeout << 16 | settings.interval);
+        resource_put_u32(data + 8, persistent_record_data_crc(data, 8U));
+        tail = data;
+    }
+    persistent_record_info_t info;
+    rs_result_t result = persistent_record_save_config(EPD_CONFIG_RECORD_MAGIC, config,
+                                                       config ? sizeof(*config) : 0U, tail, &info);
+    if (result == RS_OK) {
+        m_committed_valid = config != NULL;
+        m_revision = info.revision;
+        m_data_crc = info.data_crc;
+    } else if (result != RS_BUSY) {
+        /* A failed single-copy write may already have erased the old record. */
+        m_committed_valid = false;
+    }
+    return result;
+}
+
+uint8_t epd_config_save_ble_settings(epd_ble_settings_t settings, uint32_t *revision)
+{
+    if (epd_config_busy() || m_read_pending) return RS_BUSY;
+    if (!m_committed_valid || settings.interval != m_ble.interval ||
+        settings.idle_timeout != m_ble.idle_timeout) {
+        rs_result_t result = save_config(&m_committed, settings);
+        if (result != RS_OK) return result;
+        apply_ble_settings(settings);
+    }
+    *revision = m_revision;
+    return RS_OK;
+}
 
 uint32_t epd_config_init(epd_config_t *cfg)
 {
@@ -22,6 +85,8 @@ uint32_t epd_config_init(epd_config_t *cfg)
     m_pending = m_busy = m_clear = m_clear_done = m_result_pending = false;
     m_read_pending = false;
     m_committed_valid = false;
+    memset(&m_committed, 0xFF, sizeof(m_committed));
+    apply_ble_settings((epd_ble_settings_t){ EPD_FULL_ADV_INTERVAL, 0U });
     m_attempts = 0U;
     m_due = 0U;
     /* Resource damage must not prevent BLE recovery from starting. */
@@ -32,22 +97,24 @@ uint32_t epd_config_init(epd_config_t *cfg)
 void epd_config_read(epd_config_t *cfg)
 {
     persistent_record_info_t info;
-    memset(cfg, 0xFF, sizeof(*cfg));
-    rs_result_t r = persistent_record_load(RS_PART_EPD_CONFIG, EPD_CONFIG_RECORD_MAGIC,
-                                           cfg, sizeof(*cfg), &info);
-    m_read_pending = r == RS_IO || r == RS_BUSY;
-    if (m_read_pending) m_due = app_uptime_seconds() + 1U;
-    if (r == RS_OK && info.length == sizeof(*cfg)) {
-        m_committed = *cfg;
-        m_committed_valid = true;
-        m_revision = info.revision;
-        m_data_crc = info.data_crc;
-    } else {
+    rs_result_t result = persistent_record_load(RS_PART_EPD_CONFIG, EPD_CONFIG_RECORD_MAGIC,
+                                               cfg, sizeof(*cfg), &info);
+    epd_ble_settings_t settings = { EPD_FULL_ADV_INTERVAL, 0U };
+    bool valid = result == RS_OK && info.length == sizeof(*cfg);
+    if (valid) result = load_ble_settings(&settings);
+    else {
         memset(cfg, 0xFF, sizeof(*cfg));
-        m_committed_valid = false;
-        m_revision = 0U;
-        m_data_crc = 0U;
+        info.revision = 0U;
+        info.data_crc = 0U;
     }
+    m_revision = info.revision;
+    m_data_crc = info.data_crc;
+    bool retry = result == RS_IO || result == RS_BUSY;
+    m_read_pending = retry;
+    if (valid || !retry) memcpy(&m_committed, cfg, sizeof(*cfg));
+    m_committed_valid = valid;
+    if (retry) m_due = app_uptime_seconds() + 1U;
+    else apply_ble_settings(settings);
 }
 
 bool epd_config_read_pending(void) { return m_read_pending; }
@@ -94,13 +161,9 @@ bool epd_config_is_saved(const epd_config_t *cfg)
            memcmp(cfg, &m_committed, sizeof(*cfg)) == 0;
 }
 
-static void publish_result(rs_result_t result, const persistent_record_info_t *info)
+static void publish_result(rs_result_t result)
 {
     m_result = (uint8_t)result;
-    if (info != NULL) {
-        m_revision = info->revision;
-        m_data_crc = info->data_crc;
-    }
     m_result_pending = true;
 }
 
@@ -135,36 +198,26 @@ void epd_config_process(void)
 
     if (!clearing && m_committed_valid &&
         memcmp(&m_snapshot, &m_committed, sizeof(m_snapshot)) == 0) {
-        persistent_record_info_t same = {m_revision, m_data_crc, sizeof(m_snapshot)};
         m_busy = false;
         m_attempts = 0U;
-        publish_result(RS_OK, &same);
+        publish_result(RS_OK);
         return;
     }
 
-    persistent_record_info_t info;
-    uint16_t attempted_length = clearing ? 0U : sizeof(m_snapshot);
-    uint32_t attempted_crc = persistent_record_data_crc(clearing ? NULL : &m_snapshot,
-                                                        attempted_length);
-    rs_result_t r = persistent_record_save(RS_PART_EPD_CONFIG, EPD_CONFIG_RECORD_MAGIC,
-                                           clearing ? NULL : &m_snapshot,
-                                           attempted_length, clearing, &info);
-    m_busy = false;
+    rs_result_t r = save_config(clearing ? NULL : &m_snapshot, m_ble);
     if (r == RS_OK) {
         m_attempts = 0U;
         if (clearing) {
             m_clear_done = true;
             m_clear = false;
-            m_committed_valid = false;
         } else {
             m_committed = m_snapshot;
-            m_committed_valid = true;
         }
-        publish_result(r, &info);
+        m_busy = false;
+        publish_result(r);
         return;
     }
-    /* A failed single-copy write may already have erased the old record. */
-    if (r != RS_BUSY) m_committed_valid = false;
+    m_busy = false;
     if (r == RS_BUSY || ++m_attempts <= 3U) {
         m_due = now + 1U;
         if (!clearing) m_pending = true;
@@ -172,8 +225,9 @@ void epd_config_process(void)
     }
     m_attempts = 0U;
     if (clearing) m_clear = false;
-    persistent_record_info_t failed = {0U, attempted_crc, attempted_length};
-    publish_result(r, &failed);
+    m_revision = 0U;
+    m_data_crc = clearing ? 0U : persistent_record_data_crc(&m_snapshot, sizeof(m_snapshot));
+    publish_result(r);
 }
 
 bool epd_config_empty(epd_config_t *cfg)
