@@ -168,6 +168,12 @@ class GeneratedResources:
 # Input hashing / provenance
 # ---------------------------------------------------------------------------
 
+# Text inputs are hashed in canonical LF form so the provenance digest does not
+# depend on the checkout's line-ending settings (core.autocrlf, .gitattributes).
+# Binary tables are hashed byte-for-byte.
+_TEXT_INPUT_SUFFIXES = frozenset({'.json', '.py'})
+
+
 def _input_entries(layout_path=UI_LAYOUT_PATH, calendar_data=None):
     entries = [
         ('ui-schema', UI_SCHEMA_PATH),
@@ -186,12 +192,18 @@ def _input_entries(layout_path=UI_LAYOUT_PATH, calendar_data=None):
             payload = Path(path).read_bytes()
         except OSError as error:
             raise ValueError(f'cannot read input {label} ({path}): {error}') from error
+        if Path(path).suffix.lower() in _TEXT_INPUT_SUFFIXES:
+            payload = payload.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
         data.append((label, payload))
     return data
 
 
 def input_sha256(layout_path=UI_LAYOUT_PATH, calendar_data=None):
-    """SHA-256 over every data/codec input used by the generated artifacts."""
+    """SHA-256 over every data/codec input used by the generated artifacts.
+
+    Text inputs are canonicalized to LF first, so the digest is stable across
+    Windows and Linux checkouts; binary tables are hashed byte-for-byte.
+    """
     calendar_data = _resolve_calendar_data(calendar_data)
     digest = hashlib.sha256()
     for label, payload in _input_entries(layout_path, calendar_data):
