@@ -29,7 +29,9 @@ web_min_definitions = re.findall(
     r"\bconst NEW_WEB_MIN_FIRMWARE_VERSION\s*=\s*(0x[0-9a-fA-F]+)", web)
 assert len(web_min_definitions) == 1, "Define the new/legacy page boundary once"
 web_min = int(web_min_definitions[0], 16)
-assert fw_version == web_min == 0x21
+assert web_min == 0x21, f"The current web protocol must still accept 0x21, got {web_min:#x}"
+assert web_min <= fw_version <= 0xFF, (
+    f"APP_VERSION {fw_version:#x} must fit the BLE version byte and meet web minimum {web_min:#x}")
 assert int(re.search(r"#define EPD_EXT_RECORD_CALENDAR\s+(\d+)U",
                      (ROOT / "EPD/service/epd_ext_protocol.h").read_text(encoding="utf-8")).group(1)) == int(
     re.search(r"const LITE_CALENDAR_RECORD = (\d+);", web).group(1))
@@ -50,4 +52,4 @@ for name in ("MIN_VERSION", "FULL_MIN_VERSION", "TYPOGRAPHY_MIN_VERSION", "TIMIN
     assert re.search(r"get " + name + r"\(\)\s*\{\s*return firmwarePolicy.newWebMinVersion;", todo_web), name
 assert re.search(r"MODE_TODO_CALENDAR\s*=\s*4\b", gui_header)
 assert re.search(r"MODE_TODO\s*=\s*5\b", gui_header)
-print("PASS: firmware/web command IDs and minimum version match")
+print(f"PASS: firmware/web command IDs match and APP_VERSION {fw_version:#x} meets web minimum {web_min:#x}")
