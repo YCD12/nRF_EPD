@@ -87,9 +87,7 @@ static uint16_t m_driver_refs = 0;  // 驱动引用计数(用于支持多次初�
  */
 void EPD_GPIO_Load(epd_config_t* cfg) {
     if (cfg == NULL) return;
-#if EPD_IS_LITE
     if (EPD_EN_PIN != cfg->en_pin) pinMode(EPD_EN_PIN, DEFAULT);
-#endif
 
     EPD_MOSI_PIN = cfg->mosi_pin;
     EPD_SCLK_PIN = cfg->sclk_pin;
@@ -100,12 +98,10 @@ void EPD_GPIO_Load(epd_config_t* cfg) {
     EPD_BS_PIN = cfg->bs_pin;
     EPD_EN_PIN = cfg->en_pin;
     EPD_LED_PIN = cfg->led_pin;
-#if EPD_IS_LITE
     if (!m_driver_refs && EPD_EN_PIN != 0xFFU) {
         digitalWrite(EPD_EN_PIN, LOW);
         pinMode(EPD_EN_PIN, OUTPUT);
     }
-#endif
 }
 
 /**
@@ -183,7 +179,7 @@ void EPD_GPIO_Uninit(void) {
     digitalWrite(EPD_RST_PIN, LOW);
     if (EPD_EN_PIN != 0xFF) digitalWrite(EPD_EN_PIN, LOW);
 
-    // 恢复所有引脚为默认状态(断开连接)
+    // 恢复信号引脚为默认状态(断开连接)，保持 EN 低电平关断电源
     pinMode(EPD_MOSI_PIN, DEFAULT);
     pinMode(EPD_SCLK_PIN, DEFAULT);
     pinMode(EPD_CS_PIN, DEFAULT);
@@ -193,16 +189,8 @@ void EPD_GPIO_Uninit(void) {
     /* 可选引脚不单独判断 0xFF：pinMode() 内部有 nrf_gpio_pin_present_check()，
      * 对无效 pin 直接返回；C-06 实测加判断后反而 +12 B（pin 是运行期变量）。 */
     pinMode(EPD_BS_PIN, DEFAULT);
-    pinMode(EPD_EN_PIN, DEFAULT);
     pinMode(EPD_LED_PIN, DEFAULT);
-#if EPD_IS_LITE
-    /* EN has active-high semantics in Init. Hold it off instead of leaving
-     * an enabled power rail dependent on a floating high-impedance pin. */
-    if (EPD_EN_PIN != 0xFFU) {
-        digitalWrite(EPD_EN_PIN, LOW);
-        pinMode(EPD_EN_PIN, OUTPUT);
-    }
-#endif
+    if (EPD_EN_PIN != 0xFFU) pinMode(EPD_EN_PIN, OUTPUT);
 }
 
 // SPI通信函数

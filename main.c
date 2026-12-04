@@ -1150,6 +1150,8 @@ int main(void) {
     // NRF_DRV_WDT_DEAFULT_CONFIG 最终取 60000 ms。修改超时只改 WDT_CONFIG_RELOAD_VALUE 一处，
     // 并用 grep app_feed_wdt 审计最长喂狗间隔。
     nrf_drv_wdt_config_t config = NRF_DRV_WDT_DEAFULT_CONFIG;
+    /* Avoid nRF52811 erratum 88 when the CPU enters System ON idle. */
+    config.behaviour = NRF_WDT_BEHAVIOUR_RUN_SLEEP;
     APP_ERROR_CHECK(nrf_drv_wdt_init(&config, wdt_event_handler));  // 初始化看门狗
     APP_ERROR_CHECK(nrf_drv_wdt_channel_alloc(&m_wdt_channel_id));  // 分配看门狗通道
     nrf_drv_wdt_enable();  // 启动看门狗

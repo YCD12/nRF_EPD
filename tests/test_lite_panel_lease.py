@@ -178,11 +178,14 @@ parking = r'''
 #include "epd_features.h"
 #include "EPD_config.h"
 enum { DEFAULT, OUTPUT, LOW=0 };
-static unsigned modes[32], levels[32], writes, uninits;
+static unsigned modes[32], levels[32], writes, uninits, en_releases;
 static unsigned EPD_MOSI_PIN, EPD_SCLK_PIN, EPD_CS_PIN, EPD_DC_PIN, EPD_RST_PIN;
 static unsigned EPD_BUSY_PIN, EPD_BS_PIN, EPD_EN_PIN=255, EPD_LED_PIN;
 static unsigned m_driver_refs, spi;
-static void pinMode(unsigned pin,unsigned mode) { if (pin<32) modes[pin]=mode; }
+static void pinMode(unsigned pin,unsigned mode) {
+    if (pin==7 && mode==DEFAULT) ++en_releases;
+    if (pin<32) modes[pin]=mode;
+}
 static void digitalWrite(unsigned pin,unsigned value) {
     assert(pin<32);levels[pin]=value;++writes;
 }
@@ -193,15 +196,15 @@ int main(void) {
     epd_config_t cfg={.mosi_pin=20,.sclk_pin=19,.cs_pin=6,.dc_pin=5,
         .rst_pin=4,.busy_pin=3,.bs_pin=2,.en_pin=7,.led_pin=18};
     EPD_GPIO_Load(&cfg);
-    assert(modes[7]==(EPD_IS_LITE?OUTPUT:DEFAULT) && !levels[7]);
+    assert(modes[7]==OUTPUT && !levels[7]);
     modes[7]=OUTPUT;levels[7]=1;m_driver_refs=2;unsigned before=writes;
     EPD_GPIO_Uninit();assert(m_driver_refs==1 && !uninits && writes==before && levels[7]);
     EPD_GPIO_Uninit();assert(!m_driver_refs && uninits==1 && !levels[7]);
-    assert(modes[7]==(EPD_IS_LITE?OUTPUT:DEFAULT));
+    assert(modes[7]==OUTPUT && en_releases==0);
     assert(modes[20]==DEFAULT && modes[19]==DEFAULT && modes[6]==DEFAULT);
     EPD_GPIO_Uninit();assert(uninits==1); /* Underflow is forbidden. */
     cfg.en_pin=8;EPD_GPIO_Load(&cfg);
-    assert(modes[7]==DEFAULT && modes[8]==(EPD_IS_LITE?OUTPUT:DEFAULT));
+    assert(modes[7]==DEFAULT && en_releases==1 && modes[8]==OUTPUT && !levels[8]);
     cfg.en_pin=255;EPD_GPIO_Load(&cfg);assert(modes[8]==DEFAULT);
     m_driver_refs=1;EPD_GPIO_Uninit();assert(uninits==2); /* Optional EN absent. */
     puts("PASS: EN held off, balanced references, pin reassignment and optional EN");
