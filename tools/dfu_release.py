@@ -301,7 +301,11 @@ def validate_bootloader_uicr(path: Path) -> None:
 
 
 def run(command: list[str]) -> str:
-    completed = subprocess.run(command, check=True, text=True, capture_output=True)
+    completed = subprocess.run(command, capture_output=True, encoding='utf-8', errors='replace')
+    if completed.returncode:
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        failure = f'{command[0]} exited with code {completed.returncode}'
+        raise ReleaseError(f'{failure}\n{detail}' if detail else failure)
     return completed.stdout + completed.stderr
 
 
@@ -604,6 +608,17 @@ def build_release(args: argparse.Namespace, *, require_ssd1619_identity: bool = 
     return result
 
 
+def default_tool(name: str) -> str:
+    override = os.environ.get(name.upper())
+    if override:
+        return override
+    if os.name == 'nt':
+        bundled = ROOT / 'tools' / 'windows_tools' / f'{name}.exe'
+        if bundled.is_file():
+            return str(bundled)
+    return shutil.which(name) or name
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--application', type=Path)
@@ -624,8 +639,8 @@ def main() -> None:
                         default=Path('SDK/17.1.0_ddde560/dfu/sdk_config.h'))
     parser.add_argument('--resources-dir', type=Path,
                         help='directory containing audited ERS packages paired with this release')
-    parser.add_argument('--nrfutil', default=os.environ.get('NRFUTIL') or shutil.which('nrfutil') or 'nrfutil')
-    parser.add_argument('--mergehex', default=os.environ.get('MERGEHEX') or shutil.which('mergehex') or 'mergehex')
+    parser.add_argument('--nrfutil', default=default_tool('nrfutil'))
+    parser.add_argument('--mergehex', default=default_tool('mergehex'))
     args = parser.parse_args()
     if args.print_application_version:
         try:

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -444,6 +445,23 @@ class DfuReleaseTests(unittest.TestCase):
                                        f'0x{value:02x}' for value in invalid_key)):
                     with self.assertRaises(release.ReleaseError):
                         release.validate_bootloader_signing_key('nrfutil', Path('private.pem'), boot)
+
+    @unittest.skipUnless(os.name == 'nt', 'uses bundled Windows tools')
+    def test_bundled_tools_take_precedence_over_path_on_windows(self):
+        for name in ('nrfutil', 'mergehex'):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name.upper(): ''}), \
+                    mock.patch.object(release.shutil, 'which', return_value=f'other-{name}'):
+                self.assertEqual(release.default_tool(name), str(ROOT / 'tools/windows_tools' / f'{name}.exe'))
+                with mock.patch.dict(os.environ, {name.upper(): f'custom-{name}'}):
+                    self.assertEqual(release.default_tool(name), f'custom-{name}')
+
+    def test_failed_external_tool_preserves_utf8_diagnostics(self):
+        detail = '拒绝访问。'
+        script = f'import sys; sys.stderr.buffer.write(bytes.fromhex({detail.encode("utf-8").hex()!r})); sys.exit(3)'
+        with self.assertRaises(release.ReleaseError) as failure:
+            release.run([sys.executable, '-c', script])
+        self.assertIn('exited with code 3', str(failure.exception))
+        self.assertIn(detail, str(failure.exception))
 
     def test_app_stops_before_both_retained_pages(self):
         ranges = [(0x19000, 0x27000)]
