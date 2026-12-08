@@ -1,13 +1,9 @@
 // 新旧网页共用此协议分界，具体功能由设备能力决定。
 const NEW_WEB_MIN_FIRMWARE_VERSION = 0x21;
-const LITE_NATIVE_ANNOTATION_FONT_VERSION = 0x22;
 const EpdFirmwarePolicy = Object.freeze({
   newWebMinVersion: NEW_WEB_MIN_FIRMWARE_VERSION,
   isNewFirmware(version) {
     return Number.isInteger(version) && version >= NEW_WEB_MIN_FIRMWARE_VERSION;
-  },
-  hasLiteNativeAnnotationFont(version) {
-    return Number.isInteger(version) && version >= LITE_NATIVE_ANNOTATION_FONT_VERSION;
   },
 });
 globalThis.EpdFirmwarePolicy = EpdFirmwarePolicy;
@@ -133,6 +129,7 @@ let broadcastWaiter = null;
 let broadcastToken = 0;
 let holidayWaiter = null;
 let holidayToken = 0;
+const LITE_ANNOTATION_RECORD = 4;
 const LITE_CALENDAR_RECORD = 6;
 const LITE_TODO_RECORD = 5;
 const LITE_IDLE_TIMEOUT_RECORD = 7;
@@ -419,17 +416,30 @@ function deviceSupportsLiteTodoCounts() {
   return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 && liteTodoCounts;
 }
 
-async function litePersonalState(record, owner, timeoutMs = 45000) {
-  const bytes = await holidayRequest(0, [], nextHolidayToken(), owner, timeoutMs, record);
-  if (bytes.length !== 13) throw new Error('内置存储状态长度错误');
+const LITE_PERSONAL_READ_SCHEMA = 2;
+const LITE_PERSONAL_REPLY_MAX = 64;
+const LITE_ANNOTATION_STATUS_NATIVE_BITMAPS = 1;
+
+async function litePersonalState(record, owner, timeoutMs = 45000, probeNativeAnnotation = false) {
+  const request = schema => holidayRequest(0, [], nextHolidayToken(), owner, timeoutMs, record, schema);
+  let bytes;
+  if (probeNativeAnnotation) {
+    try {
+      bytes = await request(LITE_PERSONAL_READ_SCHEMA);
+    } catch (error) {
+      if (error.status !== 1) throw error;
+    }
+  }
+  bytes ??= await request(1);
+  const extended = probeNativeAnnotation && bytes.length === 14;
+  if (bytes.length !== 13 && !extended) throw new Error('内置存储状态长度错误');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const max = view.getUint16(5, true), length = view.getUint16(7, true);
   if (!max || max > 1548 || length > max) throw new Error('内置存储容量不兼容');
-  return { max, length, crc: view.getUint32(9, true) };
+  return { max, length, crc: view.getUint32(9, true),
+    nativeAnnotationFont: extended && !!(bytes[13] & LITE_ANNOTATION_STATUS_NATIVE_BITMAPS) };
 }
 
-const LITE_PERSONAL_READ_SCHEMA = 2;
-const LITE_PERSONAL_REPLY_MAX = 64;
 let litePersonalReadCache = { deviceId: '', records: new Map() };
 
 function litePersonalBody(bytes) {
@@ -516,7 +526,7 @@ function litePersonalPack(record, data, texts, capacity, uploadedGlyphs = null) 
   const codes = uploaded ? [] : litePersonalCodepoints(texts);
   const length = 2 + data.length + (uploaded ? uploaded.length : 20 * codes.length);
   if (length > capacity) {
-    const kind = record === 4 ? '日期标注' : '待办';
+    const kind = record === LITE_ANNOTATION_RECORD ? '日期标注' : '待办';
     const error = new Error(`${kind}文字和字模需要 ${length} B，设备上限 ${capacity} B。请缩短内容或删除部分条目后再保存。`);
     error.code = 'LITE_PERSONAL_CAPACITY';
     error.requiredBytes = length;
@@ -539,14 +549,17 @@ function litePersonalPack(record, data, texts, capacity, uploadedGlyphs = null) 
 }
 
 async function litePersonalSave(record, data, texts, owner, acceptExisting, uploadedGlyphs = null) {
-  if (uploadedGlyphs instanceof Uint8Array) {
-    if (record !== 4 || !EpdFirmwarePolicy.hasLiteNativeAnnotationFont(appVersion))
-      throw new Error('当前固件不支持原生日期标注字模');
-  } else if (uploadedGlyphs && (record !== LITE_TODO_RECORD || !deviceSupportsLiteTodoFontUpload()))
+  const prepareAnnotationFont = record === LITE_ANNOTATION_RECORD && typeof uploadedGlyphs === 'function';
+  if (!prepareAnnotationFont && uploadedGlyphs &&
+      (record !== LITE_TODO_RECORD || !deviceSupportsLiteTodoFontUpload()))
     throw new Error('当前固件不支持上传待办字模');
   const deviceId = bleDevice?.id || '', generation = connectionGeneration;
-  const state = await litePersonalState(record, owner);
+  const state = await litePersonalState(record, owner, undefined, prepareAnnotationFont);
   if (generation !== connectionGeneration) throw new Error('连接已更换，请重新读取内置存储');
+  if (prepareAnnotationFont) {
+    uploadedGlyphs = state.nativeAnnotationFont ? await uploadedGlyphs() : null;
+    if (generation !== connectionGeneration) throw new Error('连接已更换，请重新读取内置存储');
+  }
   if (acceptExisting && state.length) {
     const existing = await litePersonalRead(record, owner, state);
     if (!acceptExisting(existing)) return null;

@@ -101,9 +101,10 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
     }
 #endif
     if (calendar) { type=LITE_CALENDAR_TYPE; max_size=LITE_CALENDAR_MAX; }
-    bool wide_read = personal && q[3]==EPD_EXT_PERSONAL_READ_SCHEMA && op==EPD_EXT_OP_GET && n==7U;
+    bool personal_read_v2 = personal && q[3]==EPD_EXT_PERSONAL_READ_SCHEMA && op==EPD_EXT_OP_GET &&
+        (n==7U || (n==5U && record==EPD_EXT_RECORD_ANNOTATIONS));
     if(q[0]!=EPD_CMD_EXT || (!personal && !calendar && record!=EPD_EXT_RECORD_HOLIDAY) ||
-        (q[3]!=EPD_EXT_SCHEMA_V1 && !wide_read) || !t || n>244) return 5;
+        (q[3]!=EPD_EXT_SCHEMA_V1 && !personal_read_v2) || !t || n>244) return 5;
     if(writing) return header(r,op,t,RS_BUSY);
     if(stage && (uint32_t)(now-last_activity)>=30U) lite_holiday_cancel();
     if(op==EPD_EXT_OP_GET && (n==5 || n==7)) {
@@ -114,6 +115,10 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
         if(n==5) {
             if(personal || calendar) {
                 put16(r+5,max_size); put16(r+7,len); resource_put_u32(r+9,crc);
+                if (personal_read_v2) {
+                    r[13] = EPD_ANNOTATION_STATUS_NATIVE_BITMAPS;
+                    return 14;
+                }
                 return 13;
             }
             put16(r+5,calendar_resources_year_min()); put16(r+7,calendar_resources_year_max());
@@ -129,7 +134,7 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
         uint16_t offset=u16(q+5);
         if(offset>len) return header(r,op,t,RS_INVALID);
         put16(r+5,offset); put16(r+7,len);
-        uint8_t maximum = wide_read && reply_limit > 20U ? reply_limit - 9U : 11U;
+        uint8_t maximum = personal_read_v2 && reply_limit > 20U ? reply_limit - 9U : 11U;
         uint16_t chunk=len-offset; if(chunk>maximum) chunk=maximum;
         if(chunk) memcpy(r+9,p+offset,chunk);
         return 9+chunk;

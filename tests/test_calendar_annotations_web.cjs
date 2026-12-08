@@ -81,11 +81,11 @@ test('legacy corner text can be backed up but must be shortened before saving to
 });
 
 test('the Lite save sends Full-font bitmaps only to firmware that supports native annotation glyphs', async () => {
-  for (const appVersion of [0x21, 0x22]) {
+  for (const nativeAnnotationFont of [false, true]) {
     const bitmaps = new Uint8Array(34);
     let uploaded, generated = 0;
     const annotations = load({
-      appVersion, epdCharacteristic: {}, write: async () => assert.fail('expected the Lite transport'),
+      epdCharacteristic: {}, write: async () => assert.fail('expected the Lite transport'),
       deviceUsesLitePersonal: () => true,
       EPDFontStoreTool: { loadDefault: async () => [] },
       EPDWebFonts: { calendarAnnotationBitmaps: async (_fonts, labels) => {
@@ -93,15 +93,16 @@ test('the Lite save sends Full-font bitmaps only to firmware that supports nativ
         ++generated;
         return bitmaps;
       } },
-      litePersonalSave: async (record, _bytes, _labels, _owner, _previous, glyphs) => {
+      litePersonalSave: async (record, _bytes, _labels, _owner, _previous, prepareGlyphs) => {
         assert.equal(record, 4);
-        uploaded = glyphs;
+        assert.equal(typeof prepareGlyphs, 'function');
+        if (nativeAnnotationFont) uploaded = await prepareGlyphs();
       },
     });
     annotations.annotations = [{ date: '2026-10-01', label: '月', position: annotations.POS_CORNER }];
     assert.equal(await annotations.saveOperation(null), true);
-    assert.equal(generated, appVersion === 0x22 ? 1 : 0);
-    assert.equal(uploaded, appVersion === 0x22 ? bitmaps : undefined);
+    assert.equal(generated, nativeAnnotationFont ? 1 : 0);
+    assert.equal(uploaded, nativeAnnotationFont ? bitmaps : undefined);
   }
 });
 

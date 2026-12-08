@@ -768,18 +768,17 @@ const CalendarAnnotations = {
         const count = new DataView(bytes.buffer).getUint16(6, true);
         if (count > 32) throw new Error('此设备最多保存 32 条日期标注');
         const labels = this.unpack(bytes).map(item => item.label || '');
-        let glyphs;
-        if (globalThis.EpdFirmwarePolicy?.hasLiteNativeAnnotationFont?.(appVersion) &&
-            labels.some(label => /[^\x00-\x7e]/.test(label))) {
+        const prepareGlyphs = labels.some(label => /[^\x00-\x7e]/.test(label)) ? async () => {
           await globalThis.ConsoleUI?.ensureLazyWorkspaceBundle?.();
           if (owner) DeviceOperations.assert(owner);
           if (!globalThis.EPDFontStoreTool || !globalThis.EPDWebFonts)
             throw new Error('网页字体模块未加载，请刷新页面后重试');
           const fonts = await globalThis.EPDFontStoreTool.loadDefault();
-          glyphs = await globalThis.EPDWebFonts.calendarAnnotationBitmaps(fonts, labels);
+          const glyphs = await globalThis.EPDWebFonts.calendarAnnotationBitmaps(fonts, labels);
           if (owner) DeviceOperations.assert(owner);
-        }
-        await litePersonalSave(4, bytes, labels, owner, undefined, glyphs);
+          return glyphs;
+        } : null;
+        await litePersonalSave(4, bytes, labels, owner, undefined, prepareGlyphs);
         if (owner) DeviceOperations.assert(owner);
         this.report(`已保存 ${count} 条日期标注到内置 Flash`);
         return true;

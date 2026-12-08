@@ -124,6 +124,13 @@ static void personal_upload(uint8_t record, uint8_t token, const uint8_t *payloa
 static void personal_scenario(const lite_store_io_t *io)
 {
 #if EPD_FEATURE_LITE_ANNOTATIONS
+    request(0, 20); command[2] = EPD_EXT_RECORD_ANNOTATIONS;
+    assert(command_reply(5) == 13 && response[4] == RS_OK);
+    assert(u16(response + 5) == LITE_ANNO_MAX && u16(response + 7) == 0);
+    command[3] = EPD_EXT_PERSONAL_READ_SCHEMA;
+    assert(command_reply(5) == 14 && response[4] == RS_OK);
+    assert(u16(response + 5) == LITE_ANNO_MAX && (response[13] & EPD_ANNOTATION_STATUS_NATIVE_BITMAPS));
+
     uint8_t annotation[54] = {32, 0, 'A','N','N','O',1,16,1,0};
     put16(annotation + 18, 2026);
     annotation[20] = 11; annotation[21] = 21; annotation[22] = 1; annotation[23] = 3;

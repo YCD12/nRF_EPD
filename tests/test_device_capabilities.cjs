@@ -159,11 +159,33 @@ test('an oversized Lite TODO payload is reported before a write begins', async (
 
 test('the Lite annotation capacity message identifies ASCII-only annotations', async () => {
   const f = fixture();
-  f.identity([0x24, 1, 0x13, 0x7e]);
+  f.identity([0x21, 1, 0x13, 0x7e]);
   f.run('litePersonalState = async () => ({ max: 260 })');
   await assert.rejects(f.run('litePersonalSave(4, new Uint8Array(272), ["A"], {})'),
     { code: 'LITE_PERSONAL_CAPACITY', message: /日期标注.*274 B.*260 B/ });
   assert.deepEqual(f.writes, []);
+});
+
+test('Lite 0x21 chooses the annotation bitmap format from record 4 capabilities', async () => {
+  for (const native of [false, true]) {
+    const f = fixture();
+    f.identity([0x21, 1, 0x1b, 0x7f]);
+    f.context.native = native;
+    f.run(`const schemas = []; let builds = 0;
+      holidayRequest = async (op, _, _token, _owner, _timeout, record, schema) => {
+        if (record !== 4 || op !== 0) throw new Error('unexpected annotation write');
+        schemas.push(schema);
+        if (schema === 2 && !native) throw Object.assign(new Error('invalid schema'), {status: 1});
+        const reply = new Uint8Array(schema === 2 ? 14 : 13);
+        new DataView(reply.buffer).setUint16(5, 18, true);
+        if (schema === 2) reply[13] = 1;
+        return reply;
+      };`);
+    const operation = f.run('litePersonalSave(4, new Uint8Array(16), ["月"], null, null, async () => { ++builds; return new Uint8Array(34); })');
+    await assert.rejects(operation, { code: 'LITE_PERSONAL_CAPACITY', requiredBytes: native ? 52 : 38 });
+    assert.deepEqual(Array.from(f.run('schemas')), native ? [2] : [2, 1]);
+    assert.equal(f.run('builds'), Number(native));
+  }
 });
 
 test('Lite uploads the packed font atomically with TODO and reads both from the confirmed payload', async () => {
