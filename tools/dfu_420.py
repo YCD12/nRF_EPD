@@ -38,12 +38,12 @@ def main():
             args.bootloader_config = release.ROOT / 'SDK/17.1.0_ddde560/dfu/sdk_config.h'
             args.softdevice = softdevice
             args.resources_dir = None
-            result = release.build_release(args, require_ssd1619_identity=True)
+            result = release.build_release(args, lite_panel='420')
             for kind in ('full_hex', 'package'):
                 print(args.output.resolve() / result[kind]['path'])
             return
         binary = release.application_binary(args.application)
-        application_version = release.application_version_for_binary(args, binary, require_ssd1619_identity=True)
+        application_version = release.application_version_for_binary(args, binary, lite_panel='420')
         release.audit_softdevice(softdevice)
         release.require_inside('application', release.intel_hex_ranges(args.application),
                                release.APP_START, release.APP_END)

@@ -1,10 +1,11 @@
-/* Legacy read compatibility and the 4.2 Lite internal annotation view. */
+/* Legacy read compatibility and the Lite internal annotation view. */
 #include "calendar_annotations.h"
 #include "calendar_annotations_store.h"
 #include <string.h>
 #include "epd_features.h"
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_ANNOTATIONS
 #include "lite_personal.h"
+#include "resource_store.h"
 #endif
 
 static const uint8_t empty[16] = {'A','N','N','O',1,16,0,0};
@@ -37,21 +38,21 @@ uint16_t calendar_annotations_notify_chunk(uint16_t offset, uint8_t *out, uint16
 }
 bool calendar_annotations_get(uint16_t y, uint8_t m, uint8_t d, calendar_annotation_t *a)
 {
-#if EPD_FEATURE_LITE_PERSONAL
-    const uint8_t *data;
-    uint16_t length = calendar_annotations_blob(&data);
+#if EPD_FEATURE_LITE_ANNOTATIONS
+    uint16_t length = 0;
+    const uint8_t *data = lite_personal_data(LITE_ANNO_TYPE, &length);
+    const uint32_t date = (uint32_t)y | (uint32_t)m << 16 | (uint32_t)d << 24;
     for (uint16_t offset = 16U; offset < length; offset += 16U) {
         const uint8_t *record = data + offset;
-        if ((record[0] | (record[1] << 8)) != y || record[2] != m || record[3] != d)
+        if (resource_get_u32(record) != date)
             continue;
         if (a) {
-            *a = (calendar_annotation_t){
-                .present = true,
-                .font_size = CALENDAR_ANNOTATION_FONT_SMALL,
-                .color = (record[4] >> 3) & 3U,
-                .position = (record[4] >> 5) & 1U,
-            };
+            a->present = true;
+            a->font_size = CALENDAR_ANNOTATION_FONT_LARGE;
+            a->color = (record[4] >> 3) & 3U;
+            a->position = (record[4] >> 5) & 1U;
             memcpy(a->label, record + 6U, record[5]);
+            a->label[record[5]] = '\0';
         }
         return true;
     }

@@ -103,11 +103,18 @@ static inline bool calendar_annotation_draws_corner(const calendar_annotation_t*
            annotation->position == CALENDAR_ANNOTATION_POS_CORNER;
 }
 
-/* 日期下方（有字或空标签）打红点；右上角有字时不打，避免叠在字上。 */
+/* Existing ANNO v1 records can contain several characters. Keep their bytes
+ * for readback and show just the first UTF-8 character in the badge. */
+static inline void calendar_annotation_limit_corner(char *label)
+{
+    unsigned char first = (unsigned char)label[0];
+    label[first < 0x80U ? 1U : first < 0xE0U ? 2U : 3U] = '\0';
+}
+
+/* 已保存的标注均显示红点，角标占位时由绘制代码选择另一侧。 */
 static inline bool calendar_annotation_draws_dot(const calendar_annotation_t* annotation)
 {
-    return annotation != NULL && annotation->present &&
-           !calendar_annotation_draws_corner(annotation);
+    return annotation != NULL && annotation->present;
 }
 
 /* wqy12 农历字库只有数字 ASCII；字母必须走已在 Flash 里的 wqy9。 */

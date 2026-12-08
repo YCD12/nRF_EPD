@@ -94,7 +94,7 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
     r[2]=record;
     header(r,op,t,RS_INVALID);
 #if EPD_FEATURE_LITE_TODO
-    if (record == EPD_EXT_RECORD_TODO || (EPD_FEATURE_LITE_PERSONAL && record == EPD_EXT_RECORD_ANNOTATIONS)) {
+    if (record == EPD_EXT_RECORD_TODO || record == EPD_EXT_RECORD_ANNOTATIONS) {
         personal=true;
         type=record+2U;
         max_size=record==EPD_EXT_RECORD_ANNOTATIONS ? LITE_ANNO_MAX : LITE_TODO_MAX;

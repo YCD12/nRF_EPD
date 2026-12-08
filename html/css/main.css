@@ -391,14 +391,16 @@ canvas.text-placement-mode { border: 2px dashed var(--primary-color) !important;
 .annotation-preview[data-today=true] .annotation-day-content { background: #d21d2c; }
 .annotation-preview[data-today=true] :is(.annotation-day-number, .annotation-preview-lunar) { color: #fff; }
 .annotation-preview-dot { position: absolute; top: 43px; right: 18px; width: 7px; height: 7px; border-radius: 50%; background: #d21d2c; }
+.annotation-preview-dot[data-side=left] { left: 18px; right: auto; }
 .annotation-day-caption { min-height: 26px; line-height: 26px; }
 .annotation-preview-lunar { color: #64748b; font-size: 12px; }
 .annotation-preview-label { color: #111; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .annotation-preview[data-font=small] .annotation-preview-label { font-size: 12px; }
 .annotation-preview[data-font=large] .annotation-preview-label { font-size: 20px; }
+.annotation-preview[data-position=below][data-font=large] .annotation-preview-label { position: relative; top: 6px; }
 .annotation-preview[data-color=white] .annotation-preview-label { color: #fff; }
 .annotation-preview[data-color=red] .annotation-preview-label { color: #d21d2c; }
-.annotation-preview[data-position=corner] .annotation-preview-label { position: absolute; top: 39px; right: 16px; max-width: calc(100% - 32px); }
+.annotation-preview[data-position=corner] .annotation-preview-label { position: absolute; top: 38%; right: 16px; }
 .annotation-preview[data-position=corner][data-color=white] .annotation-preview-label { padding: 1px 2px; background: #111; }
 .annotation-preview[data-position=corner][data-color=red][data-today=true] .annotation-preview-label { padding: 1px 2px; background: #fff; }
 .annotation-color-hint { padding: 7px 9px; border: 1px solid var(--warning-color); border-radius: 6px; background: var(--warning-bg); color: var(--warning-color); }

@@ -446,6 +446,29 @@
   function glyphs(font, slot) {
     return new Map([...readFont(font, slot)].map(([code, record]) => [code, decodeGlyph(font, code, record)]));
   }
+
+  async function calendarAnnotationBitmaps(inputFonts, labels, options) {
+    const slot = 1, side = 16, stride = 34;
+    const chars = [...new Set(labels.join(''))].filter(char => char.codePointAt(0) >= 0x7f).sort();
+    if (!chars.length) return new Uint8Array();
+    const { fonts } = await extendFonts(inputFonts, [{ slot, text: chars.join('') }], options);
+    const font = fonts[slot], records = readFont(font, slot);
+    const signed = value => value >= 128 ? value - 256 : value;
+    const left = signed(font[11]), top = signed(font[12]) + side;
+    const result = new Uint8Array(chars.length * stride), view = new DataView(result.buffer);
+    chars.forEach((char, index) => {
+      const code = char.codePointAt(0), offset = index * stride;
+      const shape = decodeGlyph(font, code, records.get(code));
+      view.setUint16(offset, code, true);
+      const x = shape.x - left, y = top - shape.y - shape.height;
+      for (let row = 0; row < shape.height; row++) for (let col = 0; col < shape.width; col++) {
+        if (!shape.pixels[row * shape.width + col]) continue;
+        const pixel = (y + row) * side + x + col;
+        result[offset + 2 + (pixel >> 3)] |= 0x80 >> (pixel & 7);
+      }
+    });
+    return result;
+  }
   function normalizeFonts(inputFonts) {
     fontList(inputFonts);
     const fonts = inputFonts.slice(), changedSlots = [];
@@ -505,7 +528,8 @@
     }
     return { fonts, damaged, recovered };
   }
-  const api = { gatherMissing, encodeGlyph, decodeGlyph, fitGlyph, rasterizeBitmap, rasterizeGlyph, extendFonts, mergeFonts, validateGlyphs, glyph, glyphs, normalizeFonts, recoverFonts };
+  const api = { gatherMissing, encodeGlyph, decodeGlyph, fitGlyph, rasterizeBitmap, rasterizeGlyph, extendFonts, mergeFonts,
+    validateGlyphs, glyph, glyphs, calendarAnnotationBitmaps, normalizeFonts, recoverFonts };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.EPDWebFonts = api;
 })(globalThis);

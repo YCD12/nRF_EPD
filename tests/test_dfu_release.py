@@ -68,7 +68,7 @@ def build_fixture(root, application_version=None):
                               application_version=application_version)
     state = {'failure': None, 'commands': []}
 
-    def tool(command):
+    def tool(command, *, cwd=None):
         state['commands'].append(command)
         if command[1:3] == ['keys', 'display']:
             return ', '.join(f'0x{value:02x}' for value in public_key)
@@ -99,6 +99,7 @@ def build_fixture(root, application_version=None):
                     archive.writestr('app.dat', b'' if state['failure'] == 'package_audit' else b'init')
             elif command[1:3] == ['settings', 'generate']:
                 phase = 'settings_generate'
+                assert cwd == target.parent
                 checksum = struct.pack('<I', zlib.crc32(app.read_bytes()))
                 text = record(0, 4, b'\x00\x02') + record(0xE000, 0, checksum)
                 if state['failure'] != 'settings_audit':
@@ -521,7 +522,7 @@ class DfuReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(release.ReleaseError, 'must match firmware APP_VERSION'):
                         release.build_release(args)
                 self.assertEqual(state['commands'], [])
-                result = release.build_release(args, require_ssd1619_identity=True)
+                result = release.build_release(args, lite_panel='420')
                 self.assertEqual(result['application_version'], DEFAULT_APPLICATION_VERSION)
 
             stale = identity[:8] + bytes((DEFAULT_APPLICATION_VERSION - 1,)) + identity[9:]
@@ -529,7 +530,21 @@ class DfuReleaseTests(unittest.TestCase):
                 release.application_version_for_binary(args, stale)
             for payload in (b'no identity', identity + identity):
                 with self.assertRaisesRegex(release.ReleaseError, 'missing or ambiguous'):
-                    release.application_version_for_binary(args, payload, require_ssd1619_identity=True)
+                    release.application_version_for_binary(args, payload, lite_panel='420')
+
+    def test_750_lite_requires_matching_product_and_dfu_version(self):
+        version = DEFAULT_APPLICATION_VERSION
+        args = argparse.Namespace(application_version=version)
+        lite = b'EPD750ID' + bytes((version, 1, 0x13, 0x7E))
+        full = b'EPD750ID' + bytes((version, 1, 0xFF, 0x34))
+        ssd1619 = b'EPD420ID' + bytes((version, 1, 0x1B, 0x7F))
+        self.assertEqual(release.application_version_for_binary(args, lite, lite_panel='750'), version)
+        for wrong in (b'no identity', lite + lite, lite + ssd1619, ssd1619, full):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(release.ReleaseError, 'identity'):
+                release.application_version_for_binary(args, wrong, lite_panel='750')
+        args.application_version += 1
+        with self.assertRaisesRegex(release.ReleaseError, 'must match firmware APP_VERSION'):
+            release.application_version_for_binary(args, lite, lite_panel='750')
 
     def test_release_artifact_names_include_application_version(self):
         with tempfile.TemporaryDirectory() as directory:

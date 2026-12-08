@@ -760,10 +760,9 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
     if (p_data[0] == EPD_CMD_EXT) {
         /* This stop-and-wait channel requires a notification receiver. */
         if (!p_epd->is_notification_enabled) return;
-        if (length >= 5U && (p_data[2] == EPD_EXT_RECORD_HOLIDAY ||
-            p_data[2] == EPD_EXT_RECORD_CALENDAR ||
-            (EPD_FEATURE_LITE_PERSONAL && p_data[2] == EPD_EXT_RECORD_ANNOTATIONS) ||
-            (EPD_FEATURE_LITE_TODO && p_data[2] == EPD_EXT_RECORD_TODO))) {
+        /* The four consecutive calendar and personal records share a receiver. */
+        if (length >= EPD_EXT_HEADER_LEN && p_data[2] >= EPD_EXT_RECORD_HOLIDAY &&
+            p_data[2] <= EPD_EXT_RECORD_CALENDAR) {
             lite_holiday_receive(p_data, length, p_epd->connection_generation);
             return;
         }

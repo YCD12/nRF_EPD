@@ -314,7 +314,7 @@
             const configured = trunc((ch - 2 * half) / 2) + s.cell_y - half + numberFont.ascent - numberFont.descent;
             slot = c.fonts[1];
             const earliest = 1 - digits.top, latest = ch - metrics().height - digits.bottom - 1;
-            const baseline = Math.max(earliest, Math.min(Math.max(configured, earliest + 17), latest));
+            const baseline = Math.max(earliest, Math.min(configured, latest));
             if (s.grid_dot > 0) {
                 for (let row = 1; row < rows; row++)
                     for (let x = 0; x < 7 * cw; x += s.grid_dot + s.grid_gap)
@@ -338,7 +338,11 @@
                 const dayInk = textBounds(String(d));
                 const dayX = bx + trunc((2 * half - (dayInk.right - dayInk.left)) / 2) - dayInk.left;
                 text(String(d), dayX, dateBaseline);
-                const ld = lunar(cal, year, month, d), fest = festival(cal, year, month, d, w, ld), key = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`, anno = annotations.find(a => a.date === key), label = anno?.label ?? anno?.text ?? '', corner = anno && anno.position === 1 && label, replace = anno && anno.position !== 1 && label;
+                const ld = lunar(cal, year, month, d), fest = festival(cal, year, month, d, w, ld), key = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`, anno = annotations.find(a => a.date === key);
+                const corner = anno?.position === 1;
+                const savedLabel = anno?.label ?? anno?.text ?? '';
+                const label = corner ? Array.from(savedLabel)[0] || '' : savedLabel;
+                const replace = anno && !corner && label;
                 const holiday = year === cal.holiday_year ? cal.holidays.find(h => h.month === month && h.day === d) : null;
                 const annoSlot = (anno?.fontSize === 9 || s.ascii_small && /[a-z]/i.test(label)) ? s.annotation_small_font : s.annotation_large_font;
                 const subtitle = replace ? label : fest || (ld.day === 1 ? cal.leap_names[ld.leap] + cal.month_names[ld.month] : cal.date_names[ld.day]);
@@ -350,8 +354,11 @@
                 else if (fest)
                     fg = s.festival_color;
                 const caption = textBounds(subtitle), m = metrics();
-                const captionY = Math.max(dateEnd + 1 - caption.top,
-                    Math.min(dateBaseline + m.ascent - m.descent + s.label_gap, cy + ch - caption.bottom));
+                const latest = cy + ch - caption.bottom;
+                let captionY = Math.max(dateEnd + 1 - caption.top,
+                    Math.min(dateBaseline + m.ascent - m.descent + s.label_gap, latest));
+                if (replace && captionY < latest && /[^\x00-\x7f]/.test(label))
+                    captionY = Math.min(captionY + 6, latest);
                 const captionWidth = caption.right - caption.left;
                 const captionLeft = bx + trunc((2 * half - captionWidth) / 2);
                 if (today && !replace && captionWidth > 0)
@@ -359,27 +366,26 @@
                         captionWidth + 2, caption.bottom - caption.top + 2, fg, highlight);
                 text(subtitle, captionLeft - caption.left, captionY);
                 let cornerDrawn = false;
-                if (corner) {
+                const dateLeft = dayX + dayInk.left, dateRight = dayX + dayInk.right;
+                const badgeX = bx + s.holiday_text_x, badgeY = by + s.holiday_text_y;
+                if (corner && label) {
                     fg = anno.color ?? 0;
-                    const pad = s.corner_pad;
                     for (const font of (annoSlot === s.annotation_small_font ? [annoSlot] : [annoSlot, s.annotation_small_font])) {
                         slot = font;
                         const ink = textBounds(label), width = ink.right - ink.left, height = ink.bottom - ink.top;
-                        const top = Math.min(dateTop - height, cy + Math.max(1, pad));
-                        if (!ink.complete || !height || top <= cy || width > cw - 2 * pad) continue;
-                        const left = cx + cw - pad - width;
-                        const padX = Number(pad > 1), padTop = Number(top > cy + 1);
-                        const padBottom = Number(top + height < dateTop);
-                        textBackdrop(left - padX, top - padTop, width + 2 * padX,
-                            height + padTop + padBottom, fg, highlight);
-                        text(label, left - ink.left, top - ink.top);
+                        const top = badgeY + ink.top, bottom = badgeY + ink.bottom;
+                        const left = Math.min(Math.max(badgeX + ink.left, cx), cx + cw - width);
+                        if (!ink.complete || !width || !height || left < cx || top < cy || bottom > cy + ch ||
+                            (left < dateRight && left + width > dateLeft &&
+                             top < dateBaseline + dayInk.bottom && bottom > dateBaseline + dayInk.top)) continue;
+                        textBackdrop(left, top, width, height, fg, highlight);
+                        text(label, left - ink.left, badgeY);
                         cornerDrawn = true;
                         break;
                     }
                 }
                 if (holiday && !cornerDrawn) {
                     const label = c.text[holiday.work ? 0 : 1];
-                    const dateLeft = dayX + dayInk.left, dateRight = dayX + dayInk.right;
                     const holidayClip = (left, top, right, bottom) => {
                         if (left >= dateRight || right <= dateLeft ||
                             top >= dateBaseline + dayInk.bottom || bottom <= dateBaseline + dayInk.top)
@@ -395,16 +401,20 @@
                         circle(hx, hy, radius, c.accent, false);
                     }
                     slot = c.fonts[2];
-                    const badge = textBounds(label), ty = by + s.holiday_text_y;
-                    let tx = Math.min(Math.max(bx + s.holiday_text_x, cx - badge.left), cx + cw - badge.right);
+                    const badge = textBounds(label), ty = badgeY;
+                    let tx = Math.min(Math.max(badgeX, cx - badge.left), cx + cw - badge.right);
                     clip = holidayClip(tx + badge.left, ty + badge.top, tx + badge.right, ty + badge.bottom);
                     tx = Math.min(Math.max(tx, clip[0] - badge.left), clip[2] - badge.right);
                     fg = holiday.work ? s.work_color : s.rest_color;
                     text(label, tx, ty);
                 }
-                if (anno && !cornerDrawn) {
-                    clip = [cx, cy, cx + cw, Math.min(dateTop, cy + ch)];
-                    const mx = cx + (holiday ? s.dot_pad : cw - s.dot_pad), my = Math.min(cy + s.dot_y, dateTop - 1);
+                if (anno) {
+                    const markLeft = cornerDrawn ? badgeX >= bx + half : holiday;
+                    const mx = cx + (markLeft ? s.dot_pad : cw - s.dot_pad);
+                    const radius = s.dot_radius + (today ? s.dot_border : 0);
+                    const overlapsDate = mx + radius >= dateLeft && mx - radius < dateRight;
+                    clip = [cx, cy, cx + cw, overlapsDate ? Math.min(dateTop, cy + ch) : cy + ch];
+                    const my = overlapsDate ? Math.min(cy + s.dot_y, dateTop - 1) : cy + s.dot_y;
                     if (today)
                         circle(mx, my, s.dot_radius + s.dot_border, c.background);
                     circle(mx, my, s.dot_radius, c.accent);

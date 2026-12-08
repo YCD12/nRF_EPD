@@ -685,10 +685,12 @@ def render_source(metadata, cal1_blob, ui_data, components):
         '    count = length - at;',
         '    if (count > size)',
         '        count = size;',
-        '    if (!count)',
-        '        return false;',
-        '    memcpy(text, &builtin_calendar_ui_data[component->text_offset + at], count);',
-        '    return memchr(text, 0, count) != NULL;',
+        '    const uint8_t *source = &builtin_calendar_ui_data[component->text_offset + at];',
+        '    for (uint32_t i = 0; i < count; ++i) {',
+        '        text[i] = (char)source[i];',
+        '        if (!source[i]) return true;',
+        '    }',
+        '    return false;',
         '}',
         '']
     return '\n'.join(lines)

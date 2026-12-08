@@ -96,7 +96,7 @@ static void test_position_corner_uses_same_label_limit(void)
     assert(annotation.position == CALENDAR_ANNOTATION_POS_CORNER);
     assert(calendar_annotation_draws_corner(&annotation));
     assert(!calendar_annotation_replaces_label(&annotation));
-    assert(!calendar_annotation_draws_dot(&annotation));
+    assert(calendar_annotation_draws_dot(&annotation));
     assert(strcmp(annotation.label, "休班") == 0);
     assert(calendar_annotations_get(2026, 9, 9, &annotation));
     assert(strcmp(annotation.label, "元旦节") == 0);

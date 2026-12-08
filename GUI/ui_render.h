@@ -362,19 +362,6 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
         }
     }
 #endif
-#if EPD_IS_LITE
-    /* Hide the entire dependent label, including literal suffixes such as
-     * year/zodiac, rather than formatting year zero or a misleading placeholder. */
-    for (const uint8_t *p = (const uint8_t *)source; *p; ++p) {
-        if (*p <= 3U) {
-            uint8_t op=*p++, token=*p;
-            if (op==1U && ((!lunar->Year && token>=UI_TOKEN_LUNAR_MONTH && token<=UI_TOKEN_ZODIAC) ||
-                ((token==UI_TOKEN_JIEQI || token==UI_TOKEN_JIEQI_DAYS) &&
-                 GetJieQiStr(tm->tm_year+YEAR0,tm->tm_mon+1,tm->tm_mday,&(uint8_t){0})==0xFF)))
-                return;
-        }
-    }
-#endif
     int16_t width = 0;
     for (uint8_t pass = 0; pass < 2; pass++) {
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
@@ -398,6 +385,11 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
             char *text;
             uint8_t *end = NULL, saved = 0;
             if (op == 1) {
+#if EPD_IS_LITE
+                /* A built-in lunar label has no valid text outside the data window. */
+                if (!lunar->Year && p[1] >= UI_TOKEN_LUNAR_MONTH && p[1] <= UI_TOKEN_ZODIAC)
+                    return;
+#endif
                 ui_binding(p[1], value, sizeof(value), tm, lunar, data, style);
                 text = value;
                 p += 2;
@@ -412,9 +404,13 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
             if (pass)
                 GFX_puts(gfx, text);
             else {
+#if EPD_FEATURE_TODO
                 int16_t advance;
                 todo_text_extent(gfx, text, NULL, &advance);
                 gfx->tx += advance;
+#else
+                gfx->tx += GFX_getUTF8Advance(gfx, text);
+#endif
             }
             if (end)
                 *end = saved;
@@ -555,32 +551,34 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
 #if defined(EPD_PROFILE_SSD1619_420)
     if (data->mode == MODE_CALENDAR) DrawCalendar420(gfx, tm, lunar, data);
 #else
+#if EPD_IS_LITE
+    if (data->mode != MODE_CALENDAR) return;
+    const bool has_date = lite_time_has_date(), synced = lite_time_valid();
+#else
     if (data->mode < 1 || data->mode > 5)
         return;
+#endif
     for (uint8_t i = 0; i < ui_resources_count(); i++) {
         const ui_component_t *c = ui_resource_at(i);
         int16_t style[UI_MAX_PARAMS];
-        if (!(c->modes & (1U << (data->mode - 1U))) || (c->flags & UI_FLAG_HIDDEN) ||
-            #if EPD_IS_LITE
-            ((c->flags & UI_FLAG_SYNC_ONLY) && lite_time_valid()) ||
-            (!(c->flags & UI_FLAG_SYNC_ONLY) && !lite_time_has_date()) ||
+#if EPD_IS_LITE
+        /* The embedded table already contains only calendar components. */
+        if ((c->flags & UI_FLAG_SYNC_ONLY ? synced : !has_date) ||
+            (c->flags & UI_FLAG_HIDDEN) || !gui_page_hits(gfx, c->y, c->y + c->h))
+            continue;
 #else
+        if (!(c->modes & (1U << (data->mode - 1U))) || (c->flags & UI_FLAG_HIDDEN) ||
             ((c->flags & UI_FLAG_SYNC_ONLY) && !(tm->tm_year + YEAR0 == 2025 && tm->tm_mon == 0)) ||
-#endif
             !gui_page_hits(gfx, c->y, c->y + c->h))
             continue;
         if (c->flags & (UI_FLAG_JIEQI_AHEAD | UI_FLAG_JIEQI_TODAY)) {
             uint8_t jq_days = 0;
-#if EPD_IS_LITE
-            if (GetJieQiStr(tm->tm_year + YEAR0, tm->tm_mon + 1, tm->tm_mday, &jq_days)==0xFF)
-                continue;
-#else
             GetJieQiStr(tm->tm_year + YEAR0, tm->tm_mon + 1, tm->tm_mday, &jq_days);
-#endif
             if (((c->flags & UI_FLAG_JIEQI_AHEAD) && !jq_days) ||
                 ((c->flags & UI_FLAG_JIEQI_TODAY) && jq_days))
                 continue;
         }
+#endif
         if (!ui_resource_params(c, style)) {
             s_render_valid = false;
             return;

@@ -8,6 +8,13 @@
 static unsigned header_ink, lunar_ink;
 static bool synced=true;
 static bool downloaded_calendar;
+static bool annotation_saved;
+static bool corner_dot_red;
+static const uint8_t annotation_data[] = {
+    32, 0, 'A', 'N', 'N', 'O', 1, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0xea, 0x07, 1, 26, 0x21, 3, 0xe4, 0xb8, 0xad, 0, 0, 0, 0, 0, 0, 0,
+    0x2d, 0x4e, 0xff, 0x0f, 0xf0, 0, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+};
 static const uint8_t calendar_2030[] = {
     0xee, 0x07, 0xee, 0x07, 0xa6, 0x1a, 0x9a, 0, 190, 166, 153, 0x54, 0x0b, 0x86, 0, 156, 162, 152,
 };
@@ -18,6 +25,10 @@ bool lite_time_valid(void) { return synced; }
 bool lite_time_has_date(void) { return true; }
 const uint8_t *lite_store_view(uint8_t type, uint16_t *size, uint32_t *revision, uint32_t *crc) {
     (void)revision; (void)crc;
+    if (annotation_saved && type == LITE_ANNO_TYPE) {
+        if (size) *size = sizeof(annotation_data);
+        return annotation_data;
+    }
     if (todo_saved && type == LITE_TODO_TYPE) {
         if (size) *size = sizeof(todo_data);
         return todo_data;
@@ -37,6 +48,10 @@ static void capture(void *ctx,uint8_t *black,uint8_t *color,
         pixels=(pixels^black[i])*16777619U;
         if(color) pixels=(pixels^color[i])*16777619U;
     }
+    /* January 26, 2026 is in column 1, row 4 with the default week start. */
+    const unsigned dot_x = 10 + 111 + 8, dot_y = 84 + 4 * 77 + 7;
+    if (color && y <= dot_y && y + h > dot_y)
+        corner_dot_red = !(color[(dot_y - y) * ((w + 7) / 8) + dot_x / 8] & (0x80U >> (dot_x % 8)));
     for (unsigned row=0;row<h && y+row<40;row++) {
         for (unsigned col=0;col<w;col++) {
             unsigned bit=0x80U>>(col%8), pos=row*((w+7)/8)+col/8;
@@ -170,5 +185,14 @@ int main(void) {
     }
     printf("PIXELS=%08lx\n",(unsigned long)pixels);
     puts("PASS: compact CAL1 index/data/bounds, Gregorian-only rendering, valid lunar year and year-end terms");
+    pixels = 0;
+    render(2026, true);
+    const uint32_t unmarked_pixels = pixels;
+    assert(!corner_dot_red);
+    pixels = 0;
+    annotation_saved = true;
+    render(2026, true);
+    assert(pixels != unmarked_pixels && corner_dot_red);
+    puts("PASS: 800x480 calendar renders a saved Chinese corner glyph and its red dot");
     test_todo_counts();
 }

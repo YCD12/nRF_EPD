@@ -210,6 +210,7 @@ int16_t GFX_drawStr(Adafruit_GFX* gfx, int16_t x, int16_t y, const char* s);
 int16_t GFX_drawUTF8(Adafruit_GFX* gfx, int16_t x, int16_t y, const char* str);
 // 计算UTF-8字符串的像素宽度 | Calculate pixel width of UTF-8 string
 int16_t GFX_getUTF8Width(Adafruit_GFX* gfx, const char* str);
+int16_t GFX_getUTF8Advance(Adafruit_GFX* gfx, const char* str);
 typedef struct {
     int16_t left, top, right, bottom;
 } gfx_text_bounds_t;

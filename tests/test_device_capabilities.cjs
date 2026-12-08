@@ -157,6 +157,15 @@ test('an oversized Lite TODO payload is reported before a write begins', async (
   assert.deepEqual(f.writes, []);
 });
 
+test('the Lite annotation capacity message identifies ASCII-only annotations', async () => {
+  const f = fixture();
+  f.identity([0x24, 1, 0x13, 0x7e]);
+  f.run('litePersonalState = async () => ({ max: 260 })');
+  await assert.rejects(f.run('litePersonalSave(4, new Uint8Array(272), ["A"], {})'),
+    { code: 'LITE_PERSONAL_CAPACITY', message: /日期标注.*274 B.*260 B/ });
+  assert.deepEqual(f.writes, []);
+});
+
 test('Lite uploads the packed font atomically with TODO and reads both from the confirmed payload', async () => {
   const f = fixture();
   f.identity([0x21, 1, 0x1b, 0x7f]);

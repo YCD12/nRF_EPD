@@ -257,10 +257,11 @@ static uint8_t *inline_record(uint8_t *record, uint8_t type, const void *payload
 }
 static void test_overlapping_rollback(void) {
     memset(flash,0xFF,8192); reboot();
-    uint8_t todo[LITE_TODO_MAX]={13}, calendar[18]={27}, holiday[748]={0};
+    uint8_t todo[LITE_TODO_MAX]={13}, calendar[18]={27}, holiday[748]={0}, annotation[LITE_ANNO_MAX]={36};
     uint32_t old_broadcast=50, new_broadcast=70;
     assert(lite_store_write(LITE_CALENDAR_TYPE,calendar,sizeof(calendar))); finish();
     assert(lite_store_write(LITE_TODO_TYPE,todo,sizeof(todo))); finish();
+    assert(lite_store_write(LITE_ANNO_TYPE,annotation,sizeof(annotation))); finish();
     assert(lite_store_write(1,&todo_config,sizeof(todo_config))); finish();
 
     uint8_t *source_page=newest_page(), *old_page=source_page==flash ? flash+LITE_STORE_PAGE : flash;
@@ -293,6 +294,7 @@ static void test_overlapping_rollback(void) {
         reboot();
         assert_payload(LITE_TODO_TYPE,todo,sizeof(todo));
         assert_payload(LITE_CALENDAR_TYPE,calendar,sizeof(calendar));
+        assert_payload(LITE_ANNO_TYPE,annotation,sizeof(annotation));
         assert_payload(4,holiday,sizeof(holiday));
         assert_todo_config(&todo_config);
         unsigned broadcast=read_value(2);
@@ -300,6 +302,7 @@ static void test_overlapping_rollback(void) {
         assert(lite_store_write(2,&new_broadcast,sizeof(new_broadcast))); finish(); reboot();
         assert(read_value(2)==new_broadcast);
         assert_payload(LITE_TODO_TYPE,todo,sizeof(todo));
+        assert_payload(LITE_ANNO_TYPE,annotation,sizeof(annotation));
     }
 
     /* Power can fail after the first snapshot, before its original page is

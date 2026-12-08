@@ -1,13 +1,19 @@
 #!/bin/bash
 # lite profile GCC build wrapper (Linux/macOS/Git Bash).
-# Full build entry points stay build.sh/build.bat. Only --420 packages Lite.
+# Full build entry points stay build.sh/build.bat.
 #
 # Usage: bash build_lite.sh [build|firmware|compile|clean|test|size|memory|info]
-# Default: build (firmware + size/memory; host tests run first).
+# Default: build (host tests + firmware + versioned full HEX and OTA ZIP).
 set -e
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$SCRIPT_DIR"
+
+case "$(uname -s)" in
+  CYGWIN*|MINGW*|MSYS*)
+    MSYS2_ARG_CONV_EXCL='*' exec cmd.exe /d /c build_lite.bat "$@"
+    ;;
+esac
 
 LITE_PROFILE=lite
 LITE_OUTPUT=_build_lite
@@ -27,9 +33,8 @@ if [[ $# -gt 0 ]]; then
 fi
 
 case "$ACTION" in
-  build)    MAKE_TARGET=firmware ;;
-  firmware) MAKE_TARGET=firmware ;;
-  compile)  MAKE_TARGET=nrf52811_xxaa ;;
+  build|firmware) MAKE_TARGET=build_lite_release ;;
+  compile)  MAKE_TARGET=release_lite ;;
   clean)    MAKE_TARGET=clean ;;
   test)     MAKE_TARGET=host_test ;;
   size|memory|info|nrf52811_xxaa) MAKE_TARGET="$ACTION" ;;
@@ -39,15 +44,8 @@ case "$ACTION" in
     ;;
 esac
 
-if [[ "$LITE_PROFILE" == "lite-420-ssd1619" ]]; then
-  case "$MAKE_TARGET" in
-    firmware) MAKE_TARGET=build_420 ;;
-    nrf52811_xxaa) MAKE_TARGET=release_420 ;;
-  esac
-fi
-
 echo "========================================="
 echo " Lite profile ($LITE_PROFILE, target=$MAKE_TARGET)"
-echo " output: $LITE_OUTPUT/nrf52811_xxaa.*"
+echo " output: $LITE_OUTPUT/"
 echo "========================================="
 exec make -f Makefile.nRF52_linux "PROFILE=$LITE_PROFILE" "OUTPUT_DIRECTORY=$LITE_OUTPUT" "$MAKE_TARGET"

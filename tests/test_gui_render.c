@@ -1176,30 +1176,30 @@ static void test_calendar_edges(void) {
     /* Golden images cover the corner, date and caption rows with contrast
      * backdrops, hidden holiday badges and fallback dots. */
     static const unsigned expected_edges[24]={
-        0x5bf8f74b,
-        0x47c3ec0f,
-        0xbc08424b,
-        0xc2001343,
-        0x05edd4ac,
-        0xcb4f2fb7,
-        0x4b009fb6,
-        0x08e337e6,
-        0xd1e87d76,
-        0xa2cc200a,
-        0x2b4a3c86,
-        0xca56a242,
-        0x097e1272,
-        0x7f6b492c,
-        0xd130414f,
-        0xb521e3e2,
-        0xa789df24,
-        0x49aebf00,
-        0x37a12a3f,
-        0x0645bbe3,
-        0xa7a3b404,
-        0x51ac5fd7,
-        0xa4349dfb,
-        0xbcba0f9f,
+        0xb7b912bc,
+        0xf998f4a4,
+        0xe8e22f89,
+        0x14f481b4,
+        0x9a6157e3,
+        0x48ee08ee,
+        0x8525c4d4,
+        0x18f98bf9,
+        0xc7004fab,
+        0xde4a628b,
+        0x88671318,
+        0x7646eaad,
+        0xe2510bd5,
+        0x40e902de,
+        0x01267d56,
+        0xd250f664,
+        0x5599e5f6,
+        0x2e04b4ec,
+        0xf96a7f55,
+        0x2e001171,
+        0x68be0a11,
+        0xfdf04a1f,
+        0xbc3e2a8d,
+        0xa0ca641f,
     };
     const uint32_t dates[]={1735689600U,1771286400U,1803772800U,1819670400U};
     const unsigned years[]={2025,2026,2027,2027},months[]={1,2,2,8};
@@ -1331,7 +1331,7 @@ int main(void) {
 
     const unsigned expected[3][2] = {
         {0x76450997, 0x0a2db825},
-        {0x9897e33c, 0xd3f9218a},
+        {0x7e90c435, 0xc7e904d7},
         {0x14bbafcf, 0x14bbafcf},
     };
     for (unsigned mode = 1; mode <= 3; mode++) {

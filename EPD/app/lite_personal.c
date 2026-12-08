@@ -9,6 +9,9 @@
 
 #define GLYPH_BYTES 20U
 #define GLYPH_SIDE 12U
+#define ANNO_NATIVE_FONT 1U
+#define ANNO_NATIVE_FONT_OFFSET 10U /* 2-byte envelope + ANNO header byte 8 */
+#define ANNO_NATIVE_GLYPH_BYTES 34U
 
 static uint16_t le16(const uint8_t *bytes)
 {
@@ -37,9 +40,10 @@ static uint16_t text_next(const uint8_t **cursor, const uint8_t *end)
     return value;
 }
 
-static const uint8_t *glyph_find(const uint8_t *glyph, const uint8_t *end, uint16_t code)
+static const uint8_t *glyph_find(const uint8_t *glyph, const uint8_t *end, uint16_t code,
+                                 unsigned glyph_bytes)
 {
-    for (; glyph < end; glyph += GLYPH_BYTES) {
+    for (; glyph < end; glyph += glyph_bytes) {
         if (le16(glyph) == code) return glyph + 2;
     }
     return NULL;
@@ -123,7 +127,10 @@ bool lite_personal_valid(uint8_t type, const uint8_t *bytes, uint16_t length)
 {
     if (!bytes || length < 18U) return false;
     uint16_t size = le16(bytes);
-    if (size < 16U || size > length - 2U || (length - 2U - size) % GLYPH_BYTES)
+    bool anno = type == LITE_ANNO_TYPE;
+    unsigned glyph_bytes = anno && bytes[ANNO_NATIVE_FONT_OFFSET] == ANNO_NATIVE_FONT
+        ? ANNO_NATIVE_GLYPH_BYTES : GLYPH_BYTES;
+    if (size < 16U || size > length - 2U || (length - 2U - size) % glyph_bytes)
         return false;
     const uint8_t *data = bytes + 2U;
     const uint8_t *glyphs = data + size;
@@ -137,21 +144,20 @@ bool lite_personal_valid(uint8_t type, const uint8_t *bytes, uint16_t length)
 #endif
     {
         uint16_t previous = 0x7fU;
-        for (const uint8_t *entry = glyphs; entry < end; entry += GLYPH_BYTES) {
+        for (const uint8_t *entry = glyphs; entry < end; entry += glyph_bytes) {
             uint16_t code = le16(entry);
             if (code <= previous) return false;
             previous = code;
         }
     }
     uint16_t count = le16(data + 6);
-    bool anno = LITE_ANNO_MAX && type == LITE_ANNO_TYPE;
     unsigned stride = anno ? 16U : TODO_ITEMS_RECORD_SIZE;
     if (data[5] != stride) return false;
     if (anno) {
-        if (memcmp(data, "ANNO", 4) || data[4] != 1U || count > 32U ||
+        if (resource_get_u32(data) != CALENDAR_ANNOTATIONS_MAGIC || data[4] != 1U || count > 32U ||
             size != 16U + stride * count) return false;
     } else {
-        if (type != LITE_TODO_TYPE || memcmp(data, "TODO", 4) || data[4] != TODO_ITEMS_TIMING_VERSION ||
+        if (type != LITE_TODO_TYPE || resource_get_u32(data) != TODO_ITEMS_MAGIC || data[4] != TODO_ITEMS_TIMING_VERSION ||
             count > LITE_TODO_MAX_RECORDS || size != 21U + stride * count ||
             data[8] < 1U || data[8] > TODO_ITEMS_MAX_VISIBLE || data[9] != 9U ||
             resource_get_u32(data + 10) || data[14] || data[15] || glyphs[-5] ||
@@ -194,7 +200,7 @@ bool lite_personal_valid(uint8_t type, const uint8_t *bytes, uint16_t length)
                 continue;
             }
 #endif
-            if (code > 0x7e && !glyph_find(glyphs, end, code)) return false;
+            if (code > 0x7e && !glyph_find(glyphs, end, code, glyph_bytes)) return false;
         }
     }
     return true;
@@ -209,7 +215,8 @@ const uint8_t *lite_personal_data(uint8_t type, uint16_t *length)
     return bytes + 2;
 }
 
-static int16_t draw_personal_text(Adafruit_GFX *gfx, uint8_t type, const char *text,
+static int16_t draw_personal_text(Adafruit_GFX *gfx, uint8_t type, const uint8_t *cursor,
+                                  size_t text_length,
                                   int16_t x, int16_t baseline, int16_t width, uint16_t color,
                                   bool strike)
 {
@@ -217,7 +224,14 @@ static int16_t draw_personal_text(Adafruit_GFX *gfx, uint8_t type, const char *t
     const uint8_t *bytes = lite_store_view(type, &length, NULL, NULL);
     if (!bytes) return 0;
     const uint8_t *glyphs = bytes + 2U + le16(bytes);
-    const uint8_t *cursor = (const uint8_t *)text, *end = cursor + strlen(text);
+    const uint8_t *end = cursor + text_length;
+    const bool annotation = type == LITE_ANNO_TYPE;
+    const bool native = annotation && bytes[ANNO_NATIVE_FONT_OFFSET] == ANNO_NATIVE_FONT;
+    const unsigned glyph_bytes = native ? ANNO_NATIVE_GLYPH_BYTES : GLYPH_BYTES;
+    const unsigned source_side = GLYPH_SIDE + 4U * native;
+    const unsigned side = GLYPH_SIDE + 4U * annotation;
+    const unsigned step = 4U - annotation + native;
+    const int16_t ascent = 10 + annotation * (LITE_ANNOTATION_GLYPH_ASCENT - 10);
     GFX_setFont(gfx, u8g2_font_wqy9_t_lunar);
     /* Annotation width checks only need the font metrics. */
     if (!LITE_ANNO_MAX || baseline >= 0) {
@@ -228,24 +242,31 @@ static int16_t draw_personal_text(Adafruit_GFX *gfx, uint8_t type, const char *t
     while (cursor < end) {
         uint16_t code = text_next(&cursor, end);
         if (!code) break;
-        char ascii[2] = {(char)code, 0};
-        int16_t advance = code < 0x7f ? GFX_getUTF8Width(gfx, ascii) : GLYPH_SIDE + 1U;
+        int16_t advance = side + 1U;
+        if (code < 0x7f) {
+            gfx->u8g2.font_decode.glyph_width = 0;
+            advance = u8g2_GetGlyphWidth(&gfx->u8g2, code);
+            if (gfx->u8g2.font_decode.glyph_width)
+                advance = gfx->u8g2.font_decode.glyph_width + gfx->u8g2.glyph_x_offset;
+        }
         if (used + advance > width) {
-            if (type == LITE_ANNO_TYPE || baseline < 0 || line_y != baseline) break;
+            if (annotation || baseline < 0 || line_y != baseline) break;
             if (strike && used) GFX_drawFastHLine(gfx, x, line_y - 5, used, color);
             used = 0;
             line_y += 16;
         }
         if (baseline >= 0 && code < 0x7f) {
-            GFX_setCursor(gfx, x + used, line_y);
-            GFX_puts(gfx, ascii);
+            GFX_drawGlyph(gfx, x + used, line_y, code);
         } else if (baseline >= 0) {
-            const uint8_t *bitmap = glyph_find(glyphs, bytes + length, code);
+            const uint8_t *bitmap = glyph_find(glyphs, bytes + length, code, glyph_bytes);
             if (bitmap) {
-                for (unsigned pixel = 0; pixel < GLYPH_SIDE * GLYPH_SIDE; ++pixel) {
-                    if (bitmap[pixel / 8U] & (0x80U >> (pixel % 8U)))
-                        GFX_drawPixel(gfx, x + used + pixel % GLYPH_SIDE,
-                                      line_y - 10 + pixel / GLYPH_SIDE, color);
+                for (unsigned row = 0; row < side; ++row) {
+                    unsigned start = (row * step / 4U) * source_side;
+                    for (unsigned col = 0; col < side; ++col) {
+                        unsigned pixel = start + col * step / 4U;
+                        if (bitmap[pixel / 8U] & (0x80U >> (pixel % 8U)))
+                            GFX_drawPixel(gfx, x + used + (int16_t)col, line_y - ascent + (int16_t)row, color);
+                    }
                 }
             }
         }
@@ -255,10 +276,11 @@ static int16_t draw_personal_text(Adafruit_GFX *gfx, uint8_t type, const char *t
     return used;
 }
 
-int16_t lite_personal_text(Adafruit_GFX *gfx, uint8_t type, const char *text,
-                           int16_t x, int16_t baseline, int16_t width, uint16_t color)
+int16_t lite_annotation_text(Adafruit_GFX *gfx, const char *text, int16_t x,
+                             int16_t baseline, int16_t width, uint16_t color)
 {
-    return draw_personal_text(gfx, type, text, x, baseline, width, color, false);
+    return draw_personal_text(gfx, LITE_ANNO_TYPE, (const uint8_t *)text, strlen(text),
+                              x, baseline, width, color, false);
 }
 
 static uint32_t select_todo(const uint8_t *data, uint32_t now, bool time_valid)
@@ -390,7 +412,7 @@ static int16_t draw_todo_420_line(Adafruit_GFX *gfx, const uint8_t *text, const 
             used += todo_420_scale(GFX_drawGlyph(gfx, 0, 0, code));
             continue;
         }
-        const uint8_t *bitmap = font ? glyph_find(font->glyphs, font->end, code) : NULL;
+        const uint8_t *bitmap = font ? glyph_find(font->glyphs, font->end, code, GLYPH_BYTES) : NULL;
         if (bitmap) {
             for (unsigned pixel = 0; pixel < GLYPH_SIDE * GLYPH_SIDE; ++pixel) {
                 if (bitmap[pixel / 8U] & (0x80U >> (pixel % 8U)))
@@ -510,10 +532,7 @@ void lite_personal_draw_todo(Adafruit_GFX *gfx, uint32_t now, bool time_valid)
 #if EPD_FEATURE_LITE_TODO_16PX
         draw_todo_420_text(gfx, record, &font, baseline, row_height, phase == TODO_PHASE_EXPIRED);
 #else
-        char text[TODO_ITEMS_TEXT_MAX + 1U];
-        memcpy(text, record + 14U, record[13]);
-        text[record[13]] = 0;
-        draw_personal_text(gfx, LITE_TODO_TYPE, text, 22, baseline, gfx->_width - 32,
+        draw_personal_text(gfx, LITE_TODO_TYPE, record + 14U, record[13], 22, baseline, gfx->_width - 32,
                            GFX_BLACK, phase == TODO_PHASE_EXPIRED);
 #endif
         baseline += row_height;

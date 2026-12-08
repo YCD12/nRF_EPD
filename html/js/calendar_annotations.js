@@ -74,8 +74,15 @@ const CalendarAnnotations = {
     return next;
   },
 
-  assertLabel(label) {
+  cornerLabel(text) {
+    return Array.from(text.trim())[0] || '';
+  },
+
+  assertLabel(label, position = this.POS_BELOW) {
     const normalized = (label || '').trim();
+    if (position === this.POS_CORNER && Array.from(normalized).length > 1) {
+      throw new Error('右上角最多显示 1 个字');
+    }
     if (this.labelByteLength(normalized) > this.MAX_LABEL_BYTES) {
       throw new Error(`短标签最多 ${this.MAX_LABEL_BYTES} 个 UTF-8 字节（中文最多 3 个）`);
     }
@@ -150,11 +157,13 @@ const CalendarAnnotations = {
     const input = document.getElementById('calendarAnnotationLabel');
     const hint = document.getElementById('calendarAnnotationLabelHint');
     if (input) {
+      const corner = this.selectedPosition() === this.POS_CORNER;
       if (!composing) {
-        const clamped = this.clampLabelToMaxBytes(input.value);
+        const clamped = corner ? this.cornerLabel(input.value) : this.clampLabelToMaxBytes(input.value);
         if (clamped !== input.value) input.value = clamped;
       }
-      if (hint) hint.textContent = `中文最多 3 字 · 已用 ${this.labelByteLength(input.value)}/${this.MAX_LABEL_BYTES} 字节`;
+      if (hint) hint.textContent = corner ? '右上角最多 1 字，与「休／班」共用位置'
+        : `中文最多 3 字 · 已用 ${this.labelByteLength(input.value)}/${this.MAX_LABEL_BYTES} 字节`;
     }
     this.updatePreview();
   },
@@ -191,12 +200,15 @@ const CalendarAnnotations = {
     const selectedDate = (document.getElementById('calendarAnnotationDate') || {}).value;
     const date = this.dateParts(selectedDate);
     const isToday = Boolean(date) && selectedDate === this.today();
-    const text = ((document.getElementById('calendarAnnotationLabel') || {}).value || '').trim();
     const position = this.selectedPosition();
+    const labelValue = ((document.getElementById('calendarAnnotationLabel') || {}).value || '').trim();
+    const text = position === this.POS_CORNER ? this.cornerLabel(labelValue) : labelValue;
     const color = Number((document.getElementById('calendarAnnotationColor') || {}).value) || this.COLOR_BLACK;
     const font = Number((document.getElementById('calendarAnnotationFontSize') || {}).value) || this.FONT_FOLLOW;
     const hasLetters = /[a-z]/i.test(text);
-    const previewFont = this._compactPreview || hasLetters ? this.FONT_SMALL : font;
+    const previewFont = this._compactPreview
+      ? (/[^\x00-\x7f]/.test(text) ? this.FONT_LARGE : this.FONT_SMALL)
+      : (hasLetters ? this.FONT_SMALL : font);
     const onRedBackground = isToday && position === this.POS_BELOW;
     const colorConflict = Boolean(text) && onRedBackground && color === this.COLOR_RED;
     const setText = (id, value) => {
@@ -220,17 +232,16 @@ const CalendarAnnotations = {
     const dot = document.getElementById('calendarAnnotationPreviewDot');
     const lunar = document.getElementById('calendarAnnotationPreviewLunar');
     if (label) label.hidden = !text;
-    if (dot) dot.hidden = position === this.POS_CORNER && Boolean(text);
+    if (dot) dot.setAttribute('data-side', position === this.POS_CORNER && text ? 'left' : 'right');
     if (lunar) lunar.hidden = position === this.POS_BELOW && Boolean(text);
     let note = !text ? '留空只显示红点，节日 / 农历仍保留。'
-      : position === this.POS_CORNER ? '右上角有文字时优先显示自定义标签，下方保留节日或农历。'
+      : position === this.POS_CORNER ? '右上角标注占用「休／班」的位置，左上角显示红点，节日 / 农历仍保留。'
         : '标签替换日期下方的节日 / 农历，并显示红点。';
     if (text && position === this.POS_CORNER) {
-      note += ' 同日的「休／班」会隐藏。';
       note += this._compactPreview ? ' 放不下时显示红点并保留「休／班」。'
         : ' 空间不足时尝试小字号，仍放不下则显示红点并保留「休／班」。';
     }
-    if (this._compactPreview) note += ' 4.2 寸使用固定字号。';
+    if (this._compactPreview) note += ' Lite 的中文标注使用大字号。';
     else if (hasLetters) note += ' 含英文字母时，设备使用小字号显示。';
     if (colorConflict) note += ' 当日红字会与红色背景重合，请改用白色或黑色。';
     if (text && position === this.POS_BELOW && color === this.COLOR_WHITE && !onRedBackground)
@@ -250,8 +261,10 @@ const CalendarAnnotations = {
     const parts=this.dateParts(date);if(!parts)return;
     const token=this._resourcePreviewToken=(this._resourcePreviewToken||0)+1;
     try {
-      const label=this.assertLabel((document.getElementById('calendarAnnotationLabel')||{}).value||'');
-      const annotation={date,label,position:this.selectedPosition(),
+      const position = this.selectedPosition();
+      const input = document.getElementById('calendarAnnotationLabel')?.value || '';
+      const label = this.assertLabel(position === this.POS_CORNER ? this.cornerLabel(input) : input, position);
+      const annotation={date,label,position,
         color:Number(document.getElementById('calendarAnnotationColor')?.value)||0,
         fontSize:Number(document.getElementById('calendarAnnotationFontSize')?.value)||0};
       if(!editor.previewModel())await editor.ensureReady();
@@ -457,7 +470,7 @@ const CalendarAnnotations = {
     }
     let label;
     try {
-      label = this.assertLabel(labelInput ? labelInput.value.trim() : '');
+      label = this.assertLabel(labelInput ? labelInput.value : '', position);
     } catch (e) {
       this.report(e.message, true);
       if (labelInput) labelInput.focus();
@@ -543,7 +556,7 @@ const CalendarAnnotations = {
     this.report('已取消本次编辑，列表内容保持不变。');
   },
 
-  pack(annotations = this.annotations) {
+  pack(annotations = this.annotations, { preserveLegacyCorners = false } = {}) {
     if (annotations.length > this.MAX_RECORDS) {
       throw new Error(`最多保存 ${this.MAX_RECORDS} 条日期标注`);
     }
@@ -556,7 +569,13 @@ const CalendarAnnotations = {
     view.setUint16(6, count, true);
     annotations.forEach((item, index) => {
       const parts = item.date.split('-').map((n) => Number(n));
-      const labelBytes = new TextEncoder().encode(this.assertLabel(item.label || ''));
+      let label;
+      try {
+        label = this.assertLabel(item.label, preserveLegacyCorners ? this.POS_BELOW : item.position);
+      } catch (error) {
+        throw new Error(`${item.date}：${error.message}，请修改后再保存。`);
+      }
+      const labelBytes = new TextEncoder().encode(label);
       const offset = this.HEADER_SIZE + index * this.RECORD_SIZE;
       const flags = this.packFlags(item);
       view.setUint16(offset, parts[0], true);
@@ -749,7 +768,18 @@ const CalendarAnnotations = {
         const count = new DataView(bytes.buffer).getUint16(6, true);
         if (count > 32) throw new Error('此设备最多保存 32 条日期标注');
         const labels = this.unpack(bytes).map(item => item.label || '');
-        await litePersonalSave(4, bytes, labels, owner);
+        let glyphs;
+        if (globalThis.EpdFirmwarePolicy?.hasLiteNativeAnnotationFont?.(appVersion) &&
+            labels.some(label => /[^\x00-\x7e]/.test(label))) {
+          await globalThis.ConsoleUI?.ensureLazyWorkspaceBundle?.();
+          if (owner) DeviceOperations.assert(owner);
+          if (!globalThis.EPDFontStoreTool || !globalThis.EPDWebFonts)
+            throw new Error('网页字体模块未加载，请刷新页面后重试');
+          const fonts = await globalThis.EPDFontStoreTool.loadDefault();
+          glyphs = await globalThis.EPDWebFonts.calendarAnnotationBitmaps(fonts, labels);
+          if (owner) DeviceOperations.assert(owner);
+        }
+        await litePersonalSave(4, bytes, labels, owner, undefined, glyphs);
         if (owner) DeviceOperations.assert(owner);
         this.report(`已保存 ${count} 条日期标注到内置 Flash`);
         return true;

@@ -12,6 +12,36 @@ const baseFonts = () => builder.open(store.prepareBundle(template.files.map(file
 })))).fonts;
 const word = (bytes, offset) => bytes[offset] * 256 + bytes[offset + 1];
 
+test('Lite annotations preserve the pixels from the Full default font and its missing-glyph generator', async () => {
+  const input = baseFonts();
+  const existing = '月', missing = [...'喝新书桌'].find(char => !codec.glyph(input[1], char.codePointAt(0), 1));
+  assert.ok(missing);
+  const text = existing + missing;
+  const options = {
+    rasterize: async () => ({
+      width: 2, height: 2, x: 0, y: 0, advance: 16, pixels: Uint8Array.of(1, 0, 0, 1),
+    }),
+  };
+  const { fonts } = await codec.extendFonts(input, [{ slot: 1, text }], options);
+  const wire = await codec.calendarAnnotationBitmaps(input, [text, existing, 'A'], options);
+  assert.equal(wire.length, 68);
+  const view = new DataView(wire.buffer);
+  const geometry = new Int8Array(fonts[1].buffer, fonts[1].byteOffset + 11, 2);
+  for (const [i, char] of [...text].sort().entries()) {
+    const code = view.getUint16(i * 34, true);
+    assert.equal(code, char.codePointAt(0));
+    const glyph = codec.glyph(fonts[1], code, 1);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const glyphX = x + geometry[0] - glyph.x;
+      const glyphY = y - (16 + geometry[1] - glyph.y - glyph.height);
+      const expected = glyphX < 0 || glyphX >= glyph.width || glyphY < 0 || glyphY >= glyph.height
+        ? 0 : glyph.pixels[glyphY * glyph.width + glyphX];
+      const pixel = y * 16 + x;
+      assert.equal((wire[i * 34 + 2 + (pixel >> 3)] >> (7 - (pixel & 7))) & 1, expected);
+    }
+  }
+});
+
 test('batch generation reports progress, yields, and cancellation leaves the original fonts intact', async () => {
   const input = baseFonts(), original = input.map(font => font.slice()), signal = { aborted: false }, progress = [];
   let yields = 0;

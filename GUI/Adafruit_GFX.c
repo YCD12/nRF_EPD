@@ -1425,6 +1425,16 @@ int16_t GFX_getUTF8Width(Adafruit_GFX* gfx, const char* str) {
     return w;
 }
 
+int16_t GFX_getUTF8Advance(Adafruit_GFX* gfx, const char* str) {
+    int16_t advance = 0;
+    gfx->utf8_state = 0;
+    for (;;) {
+        uint16_t code = utf8_next(gfx, (uint8_t)*str++);
+        if (code == 0xffffU) return advance;
+        if (code != 0xfffeU) advance += u8g2_GetGlyphWidth(&gfx->u8g2, code);
+    }
+}
+
 bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bounds) {
     int16_t x = 0;
     bool complete = true, have_ink = false;
@@ -1444,6 +1454,10 @@ bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bo
         } else {
             if (code == ' ') continue;
             complete = false;
+#if defined(EPD_PROFILE_LITE) && !GUI_USE_EXTERNAL_FONTS
+            /* Lite only uses its fixed internal fonts. */
+            continue;
+#else
             if (!gfx->u8g2.placeholder_enabled) continue;
             const u8g2_font_placeholder_t* glyph = &gfx->u8g2.placeholder;
             advance = glyph->advance;
@@ -1451,6 +1465,7 @@ bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bo
             height = glyph->max_char_height;
             left = x + glyph->x_offset;
             top = -glyph->ascent;
+#endif
         }
         x += advance;
         if (width <= 0 || height <= 0) continue;

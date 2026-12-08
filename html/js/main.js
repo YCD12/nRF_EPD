@@ -1,9 +1,13 @@
 // 新旧网页共用此协议分界，具体功能由设备能力决定。
 const NEW_WEB_MIN_FIRMWARE_VERSION = 0x21;
+const LITE_NATIVE_ANNOTATION_FONT_VERSION = 0x22;
 const EpdFirmwarePolicy = Object.freeze({
   newWebMinVersion: NEW_WEB_MIN_FIRMWARE_VERSION,
   isNewFirmware(version) {
     return Number.isInteger(version) && version >= NEW_WEB_MIN_FIRMWARE_VERSION;
+  },
+  hasLiteNativeAnnotationFont(version) {
+    return Number.isInteger(version) && version >= LITE_NATIVE_ANNOTATION_FONT_VERSION;
   },
 });
 globalThis.EpdFirmwarePolicy = EpdFirmwarePolicy;
@@ -385,7 +389,8 @@ function deviceModeSupported(mode) {
 
 function deviceUsesLitePersonal(bit) {
   return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 &&
-    ((bit === 3 && deviceSupportsLiteTimedTodo()) || (deviceSupports(8) && deviceSupports(bit)));
+    ((bit === 3 && deviceSupportsLiteTimedTodo()) || (bit === 4 && deviceSupports(4)) ||
+      (deviceSupports(8) && deviceSupports(bit)));
 }
 
 function deviceSupportsLiteTimedTodo() {
@@ -505,12 +510,14 @@ function litePersonalGlyphs(codes) {
   return glyphs;
 }
 
-function litePersonalPack(data, texts, capacity, uploadedGlyphs = null) {
-  const uploaded = uploadedGlyphs ? window.EPDLiteTodoFont.pack(uploadedGlyphs) : null;
+function litePersonalPack(record, data, texts, capacity, uploadedGlyphs = null) {
+  const nativeAnnotationFont = uploadedGlyphs instanceof Uint8Array;
+  const uploaded = nativeAnnotationFont ? uploadedGlyphs : uploadedGlyphs ? window.EPDLiteTodoFont.pack(uploadedGlyphs) : null;
   const codes = uploaded ? [] : litePersonalCodepoints(texts);
   const length = 2 + data.length + (uploaded ? uploaded.length : 20 * codes.length);
   if (length > capacity) {
-    const error = new Error(`待办文字和字模需要 ${length} B，设备上限 ${capacity} B。请缩短内容、替换或删除事项后再保存。`);
+    const kind = record === 4 ? '日期标注' : '待办';
+    const error = new Error(`${kind}文字和字模需要 ${length} B，设备上限 ${capacity} B。请缩短内容或删除部分条目后再保存。`);
     error.code = 'LITE_PERSONAL_CAPACITY';
     error.requiredBytes = length;
     throw error;
@@ -518,6 +525,7 @@ function litePersonalPack(data, texts, capacity, uploadedGlyphs = null) {
   const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
   view.setUint16(0, data.length, true);
   bytes.set(data, 2);
+  if (nativeAnnotationFont) bytes[10] = 1; // ANNO header byte 8 selects native 16×16 bitmaps.
   if (uploaded) bytes.set(uploaded, 2 + data.length);
   else {
     let offset = 2 + data.length;
@@ -531,7 +539,10 @@ function litePersonalPack(data, texts, capacity, uploadedGlyphs = null) {
 }
 
 async function litePersonalSave(record, data, texts, owner, acceptExisting, uploadedGlyphs = null) {
-  if (uploadedGlyphs && (record !== LITE_TODO_RECORD || !deviceSupportsLiteTodoFontUpload()))
+  if (uploadedGlyphs instanceof Uint8Array) {
+    if (record !== 4 || !EpdFirmwarePolicy.hasLiteNativeAnnotationFont(appVersion))
+      throw new Error('当前固件不支持原生日期标注字模');
+  } else if (uploadedGlyphs && (record !== LITE_TODO_RECORD || !deviceSupportsLiteTodoFontUpload()))
     throw new Error('当前固件不支持上传待办字模');
   const deviceId = bleDevice?.id || '', generation = connectionGeneration;
   const state = await litePersonalState(record, owner);
@@ -540,7 +551,7 @@ async function litePersonalSave(record, data, texts, owner, acceptExisting, uplo
     const existing = await litePersonalRead(record, owner, state);
     if (!acceptExisting(existing)) return null;
   }
-  const bytes = litePersonalPack(data, texts, state.max, uploadedGlyphs), crc = holidayCrc32(bytes);
+  const bytes = litePersonalPack(record, data, texts, state.max, uploadedGlyphs), crc = holidayCrc32(bytes);
   const token = nextHolidayToken(), begin = new Uint8Array(10), fields = new DataView(begin.buffer);
   fields.setUint16(4, bytes.length, true);
   fields.setUint32(6, crc, true);
@@ -900,7 +911,7 @@ async function exportMigrationOperation(owner) {
       if (!deviceAnnotations)
         throw new Error('标注读取失败，未生成迁移备份');
       checkConnection();
-      annotations = editor.pack(deviceAnnotations);
+      annotations = editor.pack(deviceAnnotations, { preserveLegacyCorners: true });
     }
     const bundle = {
       format: 'EPD-MIG1',

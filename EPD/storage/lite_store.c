@@ -25,21 +25,27 @@
 #define CHECKPOINT_HEAD 16U
 #define CHECKPOINT_UPDATE_FLAG 0xA5U
 #define CHECKPOINT_BYTES (CHECKPOINT_HEAD + LITE_LEGACY_SNAPSHOT_BYTES + CALENDAR_BYTES)
-#define LOG_BYTES (FOOTER_OFFSET - CHECKPOINT_BYTES)
-typedef char checkpoint_fits_page[16U+LITE_LEGACY_SNAPSHOT_BYTES+LITE_STORE_COMPACTION_SLACK<=LOG_BYTES ? 1 : -1];
+#define CHECKPOINT_OFFSET (FOOTER_OFFSET - CHECKPOINT_BYTES)
+/* Keep the existing checkpoint and TODO addresses for upgrades and rollback. */
+#define ANNO_BYTES ALIGN4(HEAD + LITE_ANNO_MAX)
+#define LOG_BYTES (CHECKPOINT_OFFSET - ANNO_BYTES)
+enum { ANNO_FOOTER_SLOT = 2 };
+typedef char lite_settings_fit[16U + LITE_LEGACY_SNAPSHOT_BYTES + 128U <= LOG_BYTES ? 1 : -1];
 #else
+#define ANNO_BYTES 0U
 #define LOG_BYTES FOOTER_OFFSET
 #endif
 enum { IDLE, RESTORE_FOOTERS, ERASE, PAGE_HEADER, COPY, COPY_FOOTERS,
        RECORD, RECORD_COMMIT, PAGE_COMMIT, DONE, WRITE_CHECKPOINT, USE_CHECKPOINT, REJECT,
        CLEAR_CHECKPOINT_GAP, COMMIT_CHECKPOINT_GAP };
 static const struct {
-    uint16_t offset, capacity;
+    uint16_t offset, capacity, backup_offset;
     uint8_t type;
 } footer_slots[] = {
-    {CALENDAR_OFFSET, LITE_CALENDAR_MAX, LITE_CALENDAR_TYPE},
+    {CALENDAR_OFFSET, LITE_CALENDAR_MAX, TODO_BYTES, LITE_CALENDAR_TYPE},
 #if LITE_STORE_TODO_FOOTER
-    {FOOTER_OFFSET, LITE_TODO_MAX, LITE_TODO_TYPE},
+    {FOOTER_OFFSET, LITE_TODO_MAX, 0U, LITE_TODO_TYPE},
+    {LOG_BYTES, LITE_ANNO_MAX, CALENDAR_BYTES + TODO_BYTES, LITE_ANNO_TYPE},
 #endif
 };
 #define FOOTER_COUNT (sizeof(footer_slots) / sizeof(footer_slots[0]))
@@ -50,7 +56,7 @@ typedef struct {
     bool inline_record;
 } footer_state_t;
 static footer_state_t footers[FOOTER_COUNT];
-static uint32_t footer_backup[(CALENDAR_BYTES + TODO_BYTES) / 4U];
+static uint32_t footer_backup[(CALENDAR_BYTES + TODO_BYTES + ANNO_BYTES) / 4U];
 #if LITE_STORE_TODO_FOOTER
 #define CONFIG_TYPE 1U
 #define CONFIG_TODO_MODE_FLAG 1U
@@ -124,7 +130,7 @@ static bool valid_page(uint32_t p) {
 }
 #if LITE_STORE_TODO_FOOTER
 static uint32_t checkpoint_start(uint32_t page) {
-    uint32_t offset=page+LOG_BYTES, end=page+FOOTER_OFFSET;
+    uint32_t offset=page+CHECKPOINT_OFFSET, end=page+FOOTER_OFFSET;
     /* A torn first snapshot can leave a cleared prefix before its replacement. */
     while (offset<end && !resource_decode_u32(hw.memory+offset)) offset+=4U;
     return offset;
@@ -152,7 +158,7 @@ static int footer_slot(uint8_t type) {
     return -1;
 }
 static uint32_t *backup_for(unsigned slot) {
-    return footer_backup + (footer_slots[slot].offset - FOOTER_OFFSET) / 4U;
+    return footer_backup + footer_slots[slot].backup_offset / 4U;
 }
 static uint16_t record_limit(uint8_t type) {
     int slot=footer_slot(type);
@@ -243,6 +249,9 @@ static void scan(void) {
         if (saved && footer_slots[i].type==LITE_CALENDAR_TYPE) continue;
 #endif
         footers[i].latest=page_footer(active,i);
+#if LITE_STORE_TODO_FOOTER
+        if (saved && footer_slots[i].type==LITE_ANNO_TYPE) continue;
+#endif
         if (footers[i].latest<end) end=footers[i].latest;
     }
     while (tail + HEAD <= end) {
@@ -406,6 +415,10 @@ static bool can_program(uint32_t target, const uint32_t *data, unsigned words) {
     return true;
 }
 static bool prepare_footer_copies(void) {
+#if LITE_STORE_TODO_FOOTER
+    /* A recovered TODO record must not occupy the annotation footer. */
+    uint32_t todo_restore_end=active+(footers[ANNO_FOOTER_SLOT].latest==NONE ? CALENDAR_OFFSET : LOG_BYTES);
+#endif
     for (unsigned i=0; i<FOOTER_COUNT; ++i) {
         footer_state_t *state=&footers[i];
         if (state->latest==NONE) continue;
@@ -427,11 +440,16 @@ static bool prepare_footer_copies(void) {
          * An old build may already have written its log into this slot. */
         uint32_t target=active+footer_slots[i].offset;
         if (on_destination) {
-            if (tail<=target && can_program(target,state->source,state->words)) {
+            bool free_slot=tail<=target;
+#if LITE_STORE_TODO_FOOTER
+            if (!free_slot && footer_slots[i].type==LITE_ANNO_TYPE)
+                free_slot=checkpoint(active)!=NULL;
+#endif
+            if (free_slot && can_program(target,state->source,state->words)) {
                 state->restore_at=(uint16_t)target;
             }
 #if LITE_STORE_TODO_FOOTER
-            else if (footer_slots[i].type==LITE_TODO_TYPE && tail+state->words*4U<=active+CALENDAR_OFFSET &&
+            else if (footer_slots[i].type==LITE_TODO_TYPE && tail+state->words*4U<=todo_restore_end &&
                      can_program(tail,state->source,state->words)) {
                 state->restore_at=(uint16_t)tail;
             } else return false;
@@ -442,7 +460,7 @@ static bool prepare_footer_copies(void) {
 }
 #if LITE_STORE_TODO_FOOTER
 static bool prepare_checkpoint(void) {
-    /* The destination holds the only TODO copy. Commit the active page's
+    /* The destination holds the only personal record copy. Commit the active page's
      * settings alongside it before switching which page will be erased. */
     uint8_t *snapshot=(uint8_t *)footer_backup;
     const uint8_t *saved=checkpoint(dest);

@@ -437,16 +437,18 @@ KEIL_BOOTLOADER_HEX := $(PROJ_DIR)/Keil/_build_DFU52/bl_nrf52811_xxaa_s112.hex
 GCC_BOOTLOADER_HEX := $(PROJ_DIR)/output/bootloader-8k/bl_nrf52811_xxaa_s112_8k.hex
 TOOLS_BOOTLOADER_HEX := $(TOOLS_DIR)/bootloader/bl_nrf52811_xxaa_s112_8k.hex
 FIRMWARE_PREFIX := $(OUTPUT_DIRECTORY)/nrf52811_xxaa
-ifeq ($(PROFILE):$(OS),lite-420-ssd1619:Windows_NT)
+ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
+ifeq ($(OS),Windows_NT)
 NRFUTIL ?= $(or $(wildcard tools/windows_tools/nrfutil.exe),nrfutil)
 MERGEHEX ?= $(or $(wildcard tools/windows_tools/mergehex.exe),mergehex)
+endif
 endif
 NRFUTIL ?= nrfutil
 MERGEHEX ?= mergehex
 
 # DFU application version comes from the firmware APP_VERSION (overridable with
 # the DFU_APPLICATION_VERSION environment variable). Release names carry it.
-ifneq ($(PROFILE),lite-420-ssd1619)
+ifeq ($(PROFILE),full)
 DFU_APPLICATION_VERSION := $(shell $(BUILD_PYTHON) tools/dfu_release.py --print-application-version 2>/dev/null)
 endif
 FULL_HEX_FILE := $(FIRMWARE_PREFIX)-v$(DFU_APPLICATION_VERSION)-full.hex
@@ -465,14 +467,26 @@ firmware: host_test nrf52811_xxaa
 	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) size
 	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) memory
 
-ifeq ($(PROFILE):$(DEBUG_LAYOUT),lite-420-ssd1619:0)
-DFU_420_PYTHON ?= $(BUILD_PYTHON)
+ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
+ifeq ($(DEBUG_LAYOUT),0)
+LITE_DFU_PYTHON ?= $(BUILD_PYTHON)
+.PHONY: build_lite_release release_lite
+build_lite_release: firmware
+release_lite: nrf52811_xxaa
+ifeq ($(PROFILE),lite-420-ssd1619)
+LITE_DFU_ARGS = tools/dfu_420.py --release-dir "$(OUTPUT_DIRECTORY)"
 .PHONY: build_420 release_420
-build_420: firmware
-release_420: nrf52811_xxaa
-build_420 release_420:
-	"$(DFU_420_PYTHON)" tools/dfu_420.py --application "$(FIRMWARE_PREFIX).hex" \
-		--release-dir "$(OUTPUT_DIRECTORY)" --nrfutil "$(NRFUTIL)" --mergehex "$(MERGEHEX)"
+build_420: build_lite_release
+release_420: release_lite
+else
+LITE_DFU_ARGS = tools/dfu_release.py --lite-750 --name nrf52811_xxaa-uc8179-750-lite \
+	--output "$(OUTPUT_DIRECTORY)" --bootloader "$(TOOLS_BOOTLOADER_HEX)"
+endif
+build_lite_release release_lite:
+	"$(LITE_DFU_PYTHON)" $(LITE_DFU_ARGS) --application "$(FIRMWARE_PREFIX).hex" \
+		--nrfutil "$(NRFUTIL)" --mergehex "$(MERGEHEX)"
+build: build_lite_release
+endif
 endif
 
 # 编译并生成可直接烧录的 full HEX（CRC 校验，不审计签名、不生成 OTA ZIP）。

@@ -119,7 +119,7 @@ class LiteProfileContracts(unittest.TestCase):
             entry = read(ROOT / f'build_lite_420.{suffix}')
             self.assertIn(f'build_lite.{suffix}" --420', entry)
 
-    def test_lite_make_entry_points_cannot_publish(self):
+    def test_lite_build_packages_without_using_full_release_targets(self):
         # Exercise the actual Makefile, without compiling, cleaning or flashing.
         make = shutil.which('make')
         cygwin_make = Path('D:/cygwin64/bin/make.exe')
@@ -146,6 +146,8 @@ class LiteProfileContracts(unittest.TestCase):
                                         cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn('merge_full', result.stdout)
+                self.assertIn('tools/dfu_release.py --lite-750', result.stdout)
+                self.assertIn('nrf52811_xxaa-uc8179-750-lite', result.stdout)
 
 
     def test_full_wrappers_reject_lite_profile(self):

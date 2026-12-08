@@ -51,7 +51,58 @@ test('device failure does not become a successful save confirmation', async () =
 test('new labels accept missing BMP glyphs and reject unsupported encodings', () => {
   const annotations = load();
   assert.equal(annotations.assertLabel('生日会'), '生日会');
+  assert.equal(annotations.assertLabel('休', annotations.POS_CORNER), '休');
+  assert.throws(() => annotations.assertLabel('生日', annotations.POS_CORNER), /最多显示 1 个字/);
   for (const text of ['😀', '\ud800', 'a\u0000b', '1234567890']) assert.throws(() => annotations.assertLabel(text));
+});
+
+test('legacy corner text can be backed up but must be shortened before saving to Full or Lite', async () => {
+  for (const lite of [false, true]) {
+    let writes = 0;
+    const logs = [];
+    const annotations = load({
+      deviceUsesLitePersonal: () => lite,
+      epdCharacteristic: {},
+      write: async () => { ++writes; },
+      litePersonalSave: async () => { ++writes; },
+      addLog: message => logs.push(message),
+    });
+    const legacy = [{ date: '2026-10-01', label: '国庆节', position: annotations.POS_CORNER }];
+    const backup = annotations.pack(legacy, { preserveLegacyCorners: true });
+    annotations.annotations = annotations.unpack(backup);
+
+    await annotations.saveOperation(null);
+
+    assert.equal(writes, 0);
+    assert.match(logs.at(-1), /2026-10-01.*右上角最多显示 1 个字/);
+    assert.equal(annotations.annotations[0].label, '国庆节');
+    assert.deepEqual(annotations.pack(annotations.annotations, { preserveLegacyCorners: true }), backup);
+  }
+});
+
+test('the Lite save sends Full-font bitmaps only to firmware that supports native annotation glyphs', async () => {
+  for (const appVersion of [0x21, 0x22]) {
+    const bitmaps = new Uint8Array(34);
+    let uploaded, generated = 0;
+    const annotations = load({
+      appVersion, epdCharacteristic: {}, write: async () => assert.fail('expected the Lite transport'),
+      deviceUsesLitePersonal: () => true,
+      EPDFontStoreTool: { loadDefault: async () => [] },
+      EPDWebFonts: { calendarAnnotationBitmaps: async (_fonts, labels) => {
+        assert.equal(labels.join(''), '月');
+        ++generated;
+        return bitmaps;
+      } },
+      litePersonalSave: async (record, _bytes, _labels, _owner, _previous, glyphs) => {
+        assert.equal(record, 4);
+        uploaded = glyphs;
+      },
+    });
+    annotations.annotations = [{ date: '2026-10-01', label: '月', position: annotations.POS_CORNER }];
+    assert.equal(await annotations.saveOperation(null), true);
+    assert.equal(generated, appVersion === 0x22 ? 1 : 0);
+    assert.equal(uploaded, appVersion === 0x22 ? bitmaps : undefined);
+  }
 });
 
 test('font requests include the smaller glyphs for a large corner label', () => {
@@ -142,7 +193,7 @@ function saveFixture(version, options = {}) {
   if (Object.hasOwn(options, 'policy')) extra.EpdFirmwarePolicy = options.policy;
   annotations = load(extra);
   annotations.persist = annotations.render = () => {};
-  annotations.annotations = [{ date: '2026-10-26', label: 'A生', fontSize: 9, position: 1 }];
+  annotations.annotations = [{ date: '2026-10-26', label: '生', fontSize: 9, position: 1 }];
   return { annotations, messages, packets, fontCalls, saved: () => stored };
 }
 
@@ -159,7 +210,7 @@ for (const version of [firmwarePolicy.newWebMinVersion, 0x28, 0x33, 0x34]) {
     assert.ok(f.messages.some(message => /已保存 1 条日期标注到外置 Flash/.test(message)));
     assert.equal(await f.annotations.loadFromDevice(), true);
     assert.equal(f.packets.filter(payload => payload[0] === 2).length, 1);
-    assert.equal(f.annotations.annotations[0].label, 'A生');
+    assert.equal(f.annotations.annotations[0].label, '生');
     assert.equal(f.annotations.annotations[0].position, 1);
   });
 }
@@ -398,10 +449,12 @@ test('4.2 uses a fixed-font annotation illustration instead of the 7.5 resource 
   assert.equal(elements.calendarAnnotationResourceCanvas.hidden, true);
   assert.equal(elements.calendarAnnotationPreview.hidden, false);
   assert.equal(elements.calendarAnnotationPreview.getAttribute('data-font'), 'small');
-  assert.match(elements.calendarAnnotationPreviewNote.textContent, /固定字号/);
+  assert.match(elements.calendarAnnotationPreviewNote.textContent, /中文标注使用大字号/);
   assert.equal(elements.calendarAnnotationFontSize.value, '12');
   assert.ok(annotations._resourcePreviewToken > pending);
   assert.equal(fullPreviews, 0);
+  field('calendarAnnotationLabel', '休', 'input');
+  assert.equal(elements.calendarAnnotationPreview.getAttribute('data-font'), 'large');
   annotations.setCompactPreview(false);
   assert.equal(elements.calendarAnnotationResourceCanvas.hidden, false);
   assert.equal(elements.calendarAnnotationPreview.hidden, true);
@@ -423,12 +476,17 @@ test('preview follows firmware rules for below labels, corner labels and dot-onl
   assert.equal(elements.calendarAnnotationPreviewDot.hidden, false);
   field('calendarAnnotationPosition', '1');
   assert.equal(preview.getAttribute('data-position'), 'corner');
+  assert.equal(elements.calendarAnnotationLabel.value, '休');
+  assert.match(elements.calendarAnnotationLabelHint.textContent, /右上角最多 1 字/);
   assert.equal(elements.calendarAnnotationPreviewLunar.hidden, false);
-  assert.equal(elements.calendarAnnotationPreviewDot.hidden, true);
+  assert.equal(elements.calendarAnnotationPreviewDot.hidden, false);
+  assert.equal(elements.calendarAnnotationPreviewDot.getAttribute('data-side'), 'left');
+  assert.match(elements.calendarAnnotationPreviewNote.textContent, /左上角显示红点/);
   field('calendarAnnotationLabel', '', 'input');
   assert.equal(elements.calendarAnnotationPreviewLabel.hidden, true);
   assert.equal(elements.calendarAnnotationPreviewLunar.hidden, false);
   assert.equal(elements.calendarAnnotationPreviewDot.hidden, false);
+  assert.equal(elements.calendarAnnotationPreviewDot.getAttribute('data-side'), 'right');
   assert.match(elements.calendarAnnotationPreviewNote.textContent, /只显示红点/);
 });
 
@@ -520,7 +578,7 @@ test('preview follows device small-font fallback for ASCII letters while large d
 });
 
 test('IME composition is preserved until completion then clamped at a UTF-8 character boundary', () => {
-  const { annotations, elements } = editorFixture();
+  const { annotations, elements, field } = editorFixture();
   const label = elements.calendarAnnotationLabel;
   label.dispatch('compositionstart');
   label.value = '春节休班';
@@ -537,6 +595,19 @@ test('IME composition is preserved until completion then clamped at a UTF-8 char
   label.value = '12休班AB';
   label.dispatch('input');
   assert.equal(label.value, '12休班A');
+
+  field('calendarAnnotationPosition', '1');
+  label.dispatch('compositionstart');
+  label.value = '春节';
+  label.dispatch('input', { isComposing: true });
+  assert.equal(label.value, '春节');
+  assert.equal(elements.calendarAnnotationPreviewLabel.textContent, '春');
+  label.dispatch('compositionend');
+  assert.equal(label.value, '春');
+  field('calendarAnnotationLabel', '国庆节', 'input');
+  assert.equal(label.value, '国');
+  annotations.addOrUpdate();
+  assert.equal(annotations.unpack(annotations.pack())[0].label, '国');
 });
 
 test('editing another date keeps date-based upsert semantics and cancellation preserves the list', () => {

@@ -16,7 +16,7 @@ typedef struct {
 } frame_t;
 
 static frame_t actual, expected, unmarked;
-static bool has_date = true, synced = true, show_annotation, downloaded_calendar;
+static bool has_date = true, synced = true, show_annotation, downloaded_calendar, native_annotation;
 static uint8_t annotation_position;
 static uint8_t annotation_color = CALENDAR_ANNOTATION_COLOR_BLACK;
 static uint8_t annotation_day = 15, omitted_holiday_day;
@@ -24,6 +24,13 @@ static const char *annotation_label = "NOTE";
 static unsigned annotation_lookups;
 static const uint8_t label_data[] = {
     16U, 0U, 'A', 'N', 'N', 'O', 1U, 16U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0x2d, 0x4e, /* 中: alternating solid and outline rows cover the full source cell. */
+    0xff, 0xf8, 0x01, 0xff, 0xf8, 0x01, 0xff, 0xf8, 0x01,
+    0xff, 0xf8, 0x01, 0xff, 0xf8, 0x01, 0xff, 0xf8, 0x01,
+};
+static const uint8_t native_label_data[52] = {
+    16, 0, 'A', 'N', 'N', 'O', 1, 16, 0, 0, 1,
+    [18] = 0x2d, [19] = 0x4e, [20] = 0x80, [51] = 1,
 };
 static const uint8_t calendar_2030[] = {
     0xee, 0x07, 0xee, 0x07, 0xa6, 0x1a, 0x9a, 0, 190, 166, 153, 0x54, 0x0b, 0x86, 0, 156, 162, 152,
@@ -49,6 +56,10 @@ const uint8_t *lite_store_view(uint8_t type, uint16_t *size, uint32_t *revision,
         return todo_blob;
     }
     if (!show_annotation || type != LITE_ANNO_TYPE) return NULL;
+    if (native_annotation) {
+        if (size) *size = sizeof(native_label_data);
+        return native_label_data;
+    }
     if (size) *size = sizeof(label_data);
     return label_data;
 }
@@ -425,35 +436,50 @@ int main(void)
     unmarked = actual;
 
     show_annotation = true;
+    annotation_label = "中中中";
     render(2026, 8, 15, 0);
     assert(ink(actual.red, 342, 145));
-    for (unsigned y = 144; y < 157; ++y)
+    assert(ink(actual.black, 336, 159) && ink(actual.black, 385, 174));
+    render_date_text_reference(153, 170);
+    for (unsigned y = 140; y < 153; ++y)
         for (unsigned x = 351; x < 370; ++x)
-            assert(ink(actual.red, x, y) == ink(unmarked.red, x, y));
+            assert(ink(actual.red, x, y) != ink(expected.black, x, y));
+    for (unsigned y = 153; y < 159; ++y)
+        for (unsigned x = 351; x < 370; ++x)
+            assert(ink(actual.red, x, y) && !ink(actual.black, x, y));
     annotation_position = CALENDAR_ANNOTATION_POS_CORNER;
     render(2026, 8, 15, 0);
-    assert(count_ink(actual.black, 340, 139, 384, 151) > 0);
+    assert(ink(actual.black, 371, 139) && ink(actual.black, 386, 154));
+    assert(!ink(unmarked.red, 342, 145) && ink(actual.red, 342, 145));
+    assert(ink(actual.red, 339, 145) && ink(actual.red, 345, 145));
     assert(ink(actual.red, 361, 176));
     expected = actual;
     omitted_holiday_day = 15;
     render(2026, 8, 15, 0);
     assert(memcmp(&actual, &expected, sizeof(actual)) == 0);
     omitted_holiday_day = 0;
-    assert_today_text(164, 174, 372);
+    assert_today_text(157, 170, 370);
     for (unsigned y = 0; y < HEIGHT; ++y)
         for (unsigned x = 0; x < WIDTH; ++x) {
-            if (x >= 334 && x < 388 && y >= 138 && y < 175) continue;
+            if (x >= 366 && x < 388 && y >= 135 && y < 161) continue;
+            if (x >= 338 && x <= 346 && y >= 141 && y <= 149) continue;
             assert(ink(actual.black, x, y) == ink(unmarked.black, x, y));
             assert(ink(actual.red, x, y) == ink(unmarked.red, x, y));
         }
-    annotation_label = "WWWWWWWWW";
+    expected = actual;
+    annotation_label = "中";
+    render(2026, 8, 15, 0);
+    assert(memcmp(&actual, &expected, sizeof(actual)) == 0);
+    native_annotation = true;
+    render(2026, 8, 15, 0);
+    assert(ink(actual.black, 371, 139) && ink(actual.black, 386, 154));
+    assert(count_ink(actual.black, 371, 139, 387, 155) == 2);
+    assert_today_text(157, 170, 370);
+    native_annotation = false;
+    annotation_label = "";
     render(2026, 8, 15, 0);
     assert(ink(actual.red, 342, 145));
     assert_today_text(157, 170, 370);
-    expected = actual;
-    annotation_label = "";
-    render(2026, 8, 15, 0);
-    assert(memcmp(&actual, &expected, sizeof(actual)) == 0);
 
     annotation_label = "NOTE";
     annotation_day = 16;
@@ -477,7 +503,7 @@ int main(void)
             }
         }
     }
-    assert(white_strokes > 20 && dark_backdrop > 20);
+    assert(white_strokes > 0 && dark_backdrop > 20);
 
     annotation_day = 15;
     annotation_color = CALENDAR_ANNOTATION_COLOR_BLACK;
@@ -485,18 +511,16 @@ int main(void)
     expected = actual;
     annotation_color = CALENDAR_ANNOTATION_COLOR_RED;
     render(2026, 8, 15, 0);
-    unsigned red_strokes = 0, light_backdrop = 0;
-    for (unsigned y = 139; y < 151; ++y) {
-        for (unsigned x = 340; x < 384; ++x) {
+    unsigned red_strokes = 0;
+    for (unsigned y = 139; y < 156; ++y) {
+        for (unsigned x = 373; x < 387; ++x) {
             if (ink(expected.black, x, y)) {
                 assert(ink(actual.red, x, y));
                 ++red_strokes;
-            } else if (ink(expected.red, x, y) && !ink(actual.red, x, y)) {
-                ++light_backdrop;
             }
         }
     }
-    assert(red_strokes > 20 && light_backdrop > 20);
+    assert(red_strokes > 0);
 
     show_annotation = false;
     render(2026, 8, 15, 0);

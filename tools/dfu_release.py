@@ -41,7 +41,8 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_HEADER = ROOT / 'EPD/service/EPD_service.h'
 DFU_APPLICATION_VERSION_ENV = 'DFU_APPLICATION_VERSION'
 SSD1619_IDENTITY_TAG = b'EPD420ID'
-SSD1619_IDENTITY_LENGTH = 4
+UC8179_IDENTITY_TAG = b'EPD750ID'
+APP_IDENTITY_LENGTH = 4
 RESOURCE_ABI = 1
 RESOURCE_MAGIC = 0x31535245
 RESOURCE_COMMIT = 0xA55AC33C
@@ -113,15 +114,22 @@ def resolve_application_version(args: argparse.Namespace | None = None) -> int:
 
 
 def application_version_for_binary(args: argparse.Namespace, binary: bytes, *,
-                                   require_ssd1619_identity: bool = False) -> int:
-    offset = binary.find(SSD1619_IDENTITY_TAG)
-    if offset < 0 and not require_ssd1619_identity:
+                                   lite_panel: str | None = None) -> int:
+    if lite_panel == '750':
+        tag, other_tag, panel = UC8179_IDENTITY_TAG, SSD1619_IDENTITY_TAG, '7.5 Lite'
+    else:
+        tag, other_tag, panel = SSD1619_IDENTITY_TAG, UC8179_IDENTITY_TAG, '4.2'
+    offset = binary.find(tag)
+    if offset < 0 and lite_panel is None:
         return resolve_application_version(args)
-    start = offset + len(SSD1619_IDENTITY_TAG)
-    if (offset < 0 or start + SSD1619_IDENTITY_LENGTH > len(binary) or
-            binary.find(SSD1619_IDENTITY_TAG, offset + 1) >= 0):
-        raise ReleaseError('4.2 firmware identity is missing or ambiguous; rebuild the SSD1619 application')
-    reported = binary[start]
+    start = offset + len(tag)
+    if (offset < 0 or start + APP_IDENTITY_LENGTH > len(binary) or
+            binary.find(tag, offset + 1) >= 0 or other_tag in binary):
+        raise ReleaseError(f'{panel} firmware identity is missing or ambiguous; rebuild the matching application')
+    reported, protocol, caps_lo, caps_hi = binary[start:start + APP_IDENTITY_LENGTH]
+    if lite_panel == '750' and (protocol != 1 or caps_hi >> 6 != 1 or
+                               (caps_hi & 1 and caps_lo & 8)):
+        raise ReleaseError('firmware identity is not 7.5 Lite (UC8179); rebuild the matching application')
     configured = default_application_version()
     if reported != configured:
         raise ReleaseError(f'firmware reports {reported:#x}, APP_VERSION is {configured:#x}; rebuild the application')
@@ -300,8 +308,12 @@ def validate_bootloader_uicr(path: Path) -> None:
         raise ReleaseError('bootloader UICR addresses do not match the release layout')
 
 
-def run(command: list[str]) -> str:
-    completed = subprocess.run(command, capture_output=True, encoding='utf-8', errors='replace')
+def run(command: list[str], *, cwd: Path | None = None) -> str:
+    if cwd is not None:
+        executable = shutil.which(command[0])
+        if executable:
+            command = [str(Path(executable).resolve()), *command[1:]]
+    completed = subprocess.run(command, cwd=cwd, capture_output=True, encoding='utf-8', errors='replace')
     if completed.returncode:
         detail = completed.stderr.strip() or completed.stdout.strip()
         failure = f'{command[0]} exited with code {completed.returncode}'
@@ -523,7 +535,7 @@ def publish_release_artifacts(staging: Path, output: Path, names: tuple[str, ...
             shutil.rmtree(backups, ignore_errors=True)
 
 
-def build_release(args: argparse.Namespace, *, require_ssd1619_identity: bool = False) -> dict[str, object]:
+def build_release(args: argparse.Namespace, *, lite_panel: str | None = None) -> dict[str, object]:
     app = args.application.resolve()
     bootloader = args.bootloader.resolve()
     softdevice = args.softdevice.resolve()
@@ -531,8 +543,7 @@ def build_release(args: argparse.Namespace, *, require_ssd1619_identity: bool = 
     bootloader_config = args.bootloader_config.resolve()
     audit = audit_application_bootloader(app, bootloader, bootloader_config)
     binary = application_binary(app)
-    application_version = application_version_for_binary(
-        args, binary, require_ssd1619_identity=require_ssd1619_identity)
+    application_version = application_version_for_binary(args, binary, lite_panel=lite_panel)
     for path in (softdevice, private_key):
         if not path.is_file():
             raise ReleaseError(f'missing required file: {path}')
@@ -562,11 +573,12 @@ def build_release(args: argparse.Namespace, *, require_ssd1619_identity: bool = 
              '--hw-version', str(HARDWARE_VERSION), '--sd-req', hex(SOFTDEVICE_ID), '--sd-id',
              hex(SOFTDEVICE_ID), '--application-version', str(application_version),
              '--app-boot-validation', 'VALIDATE_GENERATED_CRC', str(package)])
+        # Legacy nrfutil creates temp_sd_file.hex in its working directory.
         run([args.nrfutil, 'settings', 'generate', '--family', 'NRF52810', '--application', str(app),
              '--softdevice', str(softdevice), '--application-version', str(application_version),
              '--bootloader-version', '1', '--bl-settings-version', '2', '--key-file', str(private_key),
              '--app-boot-validation', 'VALIDATE_GENERATED_CRC', '--start-address', hex(SETTINGS),
-             str(settings)])
+             str(settings)], cwd=staging)
         run([args.mergehex, '-m', str(softdevice), str(bootloader), str(app), str(settings), '-o', str(full)])
 
         settings_range = require_inside('DFU settings', intel_hex_ranges(settings), SETTINGS_BACKUP,
@@ -630,6 +642,8 @@ def main() -> None:
                         help='print the effective DFU application version and exit')
     parser.add_argument('--audit-only', action='store_true',
                         help='validate application and compiled bootloader layout without generating files')
+    parser.add_argument('--lite-750', action='store_true',
+                        help='verify that the compiled image is for 7.5-inch UC8179 Lite')
     parser.add_argument('--name', default='nrf52811_xxaa')
     parser.add_argument('--key', type=Path, default=Path('tools/priv.pem'))
     parser.add_argument('--bootloader', type=Path, default=default_bootloader())
@@ -659,7 +673,7 @@ def main() -> None:
                                                  args.bootloader_config.resolve())
             result['softdevice'] = audit_softdevice(args.softdevice.resolve())
         else:
-            result = build_release(args)
+            result = build_release(args, lite_panel='750' if args.lite_750 else None)
     except (ReleaseError, OSError, subprocess.CalledProcessError) as error:
         print(f'DFU release rejected: {error}', file=sys.stderr)
         raise SystemExit(1)

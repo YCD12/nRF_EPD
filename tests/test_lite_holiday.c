@@ -123,7 +123,7 @@ static void personal_upload(uint8_t record, uint8_t token, const uint8_t *payloa
 
 static void personal_scenario(const lite_store_io_t *io)
 {
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_ANNOTATIONS
     uint8_t annotation[54] = {32, 0, 'A','N','N','O',1,16,1,0};
     put16(annotation + 18, 2026);
     annotation[20] = 11; annotation[21] = 21; annotation[22] = 1; annotation[23] = 3;
@@ -132,6 +132,12 @@ static void personal_scenario(const lite_store_io_t *io)
     put16(annotation + 34, 0x4e2d);
     assert(lite_personal_valid(LITE_ANNO_TYPE, annotation, sizeof(annotation)));
     personal_upload(EPD_EXT_RECORD_ANNOTATIONS, 21, annotation, sizeof(annotation));
+    uint8_t native_annotation[68] = {0};
+    memcpy(native_annotation, annotation, sizeof(annotation));
+    native_annotation[10] = 1;
+    assert(!lite_personal_valid(LITE_ANNO_TYPE, native_annotation, sizeof(native_annotation) - 1));
+    assert(lite_personal_valid(LITE_ANNO_TYPE, native_annotation, sizeof(native_annotation)));
+    personal_upload(EPD_EXT_RECORD_ANNOTATIONS, 23, native_annotation, sizeof(native_annotation));
 #endif
 
     uint8_t resident[103] = {101, 0, 'T','O','D','O',4,80,1,0,5,9};
@@ -197,9 +203,9 @@ static void personal_scenario(const lite_store_io_t *io)
     assert(reply() == 20 && !memcmp(response + 9, todo, 11));
 
     uint16_t length;
-#if EPD_FEATURE_LITE_PERSONAL
+#if EPD_FEATURE_LITE_ANNOTATIONS
     const uint8_t *saved_annotation = lite_personal_data(LITE_ANNO_TYPE, &length);
-    assert(saved_annotation && length == 32 && !memcmp(saved_annotation, annotation + 2, length));
+    assert(saved_annotation && length == 32 && !memcmp(saved_annotation, native_annotation + 2, length));
 #endif
     const uint8_t *saved = lite_personal_data(LITE_TODO_TYPE, &length);
     assert(saved && length == sizeof(todo) - 2 && !memcmp(saved, todo + 2, length));
