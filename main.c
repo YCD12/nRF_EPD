@@ -1166,7 +1166,9 @@ int main(void) {
     ble_dfu_buttonless_async_svci_init();  // 初始化无按钮DFU的异步SVCI接口
     services_init();
 #if EPD_IS_LITE
-    m_timestamp = lite_time_boot(m_resetreas == 0U);
+    const bool power_on = m_resetreas == 0U;
+    m_timestamp = lite_time_boot(power_on);
+    if (power_on) m_epd.config.display_mode = MODE_CALENDAR;
 #endif
     // 初始化服务（EPD服务和DFU服务）
     /* ble_epd_init() initializes external SPI Flash while loading config.

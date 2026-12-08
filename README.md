@@ -111,7 +111,7 @@ nRF_EPD/
 - 基于 Nordic BLE 外设模式广播，设备名为 `NRF_EPD`
 - 内置 `EPD` 自定义 BLE 服务，支持控制命令、状态通知和图像传输
 - 支持图片、日历、时钟、时钟+日历、待办事项+日历及全屏待办模式
-- 当前完整协议固件 `APP_VERSION = 0x24` 支持全屏待办和独立待办字体，字号 `9/12/16/20/24/32`，可加粗、斜体及组合：网页设置触发/截止、提前显示与过期保留时间、常驻/完成状态及显示数量，触发后红框、截止后删除线，支持排队补位、缺字生成和备份；模式 `4/5` 共用事项和调度，详见 [待办工作区说明](docs/todo-calendar.md)
+- 当前完整协议固件 `APP_VERSION = 0x25` 支持全屏待办和独立待办字体，字号 `9/12/16/20/24/32`，可加粗、斜体及组合：网页设置触发/截止、提前显示与过期保留时间、常驻/完成状态及显示数量，触发后红框、截止后删除线，支持排队补位、缺字生成和备份；模式 `4/5` 共用事项和调度，详见 [待办工作区说明](docs/todo-calendar.md)
 - 支持运行时设置屏幕驱动和引脚映射
 - 支持多种电子纸控制器与不同尺寸屏幕组合
 - 支持 `Buttonless DFU`，可从应用固件无按键切入 Bootloader
@@ -144,7 +144,7 @@ nRF_EPD/
 
 新网页读取设备固件版本后，低于 `0x21` 时优先推荐“使用旧版网页”，也可取消；“升级设备”显示“开发中”并暂时禁用。选择旧版直接进入 `legacy/index.html`，不主动断开蓝牙，离开页面时由浏览器释放连接；进入旧版页后需重新连接设备。`0x21` 及以上统一按完整新版协议和能力处理。
 
-新旧网页分界及所有新版能力统一由 `html/js/main.js` 顶部的 `NEW_WEB_MIN_FIRMWARE_VERSION = 0x21` 常量配置，并通过 `EpdFirmwarePolicy` 共享；MCU 的 `EPD/EPD_service.h` 同步使用 `APP_VERSION = 0x24`。当前固件版本为 `0x24`，新版网页兼容门槛仍为 `0x21`。`main.js` 作为首个 defer 脚本先建立策略，页面初始化在全部脚本加载后的 `DOMContentLoaded` 执行。配置回读、资源会话、标注、待办、字库检查、命令确认和提示文案均使用这一门槛，不再按历史版本分别限制。开发模式的原始十六进制命令仍按输入字节发送；资源协议中的能力位继续按设备实际报告协商。
+新旧网页分界及所有新版能力统一由 `html/js/main.js` 顶部的 `NEW_WEB_MIN_FIRMWARE_VERSION = 0x21` 常量配置，并通过 `EpdFirmwarePolicy` 共享；MCU 的 `EPD/EPD_service.h` 同步使用 `APP_VERSION = 0x25`。当前固件版本为 `0x25`，新版网页兼容门槛仍为 `0x21`。`main.js` 作为首个 defer 脚本先建立策略，页面初始化在全部脚本加载后的 `DOMContentLoaded` 执行。配置回读、资源会话、标注、待办、字库检查、命令确认和提示文案均使用这一门槛，不再按历史版本分别限制。开发模式的原始十六进制命令仍按输入字节发送；资源协议中的能力位继续按设备实际报告协商。
 
 旧版网页及全部运行依赖（JS、CSS、图标）完整保存在 `html/legacy/`，不引用新版网页资源或外部统计脚本。`D:\Code\html_back` 仅作为本机同步来源，不需要提交或部署。部署整个 `html` 目录（含 `legacy`）即可；`legacy` 本身也可作为独立静态目录运行。
 
@@ -273,7 +273,7 @@ nRF_EPD/
 
 连接设备后，在「农历与节气」选择起始年和结束年，再点击「同步农历与节气」。7.5 寸 UC8179 Full 和 Lite、4.2 寸 SSD1619 Lite 共用这一入口。网页可选 2026–2032 年，也可导入 JSON，文件需包含 `year_min`、`year_max`、`lunar_month_days`、`solar_new_year` 和 `jieqi_year_bits`。计算表需携带起始年的前一年数据，用于计算春节前的农历日期。[香港天文台公历与农历对照表](https://www.weather.gov.hk/en/gts/time/conversion.htm)
 
-两个 Lite 目标当前固件版本为 `0x24`，网页通过设备能力识别含历法同步的构建。Lite 内部 Flash 保存一份覆盖表，最多 16 个连续年份（123 B 载荷）。同步全部 2026–2032 年需 60 B 载荷。再次同步会替换覆盖表，内置的 2026–2029 年仍可作为后备。Full 使用 16 KiB 外置日历分区，更新所选年份并保留已有年份。若两段年份之间有空缺，网页从所载入的数据补齐中间年份。「休 / 班」标记使用「节假日与调休」入口。
+两个 Lite 目标当前固件版本为 `0x25`，网页通过设备能力识别含历法同步的构建。Lite 内部 Flash 保存一份覆盖表，最多 16 个连续年份（123 B 载荷）。同步全部 2026–2032 年需 60 B 载荷。再次同步会替换覆盖表，内置的 2026–2029 年仍可作为后备。Full 使用 16 KiB 外置日历分区，更新所选年份并保留已有年份。若两段年份之间有空缺，网页从所载入的数据补齐中间年份。「休 / 班」标记使用「节假日与调休」入口。
 
 ### 空闲断开设置
 
@@ -290,6 +290,8 @@ Full / Lite 共用 56 KiB 应用区（`0x19000–0x27000`）和 8 KiB 内置应�
 4.2 寸 SSD1619 三色屏使用独立的 GCC 目标 `lite-420-ssd1619`；与 7.5 寸共用控制台。编译、内置存储限制及旧设备 OTA 验收见 [4.2 寸 Lite](docs/lite-420-ssd1619.md)。
 
 7.5 寸和 4.2 寸 Lite 均支持[全屏定时待办](docs/todo-calendar.md#lite)。已保存的事项可在蓝牙断开后按时显示和隐藏。
+
+两个 Lite 版本断电后重新上电默认进入日历，先显示星期栏和网页校时提示。普通复位恢复已保存的模式。日历和待办共用校时提示层，校时后自动消失。
 
 三版日历的右上角标注均显示一个字，占用「班／休」的位置，并在左上角显示红点。7.5 寸 Lite 在内部 Flash 为日期标注和字模共保留 260 字节。
 
@@ -319,7 +321,7 @@ Full（产品类型 0）和 Lite（1）均保持常驻可发现，可通过网�
 
 日常增量编译使用 `build.bat incremental` 或 `build_lite.bat build`；需要清理时分别运行 `build.bat clean` / `build_lite.bat clean`，然后重新编译。仅运行主机测试使用 `build.bat test` 或 `build_lite.bat test`。以上编译 / 测试命令不会自动烧录。
 
-7.5 寸 Lite 产物位于 `_build_lite/`，文件名为 `nrf52811_xxaa-uc8179-750-lite-v0x24-full.hex`（SWD）和 `nrf52811_xxaa-uc8179-750-lite-v0x24-ota.zip`（蓝牙）。4.2 寸 Lite 产物位于 `_build_lite_420/`。两版在打包时核对镜像中的屏型和 `APP_VERSION`，并把同一个版本写入文件名、DFU 设置和 OTA 包。打包需使用与配套 Bootloader 公钥匹配的签名私钥 `tools/priv.pem`。
+7.5 寸 Lite 产物位于 `_build_lite/`，文件名为 `nrf52811_xxaa-uc8179-750-lite-v0x25-full.hex`（SWD）和 `nrf52811_xxaa-uc8179-750-lite-v0x25-ota.zip`（蓝牙）。4.2 寸 Lite 产物位于 `_build_lite_420/`。两版在打包时核对镜像中的屏型和 `APP_VERSION`，并把同一个版本写入文件名、DFU 设置和 OTA 包。打包需使用与配套 Bootloader 公钥匹配的签名私钥 `tools/priv.pem`。
 
 Linux / macOS / Bash 环境下使用 `./build.sh build` 或 `./build_lite.sh build`，对应的 `clean` / `test` 动作相同。`build.bat` / `build.sh` 是 Full 入口，Lite 使用独立脚本；两者输出目录互相隔离。当前已验证 GCC 双 profile 构建；Lite Keil 工程已通过生成及配置一致性检查，尚待实际编译验收。
 
@@ -369,10 +371,10 @@ Keil 工程配套说明：
 - Full 应用工程 **Build/Rebuild 成功后会自动运行** `tools/keil-postbuild.bat`
   （After Make），直接生成完整刷机与 OTA 文件，不需要再手动运行
   `build.bat ota`：
-  - `_build/nrf52811_xxaa-v0x24-full.hex`（SoftDevice + Bootloader + App + Settings）
-  - `_build/nrf52811_xxaa-v0x24-ota.zip`（Nordic Secure DFU 包）
-  - `_build/nrf52811_xxaa-v0x24-settings.hex`、`_build/nrf52811_xxaa-v0x24-release.json`
-  - 文件名中的 `v0x24` 来自固件 `APP_VERSION`；发布热修复时可用
+  - `_build/nrf52811_xxaa-v0x25-full.hex`（SoftDevice + Bootloader + App + Settings）
+  - `_build/nrf52811_xxaa-v0x25-ota.zip`（Nordic Secure DFU 包）
+  - `_build/nrf52811_xxaa-v0x25-settings.hex`、`_build/nrf52811_xxaa-v0x25-release.json`
+  - 文件名中的 `v0x25` 来自固件 `APP_VERSION`；发布热修复时可用
     `DFU_APPLICATION_VERSION` 覆盖，文件名会同步变化
   - 该步骤使用仓库自带的 `tools/windows_tools/nrfutil.exe` 与
     `mergehex.exe`，并需要系统 `PATH` 中有 Python（仓库其他构建/OTA 脚本同样需要）。
@@ -455,12 +457,12 @@ Windows 下 `build.bat build` 会先清理，再执行完整测试和编译；�
 工具脚本：`tools/dfu_release.py`，或其封装 `tools/make-ota-nrf52.bat`
 
 Nordic DFU 的应用版本默认取 `EPD/service/EPD_service.h` 的 `APP_VERSION`
-（当前 `0x24`），必须大于/等于设备 bootloader 中保存的版本；否则 bootloader 会以
+（当前 `0x25`），必须大于/等于设备 bootloader 中保存的版本；否则 bootloader 会以
 `NRF_DFU_EXT_ERROR_FW_VERSION_FAILURE` 拒绝升级（官方 App 显示 "FW version failure"）。
 同一 `APP_VERSION` 需要多次发布/热修复时，显式覆盖为更大的单调递增版本：
 
 ```bat
-set DFU_APPLICATION_VERSION=0x25
+set DFU_APPLICATION_VERSION=0x26
 build.bat ota
 ```
 

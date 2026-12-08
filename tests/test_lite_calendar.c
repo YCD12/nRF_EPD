@@ -6,7 +6,7 @@
 #include <assert.h>
 #include <stdio.h>
 static unsigned header_ink, lunar_ink;
-static bool synced=true;
+static bool has_date = true, synced = true;
 static bool downloaded_calendar;
 static bool annotation_saved;
 static bool corner_dot_red;
@@ -22,7 +22,7 @@ static uint8_t todo_data[2U + TODO_ITEMS_HEADER_SIZE + 3U * TODO_ITEMS_RECORD_SI
 static bool todo_saved;
 static uint32_t pixels=2166136261U;
 bool lite_time_valid(void) { return synced; }
-bool lite_time_has_date(void) { return true; }
+bool lite_time_has_date(void) { return has_date; }
 const uint8_t *lite_store_view(uint8_t type, uint16_t *size, uint32_t *revision, uint32_t *crc) {
     (void)revision; (void)crc;
     if (annotation_saved && type == LITE_ANNO_TYPE) {
@@ -68,6 +68,45 @@ static void render(unsigned year,bool covered) {
     header_ink=lunar_ink=0;DrawGUI(&data,capture,NULL);
     assert(GUI_RenderValid() && header_ink);
     assert(covered ? lunar_ink>0 : lunar_ink==0);
+}
+
+typedef struct {
+    bool weekday_red, todo_header, sync_border, sync_title;
+} sync_frame_t;
+
+static void capture_sync_frame(void *ctx, uint8_t *black, uint8_t *red,
+                               uint16_t x, uint16_t y, uint16_t w, uint16_t h)
+{
+    assert(x == 0 && w == 800 && red);
+    sync_frame_t *frame = ctx;
+    for (unsigned row = 0; row < h; ++row) {
+        unsigned line = y + row, offset = row * (w / 8U);
+        if (line == 0) frame->todo_header = !(black[offset] & 0x80U);
+        if (line == 44) frame->weekday_red = !(red[offset + 1] & 0x20U);
+        if (line == 220) frame->sync_border = !(black[offset + 33] & 0x02U);
+        if (line > 220 && line < 237)
+            for (unsigned col = 46; col < 54; ++col)
+                frame->sync_title |= red[offset + col] != 0xffU;
+    }
+}
+
+static void test_sync_overlay(void)
+{
+    gui_data_t data = {.mode=MODE_CALENDAR,.color=2,.width=800,.height=480};
+    sync_frame_t frame = {0};
+    has_date = synced = false;
+    DrawGUI(&data, capture_sync_frame, &frame);
+    assert(GUI_RenderValid() && frame.weekday_red && frame.sync_border && frame.sync_title);
+
+    data.mode = MODE_TODO;
+    frame = (sync_frame_t){0};
+    DrawGUI(&data, capture_sync_frame, &frame);
+    assert(GUI_RenderValid() && frame.todo_header && frame.sync_border && frame.sync_title);
+
+    has_date = synced = true;
+    frame = (sync_frame_t){0};
+    DrawGUI(&data, capture_sync_frame, &frame);
+    assert(GUI_RenderValid() && frame.todo_header && !frame.sync_border && !frame.sync_title);
 }
 
 static void capture_todo_header(void *ctx, uint8_t *black, uint8_t *red,
@@ -194,5 +233,6 @@ int main(void) {
     render(2026, true);
     assert(pixels != unmarked_pixels && corner_dot_red);
     puts("PASS: 800x480 calendar renders a saved Chinese corner glyph and its red dot");
+    test_sync_overlay();
     test_todo_counts();
 }

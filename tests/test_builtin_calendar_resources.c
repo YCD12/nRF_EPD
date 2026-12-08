@@ -73,19 +73,10 @@ int main(void)
     /* 2026-01-01 default table row 0x0101: holiday (work flag 0). */
     assert(calendar_resource_holiday(2026, 1, 1, &work) && !work);
 
-    /* Fixed component table: SYNC overlay + URL survive the mode-1 filter. */
-    const ui_component_t *sync = component_by_id(43);
-    const ui_component_t *url = component_by_id(44);
-    assert(sync != NULL && url != NULL);
-    assert(sync->modes == 5U && sync->flags == UI_FLAG_SYNC_ONLY);
-    assert(url->modes == 5U && url->flags == UI_FLAG_SYNC_ONLY);
-    char text[64];
-    assert(builtin_calendar_ui_text(sync, 0, text, sizeof(text)));
-    assert(!strcmp(text, "SYNC TIME!"));
-    assert(builtin_calendar_ui_text(url, 0, text, sizeof(text)));
-    assert(!strcmp(text, "https://ycd12.github.io/EPD-nRF5_DYC/"));
-    int16_t params[8];
-    assert(builtin_calendar_ui_params(sync, params));
-    puts("builtin calendar resources: CAL1 2026..2029 parse/lunar/jieqi + SYNC table OK");
+    assert(component_by_id(2)->kind == UI_KIND_WEEK);
+    for (unsigned i = 0; i < BUILTIN_CALENDAR_COMPONENT_COUNT; ++i)
+        assert(!(builtin_calendar_components[i].flags & UI_FLAG_SYNC_ONLY));
+    assert(!strcmp(BUILTIN_CALENDAR_SYNC_URL, "https://ycd12.github.io/EPD-nRF5_DYC/"));
+    puts("builtin calendar resources: CAL1 2026..2029 parse/lunar/jieqi and Lite UI table OK");
     return 0;
 }

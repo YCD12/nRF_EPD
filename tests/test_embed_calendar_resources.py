@@ -160,7 +160,8 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
 
     def test_calendar_mode_filter_is_stable_and_complete(self):
         expected = sorted(component['id'] for component in self.model['components']
-                          if component['modes'] & gen.UI_MODE_CALENDAR_MASK)
+                          if (component['modes'] & gen.UI_MODE_CALENDAR_MASK)
+                          and not (component['flags'] & gen.UI_FLAG_SYNC_ONLY))
         self.assertEqual(self.metadata['ui']['component_ids'], expected)
         self.assertEqual([component.id for component in self.components], expected)
         self.assertEqual(macro_int(self.header, 'BUILTIN_CALENDAR_COMPONENT_COUNT'),
@@ -173,19 +174,14 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
         self.assertTrue(any(component['kind'] == gen.UI_KIND_TODO
                             for component in self.model['components']))
         for component in self.components:
+            self.assertNotEqual(component.kind, gen.UI_KIND_LINE)
             self.assertNotEqual(component.kind, gen.UI_KIND_CLOCK)
             self.assertNotEqual(component.kind, gen.UI_KIND_TODO)
             self.assertTrue(component.modes & gen.UI_MODE_CALENDAR_MASK)
             for text in component.json_component['text']:
                 self.assertNotIn('{todo', text)
             self.assertNotIn('{clock', text)
-        # The shared SYNC overlay/URL keeps the full-layout modes and flags.
-        for component_id in gen.REQUIRED_SYNC_COMPONENT_IDS:
-            component = next(item for item in self.components if item.id == component_id)
-            self.assertEqual(component.modes, gen.SYNC_COMPONENT_MODES)
-            self.assertEqual(component.flags, gen.UI_FLAG_SYNC_ONLY)
-            self.assertEqual(component.record[0], gen.SYNC_COMPONENT_MODES)
-            self.assertEqual(component.record[3], gen.UI_FLAG_SYNC_ONLY)
+        self.assertEqual(macro_string(self.header, 'BUILTIN_CALENDAR_SYNC_URL'), gen.PUBLIC_URL)
 
     def test_component_records_satisfy_ui_resources_contract(self):
         # Mirrors the checks in GUI/ui_resources.c:ui_resources_init().
@@ -255,11 +251,7 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
             self.assertEqual(self.ui_data[record[21]:record[21] + record[22]],
                              expected_text)
         self.assertEqual(cursor, len(self.ui_data))
-        url = next(component for component in self.components if component.id == 44)
-        self.assertEqual(url.text, gen.PUBLIC_URL.encode('utf-8') + b'\x00')
-        sync_text = next(component for component in self.components
-                         if component.id == 43)
-        self.assertEqual(sync_text.text, b'SYNC TIME!\x00')
+        self.assertNotIn(gen.PUBLIC_URL.encode('utf-8'), self.ui_data)
 
     def test_emitted_c_arrays_match_in_memory_generation(self):
         self.assertEqual(c_byte_array(self.source, 'builtin_calendar_cal1_blob'),
@@ -471,7 +463,7 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
                            if component.id == 26)
         self.assertEqual(regenerated.record[8], 609)
 
-    def test_generator_rejects_changed_sync_url(self):
+    def test_full_sync_overlay_is_excluded_from_lite(self):
         model = json.loads(read_text(UI_LAYOUT_PATH))
         url = next(component for component in model['components']
                    if component['id'] == 44)
@@ -479,8 +471,10 @@ class EmbedCalendarResourcesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'ui-layout.json'
             path.write_text(json.dumps(model), encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'release URL'):
-                gen.build(layout_path=path)
+            generated = gen.build(layout_path=path)
+        self.assertEqual(generated.ui_data, self.ui_data)
+        self.assertEqual(generated.header, self.header)
+        self.assertEqual(generated.source, self.source)
 
     def test_generator_rejects_clock_or_todo_in_calendar_mode(self):
         model = json.loads(read_text(UI_LAYOUT_PATH))

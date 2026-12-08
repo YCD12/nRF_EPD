@@ -20,8 +20,8 @@ Data sources (all in the repository, no device or network access):
     modes & (1U << (mode - 1)) for calendar mode 1, i.e. `modes & 1`.  The
     filtered UIR2 payload is produced by tools/ui_resource_codec.py, so the
     component records keep the exact flags/fonts/geometry/params/text of the
-    full layout.  The SYNC overlay components 42/43/44 are part of mode 1
-    (modes=5, flags=UI_FLAG_SYNC_ONLY) and therefore stay in the table.
+    full layout. Lite draws its own shared sync overlay, so the Full-only
+    sync components are omitted from the table.
 
 The generated C depends only on standard C plus UI types from
 GUI/ui_resources.h; it never parses external flash or the generic UIR2 wire
@@ -107,12 +107,10 @@ UIR2_RECORD_SIZE = 32
 UIR2_RECORD = struct.Struct('<8B6h4BHBBHH')
 UI_MODE_CALENDAR_MASK = 1  # mode 1 == calendar: modes & (1U << (mode - 1))
 UI_FLAG_SYNC_ONLY = 2
+UI_KIND_LINE = 2
 UI_KIND_CLOCK = 4
 UI_KIND_TODO = 6
-REQUIRED_SYNC_COMPONENT_IDS = (42, 43, 44)
-SYNC_COMPONENT_MODES = 5  # mode 1 + mode 3 share the overlay in the full layout
-SYNC_COMPONENT_FLAGS = UI_FLAG_SYNC_ONLY
-# Release URL shared with the web console; component 44 shows it (plan 6.2).
+# Public web console shown in the Lite sync overlay.
 PUBLIC_URL = 'https://ycd12.github.io/EPD-nRF5_DYC/'
 
 _MODULES = {}
@@ -313,7 +311,7 @@ def _include_component(component):
     modes = component.get('modes') if isinstance(component, dict) else None
     if not isinstance(modes, int) or isinstance(modes, bool):
         return False
-    return (modes & UI_MODE_CALENDAR_MASK) != 0
+    return bool(modes & UI_MODE_CALENDAR_MASK) and not (component['flags'] & UI_FLAG_SYNC_ONLY)
 
 
 def select_calendar_components(model):
@@ -329,6 +327,8 @@ def select_calendar_components(model):
     if len({component['id'] for component in selected}) != len(selected):
         raise ValueError('calendar mode 1 component ids are not unique')
     for component in selected:
+        if component['kind'] == UI_KIND_LINE:
+            raise ValueError('the lite calendar does not include the rectangle renderer')
         if component['kind'] == UI_KIND_CLOCK:
             raise ValueError('calendar mode 1 must not use clock components '
                              '(kind %d); the lite build does not link the clock '
@@ -337,20 +337,6 @@ def select_calendar_components(model):
             raise ValueError('calendar mode 1 must not use todo components '
                              '(kind %d); the lite build does not link the todo '
                              'renderer' % component['kind'])
-    by_id = {component['id']: component for component in selected}
-    for component_id in REQUIRED_SYNC_COMPONENT_IDS:
-        component = by_id.get(component_id)
-        if component is None:
-            raise ValueError(f'calendar mode 1 is missing required SYNC overlay '
-                             f'component id {component_id}')
-        if component['modes'] != SYNC_COMPONENT_MODES or \
-                component['flags'] != SYNC_COMPONENT_FLAGS:
-            raise ValueError(f'component id {component_id} must keep modes='
-                             f'{SYNC_COMPONENT_MODES}, flags={SYNC_COMPONENT_FLAGS}')
-    url_component = by_id[44]
-    if list(url_component.get('text', [])) != [PUBLIC_URL]:
-        raise ValueError('component id 44 text does not match the shared release '
-                         f'URL {PUBLIC_URL}')
     return selected
 
 
@@ -499,7 +485,7 @@ def _provenance_lines(metadata):
     lines = [
         ' * Data sources:',
         ' *   resources/ui-schema.json          (UIR2 styles/tokens)',
-        ' *   resources/ui-layout.json          (filtered by modes & 1, calendar mode)',
+        ' *   resources/ui-layout.json          (calendar widgets, excluding Full sync overlay)',
         ' *   tools/dist/                      (11 CAL1 text/festival .bin files)',
         ' *   tools/resource_pack.py            (CAL1 assembly + default tables)',
         ' *   tools/ui_resource_codec.py        (UIR2 validation and filtering)',
@@ -557,6 +543,7 @@ def render_header(metadata):
              f'#define BUILTIN_CALENDAR_COMPONENT_COUNT {ui["component_count"]}U',
              f'#define BUILTIN_CALENDAR_UI_DATA_BYTES {ui["data_bytes"]}U',
              f'#define BUILTIN_CALENDAR_COMPONENT_IDS "{_component_ids_from_metadata(ui)}"',
+             f'#define BUILTIN_CALENDAR_SYNC_URL "{PUBLIC_URL}"',
              '/* Binding cases derive from the fixed templates; regenerate after layout edits. */',
              f'#define BUILTIN_CALENDAR_TOKEN_MASK 0x{ui["token_mask"]:08X}UL',
              '',

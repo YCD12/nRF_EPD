@@ -19,6 +19,10 @@ production='\n'.join(function(n) for n in ('epd_parse_time_payload',
     'epd_config_apply','epd_update_display_mode','ble_epd_lite_todo_check_ready',
     'epd_lite_todo_process','ble_epd_on_timer','cmd_set_config','cmd_set_time',
     'cmd_sync_time_silent','idle_state_handle'))
+boot = source.split('int main(void) {', 1)[1]
+boot_display = re.search(r'services_init\(\);\n#if EPD_IS_LITE\n(.*?)\n#endif', boot, re.S)
+assert boot_display and boot_display.end() < boot.index('advertising_start();')
+production += '\nstatic void load_boot_display(void) {\n' + boot_display[1] + '\n}\n'
 display_source=(ROOT/'EPD/service/epd_service_display.c').read_text(encoding='utf-8')
 guard_start=display_source.index('    if (p_epd->mode_ack_pending || p_epd->initial_notify ||')
 guard_end=display_source.index('    if (!epd_display_queue_begin',guard_start)
@@ -55,6 +59,8 @@ static uint32_t todo_selection,window_start;
 static unsigned requests,saves,syncs,frames;
 static unsigned retires,loads;
 static ble_epd_t m_epd;
+static uint32_t m_resetreas, m_timestamp;
+static uint32_t lite_time_boot(bool power_on) { return power_on ? 0U : epoch; }
 static unsigned sleeps;
 static void app_feed_wdt(void) {}
 static void nrf_pwr_mgmt_run(void) { ++sleeps; }
@@ -111,6 +117,17 @@ static void change_config(ble_epd_t *e,unsigned offset,uint8_t value) {
     cmd_set_config(e,p,sizeof(p));
 }
 int main(void) {
+    const uint8_t modes[] = {MODE_PICTURE, MODE_TODO};
+    for (unsigned i = 0; i < sizeof(modes); ++i) {
+        m_epd.config.display_mode = modes[i];
+        m_resetreas = 1U;
+        load_boot_display();
+        assert(m_epd.config.display_mode == modes[i] && m_timestamp == epoch);
+        m_resetreas = 0U;
+        load_boot_display();
+        assert(m_epd.config.display_mode == MODE_CALENDAR && m_timestamp == 0U);
+    }
+    assert(!saves);
     ble_epd_t e={.config={.display_mode=MODE_CALENDAR}};rendered(&e);
     uint8_t p[7]={0};
     ble_epd_on_timer(&e,epoch,false);assert(!requests);

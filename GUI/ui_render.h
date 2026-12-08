@@ -1,8 +1,10 @@
-/* Resource-driven widgets. Runtime values stay local; appearance and text
- * come exclusively from the validated UIR2 package. Included once by GUI.c. */
-#ifndef UI_BINDING_ENABLED
+/* Resource-driven widgets and fixed Lite layouts. Included once by GUI.c. */
 #if EPD_IS_LITE
 #include "builtin_calendar_resources.h"
+#endif
+
+#ifndef UI_BINDING_ENABLED
+#if EPD_IS_LITE
 #define UI_BINDING_ENABLED(token) ((BUILTIN_CALENDAR_TOKEN_MASK & (1UL << (token))) != 0U)
 #else
 #define UI_BINDING_ENABLED(token) 1
@@ -483,26 +485,6 @@ static void DrawCalendar420Header(Adafruit_GFX *gfx, const tm_t *tm,
     GFX_puts(gfx, data->ssid);
 }
 
-static void DrawCalendar420SyncTip(Adafruit_GFX *gfx)
-{
-    static const char title[] = "SYNC TIME!";
-    static const char url[] = "https://ycd12.github.io/EPD-nRF5_DYC/";
-    GFX_setFont(gfx, u8g2_font_wqy9_t_lunar);
-    int16_t font_height = GFX_getFontHeight(gfx);
-    int16_t box_width = GFX_getUTF8Width(gfx, url) + 20;
-    int16_t box_height = 2 * font_height + 20;
-    int16_t left = (400 - box_width) / 2;
-    int16_t top = (300 - box_height) / 2;
-    GFX_fillRect(gfx, left, top, box_width, box_height, GFX_WHITE);
-    GFX_drawRoundRect(gfx, left, top, box_width, box_height, 5, GFX_BLACK);
-    GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
-    GFX_setCursor(gfx, (400 - GFX_getUTF8Width(gfx, title)) / 2, top + 5 + font_height);
-    GFX_puts(gfx, title);
-    GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
-    GFX_setCursor(gfx, left + 10, top + box_height - GFX_getFontAscent(gfx));
-    GFX_puts(gfx, url);
-}
-
 static void DrawCalendar420(Adafruit_GFX *gfx, const tm_t *tm, const struct Lunar_Date *lunar,
                             const gui_data_t *data)
 {
@@ -531,12 +513,33 @@ static void DrawCalendar420(Adafruit_GFX *gfx, const tm_t *tm, const struct Luna
         [UI_GRID_ANNOTATION_SMALL_FONT] = GUI_FONT_WQY9,
         [UI_GRID_ANNOTATION_LARGE_FONT] = GUI_FONT_WQY9,
     };
+    if (gui_page_hits(gfx, 32, 56)) DrawWeekHeader(gfx, &weekdays, data, week_style);
     if (lite_time_has_date()) {
         if (gui_page_hits(gfx, 0, 32)) DrawCalendar420Header(gfx, tm, lunar, data);
-        if (gui_page_hits(gfx, 32, 56)) DrawWeekHeader(gfx, &weekdays, data, week_style);
         if (gui_page_hits(gfx, 60, 294)) DrawMonthGrid(gfx, tm, data, &grid, grid_style);
     }
-    if (!lite_time_valid()) DrawCalendar420SyncTip(gfx);
+}
+#endif
+
+#if EPD_IS_LITE
+static void DrawLiteSyncTip(Adafruit_GFX *gfx)
+{
+    static const char title[] = "SYNC TIME!";
+    static const char url[] = BUILTIN_CALENDAR_SYNC_URL;
+    const int16_t width = 260, height = 40;
+    const int16_t x = (gfx->_width - width) / 2;
+    const int16_t y = (gfx->_height - height) / 2;
+    if (!gui_page_hits(gfx, y, y + height)) return;
+
+    gfx->clip_enabled = false;
+    GFX_fillRect(gfx, x, y, width, height, GFX_WHITE);
+    GFX_drawRect(gfx, x, y, width, height, GFX_BLACK);
+    GFX_setFont(gfx, u8g2_font_wqy9_t_lunar);
+    GFX_setFontMode(gfx, 1);
+    GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
+    GFX_drawUTF8(gfx, (gfx->_width - GFX_getUTF8Width(gfx, title)) / 2, y + 15, title);
+    GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
+    GFX_drawUTF8(gfx, (gfx->_width - GFX_getUTF8Width(gfx, url)) / 2, y + 33, url);
 }
 #endif
 
@@ -544,12 +547,17 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
                               const gui_data_t *data) {
 #if EPD_FEATURE_LITE_TODO
     if (data->mode == MODE_TODO) {
-        lite_personal_draw_todo(gfx, data->timestamp, lite_time_valid());
+        const bool synced = lite_time_valid();
+        lite_personal_draw_todo(gfx, data->timestamp, synced);
+        if (!synced) DrawLiteSyncTip(gfx);
         return;
     }
 #endif
 #if defined(EPD_PROFILE_SSD1619_420)
-    if (data->mode == MODE_CALENDAR) DrawCalendar420(gfx, tm, lunar, data);
+    if (data->mode == MODE_CALENDAR) {
+        DrawCalendar420(gfx, tm, lunar, data);
+        if (!lite_time_valid()) DrawLiteSyncTip(gfx);
+    }
 #else
 #if EPD_IS_LITE
     if (data->mode != MODE_CALENDAR) return;
@@ -562,8 +570,8 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         const ui_component_t *c = ui_resource_at(i);
         int16_t style[UI_MAX_PARAMS];
 #if EPD_IS_LITE
-        /* The embedded table already contains only calendar components. */
-        if ((c->flags & UI_FLAG_SYNC_ONLY ? synced : !has_date) ||
+        /* Only the weekday labels can be drawn before the first valid date. */
+        if ((!has_date && c->kind != UI_KIND_WEEK) ||
             (c->flags & UI_FLAG_HIDDEN) || !gui_page_hits(gfx, c->y, c->y + c->h))
             continue;
 #else
@@ -592,6 +600,7 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         case UI_KIND_TEXT:
             DrawResourceText(gfx, c, tm, lunar, data, style);
             break;
+#if !EPD_IS_LITE
         case UI_KIND_LINE:
             GFX_fillRoundRect(gfx, c->x, c->y, c->w, c->h, style[UI_RECT_RADIUS],
                               ui_color(c->foreground));
@@ -599,6 +608,7 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
                 GFX_drawRoundRect(gfx, c->x + n, c->y + n, c->w - 2 * n, c->h - 2 * n,
                                   style[UI_RECT_RADIUS], ui_color(c->accent));
             break;
+#endif
         case UI_KIND_WEEK:
             DrawWeekHeader(gfx, c, data, style);
             break;
@@ -620,5 +630,8 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         }
         gfx->clip_enabled = false;
     }
+#if EPD_IS_LITE
+    if (!synced) DrawLiteSyncTip(gfx);
+#endif
 #endif
 }
