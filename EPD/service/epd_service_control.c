@@ -98,11 +98,6 @@ void epd_send_time(ble_epd_t* p_epd) {
     epd_send_prefixed_uint(p_epd, "t=", timestamp());
 }
 
-/**@brief 发送当前电池电压到BLE对端 */
-void epd_send_voltage(ble_epd_t* p_epd) {
-    epd_send_prefixed_uint(p_epd, "v=", EPD_ReadVoltageAndCache());
-}
-
 /**@brief 发送MTU大小与 RLE 能力到BLE对端
  *
  * @param[in] p_epd  EPD服务结构指针
@@ -297,7 +292,7 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
     uint8_t reply[sizeof(epd_config_t) + 2U];
     uint8_t ack[sizeof(p_epd->mode_ack)];
     uint16_t length;
-    uint8_t stage = p_epd->initial_notify;
+    uint8_t pending = p_epd->initial_notify;
     uint32_t generation = p_epd->connection_generation;
     bool ack_pending;
     if (!p_epd->is_notification_enabled || p_epd->disconnect_pending ||
@@ -310,22 +305,29 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
         p_epd->mode_ack_pending = false;
         return;
     }
-    if (stage) {
-        if (stage == 1U) {
+    if (pending && !p_epd->init_ack_pending) {
+        uint8_t sent;
+        if (pending & EPD_NOTIFY_CONFIG) {
+            sent = EPD_NOTIFY_CONFIG;
             memcpy(reply, &p_epd->config, sizeof(epd_config_t));
             length = sizeof(epd_config_t);
-        } else if (stage == 2U) {
+        } else if (pending & EPD_NOTIFY_MTU) {
+            sent = EPD_NOTIFY_MTU;
             /* "mtu=<n> rle=1"：reply 16B 缓冲刚好容纳最大长度。 */
             length = epd_make_mtu_string((char *)reply, sizeof(reply),
                                          p_epd->max_data_len);
+        } else if (pending & EPD_NOTIFY_TIME) {
+            sent = EPD_NOTIFY_TIME;
+            length = epd_make_prefixed_uint((char *)reply, sizeof(reply), "t=", timestamp());
         } else {
+            sent = EPD_NOTIFY_VOLTAGE;
             length = epd_make_prefixed_uint((char *)reply, sizeof(reply), "v=",
                                             EPD_ReadVoltageAndCache());
         }
         if (resource_notification_send(p_epd, generation, reply, length) == NRF_SUCCESS) {
             CRITICAL_REGION_ENTER();
-            if (generation == p_epd->connection_generation && p_epd->initial_notify == stage)
-                p_epd->initial_notify = stage < 3U ? stage + 1U : 0U;
+            if (generation == p_epd->connection_generation && p_epd->initial_notify == pending)
+                p_epd->initial_notify &= (uint8_t)~sent;
             CRITICAL_REGION_EXIT();
         }
     }

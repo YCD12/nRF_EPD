@@ -196,6 +196,7 @@ $PYTHON tests/test_internal_font_equivalence.py
 $PYTHON tests/test_lite_render_equivalence.py
 $PYTHON tests/test_embed_calendar_resources.py
 $PYTHON tools/embed_calendar_resources.py --check
+$PYTHON tools/embed_lite_fonts.py --check
 $PYTHON tools/gen_keil_lite_project.py --check
 $PYTHON tests/test_irq_handler_check.py
 $PYTHON tests/test_resource_pack.py

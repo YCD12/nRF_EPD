@@ -34,4 +34,14 @@ enum EPD_CMDS {
 #define EPD_RSP_DISPLAY         0xABU /* token, result (RS_*), CLEAR/REFRESH command */
 #define EPD_MODE_REQUEST_SIZE   9U   /* cmd, mode, token, week, UTC BE32, timezone int8 hours */
 
+/* Internal pending bits for the connection and post-INIT notifications. */
+enum {
+    EPD_NOTIFY_CONFIG = 1U << 0,
+    EPD_NOTIFY_MTU = 1U << 1,
+    EPD_NOTIFY_TIME = 1U << 2,
+    EPD_NOTIFY_VOLTAGE = 1U << 3,
+    EPD_NOTIFY_CONNECTED = EPD_NOTIFY_CONFIG | EPD_NOTIFY_MTU | EPD_NOTIFY_VOLTAGE,
+    EPD_NOTIFY_INIT = EPD_NOTIFY_MTU | EPD_NOTIFY_TIME | EPD_NOTIFY_VOLTAGE,
+};
+
 #endif

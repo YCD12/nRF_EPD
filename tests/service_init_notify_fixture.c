@@ -52,6 +52,7 @@ void test_critical_enter(void) { critical_depth++; }
 void test_critical_exit(void) { assert(critical_depth); critical_depth--; }
 static bool nrf_gpio_pin_present_check(uint8_t pin) { return pin < 32U; }
 static uint16_t EPD_ReadVoltageAndCache(void) { return 3300U; }
+static uint32_t timestamp(void) { return 1000U; }
 static bool epd_model_supported(uint8_t id) { return id == EPD_UC8179_750_BWR; }
 
 uint32_t epd_config_init(epd_config_t *cfg)
@@ -267,15 +268,15 @@ static void test_control_retry(void)
     assert(ble_epd_init(&p) == NRF_SUCCESS);
     p.conn_handle = 3U;
     p.is_notification_enabled = true;
-    p.initial_notify = 1U;
+    p.initial_notify = EPD_NOTIFY_CONNECTED;
     hvx_result = NRF_ERROR_RESOURCES;
     epd_control_notifications_process(&p);
-    assert(p.initial_notify == 1U && hvx_calls == 1U);
+    assert(p.initial_notify == EPD_NOTIFY_CONNECTED && hvx_calls == 1U);
     hvx_result = NRF_SUCCESS;
     epd_control_notifications_process(&p);
-    assert(p.initial_notify == 2U && sent_length == sizeof(epd_config_t));
+    assert(p.initial_notify == (EPD_NOTIFY_MTU | EPD_NOTIFY_VOLTAGE) && sent_length == sizeof(epd_config_t));
     epd_control_notifications_process(&p);
-    assert(p.initial_notify == 3U && sent_length == 12U);
+    assert(p.initial_notify == EPD_NOTIFY_VOLTAGE && sent_length == 12U);
     assert(memcmp(sent_data, "mtu=20 rle=1", sent_length) == 0);
     epd_control_notifications_process(&p);
     assert(p.initial_notify == 0U && sent_length == 6U);
@@ -295,7 +296,7 @@ static void test_control_retry(void)
     hvx_result = NRF_SUCCESS;
     epd_control_notifications_process(&p);
     assert(!p.mode_ack_pending && sent_length == 4U && sent_data[0] == EPD_RSP_DISPLAY && sent_data[1] == 10U);
-    p.initial_notify = 1U;
+    p.initial_notify = EPD_NOTIFY_CONNECTED;
     p.mode_ack_pending = true;
     p.is_notification_enabled = false;
     epd_control_notifications_process(&p);

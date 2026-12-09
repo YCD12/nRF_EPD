@@ -252,9 +252,7 @@ bool builtin_calendar_ui_params(const ui_component_t *component, int16_t *values
 bool builtin_calendar_ui_text(const ui_component_t *component, uint8_t index,
                               char *text, uint16_t size)
 {
-    uint32_t at = 0;
-    uint32_t length;
-    uint32_t count;
+    uint16_t at = 0, start = 0;
 
     if (!component || !text || !size || index >= component->text_count)
         return false;
@@ -262,21 +260,24 @@ bool builtin_calendar_ui_text(const ui_component_t *component, uint8_t index,
         (uint32_t)component->text_length > BUILTIN_CALENDAR_UI_DATA_BYTES -
                                            (uint32_t)component->text_offset)
         return false;
-    length = component->text_length;
-    while (index && at < length) {
-        if (!builtin_calendar_ui_data[component->text_offset + at])
+    const uint8_t *source = &builtin_calendar_ui_data[component->text_offset];
+    while (at < component->text_length) {
+        uint8_t value = source[at++];
+        if (value) {
+            /* Template opcodes carry one argument, including zero for f0/c0. */
+            if (component->kind == UI_KIND_TEXT && value < 4U) {
+                if (at == component->text_length) return false;
+                ++at;
+            }
+        } else if (index) {
             --index;
-        ++at;
-    }
-    if (index || at >= length)
-        return false;
-    count = length - at;
-    if (count > size)
-        count = size;
-    const uint8_t *source = &builtin_calendar_ui_data[component->text_offset + at];
-    for (uint32_t i = 0; i < count; ++i) {
-        text[i] = (char)source[i];
-        if (!source[i]) return true;
+            start = at;
+        } else {
+            uint16_t length = at - start;
+            if (length > size) return false;
+            memcpy(text, source + start, length);
+            return true;
+        }
     }
     return false;
 }

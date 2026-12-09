@@ -3,6 +3,9 @@
 
 #if GUI_INCLUDE_INTERNAL_FONTS
 
+#if defined(EPD_PROFILE_LITE)
+#include "fonts_lite.inc"
+#else
 /*
   Fontname: -wenquanyi-wenquanyi bitmap song-bold-r-normal--12-120-75-75-P-119-ISO10646-1
   字体名称: 文泉驿点阵宋体-粗体-正常--12-120-75-75-P-119-ISO10646-1
@@ -149,6 +152,10 @@ const uint8_t u8g2_font_wqy9_t_lunar[4315] U8G2_FONT_SECTION("u8g2_font_wqy9_t_l
   "\311a\16\221C&\0\237 \30\273\275\216\303D,\71L\304\222\303\34:)\35D\223\303CE\0\237"
   "\231\32\274\274N\211\34 \22\213\17E:\204\42\224P%S\221\212hD\231\24\0";
 
+#endif
+
+/* Older 4.2-inch TODO records still use the full WQY12 glyph set. */
+#if !defined(EPD_PROFILE_LITE) || defined(EPD_PROFILE_SSD1619_420)
 /*
   Fontname: -wenquanyi-wenquanyi bitmap song-bold-r-normal--16-160-75-75-P-80-iso10646-1
   字体名称: 文泉驿点阵宋体-粗体-正常--16-160-75-75-P-80-iso10646-1
@@ -310,6 +317,8 @@ const uint8_t u8g2_font_wqy12_t_lunar[4830] U8G2_FONT_SECTION("u8g2_font_wqy12_t
   "'!r`,K-\2\237 (\16\332\342\221\244)\21\24i\42(\42(rP\17\301BD\202\211"
   "\214\22\12\12\21\11\212\203\30\231\203\10\22\223!\1\237\231,\20\322\342\222\221\24\22\24\22\224<\70\220"
   "\222\220\225\20\221\223\20\221\223P'B(\62(#$#\62$\42B$!\42r \16\0";
+
+#endif
 
 /*
   Fontname: -Adobe-Helvetica-Bold-R-Normal--25-180-100-100-P-138-ISO10646-1

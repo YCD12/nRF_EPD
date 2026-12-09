@@ -28,6 +28,7 @@ fixture = r'''
 #include <string.h>
 #include "epd_offline.h"
 #include "epd_ext_protocol.h"
+#include "epd_protocol.h"
 #include "epd_features.h"
 #include "EPD_config.h"
 #define BLE_CONN_HANDLE_INVALID UINT16_MAX
@@ -224,13 +225,14 @@ int main(void) {
     ext[2]=EPD_EXT_RECORD_TIME_STATUS; epd_service_on_write(&p,ext,sizeof(ext));
     assert(!broadcast_requests && !holiday_requests && !p.time_status_pending);
     ble_evt_t write={.evt.gatts_evt.params.write={.handle=2,.len=2,.data={1,0}}};
-    on_write(&p,&write); assert(p.is_notification_enabled && p.initial_notify==1);
+    on_write(&p,&write); assert(p.is_notification_enabled && p.initial_notify==EPD_NOTIFY_CONNECTED);
     ext[2]=EPD_EXT_RECORD_IDLE_TIMEOUT; epd_service_on_write(&p,ext,sizeof(ext));
     ext[2]=EPD_EXT_RECORD_HOLIDAY; epd_service_on_write(&p,ext,sizeof(ext));
     assert(broadcast_requests==1 && holiday_requests==1 && broadcast_busy && holiday_busy);
     nvm_busy=true; now=20; write.evt.gatts_evt.params.write.data[0]=0;
+    p.init_ack_pending=true; p.initial_notify|=EPD_NOTIFY_INIT;
     on_write(&p,&write);
-    assert(!p.is_notification_enabled && !p.initial_notify);
+    assert(!p.is_notification_enabled && !p.initial_notify && !p.init_ack_pending);
     assert(broadcast_cancels==1 && holiday_cancels==1 && !broadcast_busy && !holiday_busy);
     assert(nvm_busy); now=500; ble_epd_idle_process(&p); assert(!disconnects);
     nvm_busy=false; now=501; ble_epd_idle_process(&p); assert(!disconnects);

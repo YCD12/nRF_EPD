@@ -77,11 +77,12 @@ retry_reset = ('static volatile uint8_t s_display_retry_step;\n' +
 handlers = retry_reset + '\n'.join(function(source, name) for name in (
     'epd_append_char', 'epd_append_uint', 'epd_make_prefixed_uint',
     'epd_make_mtu_string',
-    'epd_send_prefixed_uint', 'epd_send_mtu', 'epd_send_time', 'epd_send_voltage',
+    'epd_send_prefixed_uint', 'epd_send_mtu', 'epd_send_time',
+    'resource_notification_send', 'epd_control_notifications_process',
     'on_connect', 'on_disconnect', 'cmd_init', 'epd_init_checked', 'epd_init_process',
     'epd_connection_process', 'cmd_reset_transfer', 'epd_config_pins_valid',
     'epd_config_validate', 'epd_config_apply', 'cmd_set_pins',
-    'epd_process_next_command', 'resource_notification_send', 'epd_todo_font_valid', 'epd_resource_event',
+    'epd_process_next_command', 'epd_todo_font_valid', 'epd_resource_event',
     # S-1/S-3: 图片模式主循环入口 + 0xA0/0xA1 单槽重发
     'epd_bulk_reply_send', 'crc16_compute', 'send_block_response',
     'send_transfer_status', 'epd_bulk_reply_process',

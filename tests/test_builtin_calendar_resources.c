@@ -74,6 +74,14 @@ int main(void)
     assert(calendar_resource_holiday(2026, 1, 1, &work) && !work);
 
     assert(component_by_id(2)->kind == UI_KIND_WEEK);
+    const ui_component_t *header = component_by_id(1);
+    char template[UI_TEXT_BYTES];
+    memset(template, 0xA5, sizeof(template));
+    assert(builtin_calendar_ui_text(header, 0, template, sizeof(template)));
+    assert(!memcmp(template, builtin_calendar_ui_data + header->text_offset, header->text_length));
+    assert(!builtin_calendar_ui_text(header, 0, template, header->text_length - 1U));
+    const ui_component_t *grid = component_by_id(3);
+    assert(builtin_calendar_ui_text(grid, 1, template, sizeof(template)) && !strcmp(template, "休"));
     for (unsigned i = 0; i < BUILTIN_CALENDAR_COMPONENT_COUNT; ++i)
         assert(!(builtin_calendar_components[i].flags & UI_FLAG_SYNC_ONLY));
     assert(!strcmp(BUILTIN_CALENDAR_SYNC_URL, "https://ycd12.github.io/EPD-nRF5_DYC/"));

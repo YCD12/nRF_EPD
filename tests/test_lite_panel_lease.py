@@ -11,12 +11,12 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 source = '\n'.join((ROOT / ('EPD/service/' + path)).read_text(encoding='utf-8')
-                   for path in ('EPD_service.c', 'epd_service_cmd.c',
+                   for path in ('EPD_service.c', 'epd_service_cmd.c', 'epd_service_control.c',
                                 'epd_service_transfer.c'))
 
 
 def function(name, code=source):
-    match = re.search(r'(?:static )?(?:void|bool|uint16_t) ' + name + r'\([^;]+?\{', code)
+    match = re.search(r'(?:static )?(?:void|bool|uint16_t|uint32_t) ' + name + r'\([^;]+?\{', code)
     assert match, name
     end, depth = match.end(), 1
     while depth:
@@ -56,9 +56,6 @@ fixture = fixture.replace('if (init_busy_timeout) {', '''if (entry_init_disconne
 fixture += '''
 static void lite_broadcast_disconnect(void) {}
 static void lite_holiday_disconnected(void) {}
-static void epd_send_mtu(ble_epd_t *p) { (void)p; }
-static void epd_send_time(ble_epd_t *p) { (void)p; }
-static void epd_send_voltage(ble_epd_t *p) { (void)p; }
 static bool EPD_BusyAbortRequested(void) { return busy_abort; }
 static unsigned result_ack;
 static void epd_command_ack(ble_epd_t *p, uint8_t *data, uint16_t n, rs_result_t result) {
@@ -67,7 +64,7 @@ static void epd_command_ack(ble_epd_t *p, uint8_t *data, uint16_t n, rs_result_t
 '''
 fixture += '\n'.join(function(name) for name in (
     'epd_lite_control_cancel', 'epd_panel_acquire', 'epd_panel_retire', 'on_connect', 'on_disconnect',
-    'cmd_init', 'epd_init_checked', 'epd_init_process', 'epd_connection_process',
+    'cmd_init', 'epd_init_checked', 'resource_notification_send', 'epd_init_process', 'epd_connection_process',
     'epd_ensure_display', 'epd_update_display_mode', 'epd_switch_from_clock_mode',
     'epd_prepare_picture_mode', 'epd_commit_picture_mode', 'epd_enter_picture_mode',
     'epd_picture_entry_process', 'cmd_reset_transfer', 'epd_bulk_reply_send',

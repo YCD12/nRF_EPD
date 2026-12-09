@@ -65,7 +65,6 @@ calendar_annotations_tx_result_t annotations_tx_send(void *context, uint8_t *dat
 
 /* ---- epd_service_control.c ---- */
 void epd_send_time(ble_epd_t* p_epd);
-void epd_send_voltage(ble_epd_t* p_epd);
 void epd_send_mtu(ble_epd_t* p_epd);
 void epd_command_ack(ble_epd_t *p_epd, const uint8_t *data, uint16_t length, uint8_t result);
 uint32_t resource_notification_send(void *context, uint32_t generation,

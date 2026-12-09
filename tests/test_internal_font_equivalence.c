@@ -1,5 +1,4 @@
-/* Compare every BMP glyph's metrics and draw stream between the shared reader
- * and the lite internal-only reader using the unchanged production font data. */
+/* Print metrics and draw-stream fingerprints for the production fonts. */
 #include "fonts.h"
 #include <assert.h>
 #include <stdio.h>
@@ -32,12 +31,14 @@ int main(void) {
         unsigned count=0;
         for(uint32_t cp=0;cp<=UINT16_MAX;cp++) {
             if(!u8g2_IsGlyph(&ctx,(uint16_t)cp)) continue;
-            ++count; mix(cp); mix((uint8_t)u8g2_GetGlyphWidth(&ctx,cp));
+            ++count;
+            digest=2166136261U;
+            mix((uint8_t)u8g2_GetGlyphWidth(&ctx,cp));
             mix((uint8_t)ctx.glyph_x_offset);
             mix(u8g2_DrawGlyph(&ctx,10,40,cp));
             assert(!ctx.font_read_error && !ctx.font_frame_io_error);
+            printf("%u %lu %08lx\n",f,(unsigned long)cp,(unsigned long)digest);
         }
-        assert(count>10); mix(count);
+        assert(count>10);
     }
-    printf("%08lx\n",(unsigned long)digest);
 }

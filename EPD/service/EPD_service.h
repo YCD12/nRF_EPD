@@ -109,7 +109,7 @@ typedef struct {
     volatile uint16_t conn_handle; /**< 当前连接句柄；未连接为 BLE_CONN_HANDLE_INVALID */
     uint16_t max_data_len;        /**< 可发给对端的最大数据长度（字节） */
     bool is_notification_enabled; /**< 对端是否已开启 RX 特性通知 */
-    volatile uint8_t initial_notify; /**< 1=config, 2=MTU, 3=voltage; retry from main */
+    volatile uint8_t initial_notify; /**< EPD_NOTIFY_* pending bits, retried from main. */
     volatile bool mode_ack_pending;
     uint8_t mode_ack[4]; /* Shared MODE / CLEAR / REFRESH completion slot. */
     /* 0xA0/0xA1 单槽重发：HVX 满时由中断存入最新副本，主循环补发（latest wins）。 */

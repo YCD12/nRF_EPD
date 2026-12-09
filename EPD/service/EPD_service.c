@@ -433,18 +433,20 @@ static void epd_init_process(ble_epd_t *p_epd)
             p_epd->init_ack_pending = true;
         }
         CRITICAL_REGION_EXIT();
-        if (generation == p_epd->connection_generation) {
-            epd_send_mtu(p_epd);
-            epd_send_time(p_epd);
-            epd_send_voltage(p_epd);
-        }
     }
     if (p_epd->init_ack_pending) {
+        uint32_t generation = p_epd->connection_generation;
         uint8_t response[] = {EPD_RSP_INIT, p_epd->init_ack_token, p_epd->init_status,
                              (uint8_t)p_epd->max_data_len, (uint8_t)(p_epd->max_data_len >> 8)};
-        uint32_t err = ble_epd_notification_try_send(p_epd, response, sizeof(response));
-        if (err != NRF_ERROR_RESOURCES && (!EPD_IS_LITE || err != NRF_ERROR_BUSY))
+        uint32_t err = resource_notification_send(p_epd, generation, response, sizeof(response));
+        if (err == NRF_ERROR_RESOURCES || err == NRF_ERROR_BUSY) return;
+        CRITICAL_REGION_ENTER();
+        if (generation == p_epd->connection_generation) {
             p_epd->init_ack_pending = false;
+            if (err == NRF_SUCCESS && p_epd->is_notification_enabled)
+                p_epd->initial_notify |= EPD_NOTIFY_INIT;
+        }
+        CRITICAL_REGION_EXIT();
     }
 }
 
@@ -854,13 +856,14 @@ static void on_write(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
             NRF_LOG_DEBUG("notification enabled\n");
             p_epd->is_notification_enabled = true;
             ble_log("[SYS]:mtu=%d rst=0x%X", p_epd->max_data_len, get_reset_reason());
-            p_epd->initial_notify = 1U;
+            p_epd->initial_notify |= EPD_NOTIFY_CONNECTED;
         } else {
             p_epd->is_notification_enabled = false;
 #if EPD_IS_LITE
             epd_lite_control_cancel();
 #endif
             p_epd->initial_notify = 0U;
+            p_epd->init_ack_pending = false;
             p_epd->mode_ack_pending = false;
             p_epd->bulk_reply_pending = false;
         }

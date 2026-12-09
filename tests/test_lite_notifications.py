@@ -20,6 +20,7 @@ fixture = r'''
 #include <string.h>
 #include <assert.h>
 #include <stdio.h>
+#include "epd_protocol.h"
 #define EPD_IS_LITE 1
 #define EPD_TIME_STATUS_LEN 20
 #define NRF_SUCCESS 0
@@ -33,7 +34,7 @@ typedef struct {
     uint32_t connection_generation;
     uint16_t conn_handle, max_data_len, time_status_generation;
     bool time_status_subscribed;
-    bool mode_ack_pending, is_notification_enabled, disconnect_pending, time_status_pending;
+    bool init_ack_pending, mode_ack_pending, is_notification_enabled, disconnect_pending, time_status_pending;
     bool force_full_refresh;
 } ble_epd_t;
 #define MODE_CALENDAR 1
@@ -72,10 +73,10 @@ static void lite_time_status(uint8_t *p, uint8_t token) {
 }
 /* PRODUCTION */
 int main(void) {
-    ble_epd_t p={0};p.is_notification_enabled=true;p.initial_notify=1;
+    ble_epd_t p={0};p.is_notification_enabled=true;p.initial_notify=EPD_NOTIFY_CONNECTED;
     p.time_status_pending=true;p.time_status_token=7;p.time_status_subscribed=true;
     blocked=true;epd_control_notifications_process(&p);
-    assert(p.initial_notify==1 && p.time_status_pending && count==0);
+    assert(p.initial_notify==EPD_NOTIFY_CONNECTED && p.time_status_pending && count==0);
     blocked=false;
     epd_control_notifications_process(&p);
     epd_control_notifications_process(&p);
@@ -97,5 +98,6 @@ generated = out / 'notifications.c'
 generated.write_text(fixture.replace('/* PRODUCTION */', source[start:end]), encoding='utf-8')
 binary = out / 'notifications.exe'
 cc = os.environ.get('HOST_CC', 'gcc')
-subprocess.run([cc, '-std=c11', '-Wall', '-Werror', str(generated), '-o', str(binary)], check=True)
+subprocess.run([cc, '-std=c11', '-Wall', '-Werror', '-I' + str(root / 'EPD/service'),
+                str(generated), '-o', str(binary)], check=True)
 subprocess.run([str(binary)], check=True)
