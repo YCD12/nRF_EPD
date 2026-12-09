@@ -16,6 +16,8 @@ const BleTransfer = {
     MAX_RETRIES: 3,          // Maximum retry rounds
     BATCH_SIZE: 20,          // Fallback GATT response fence interval (blocks)
     BATCH_DELAY_MS: 150,     // Settle delay before the whole-layer status query
+    MAX_BLOCKS: 512,         // EPD_MAX_BLOCKS
+    MAX_BLOCK_BYTES: 236,    // EPD_RLE_MAX_BLOCK, before compression
 
     // Logging level: 0=none, 1=errors, 2=info, 3=debug
     logLevel: 2,
@@ -372,6 +374,22 @@ const BleTransfer = {
         return null;
     },
 
+    planBlocks(data, payloadLimit, encodePrefix) {
+        const blocks = [];
+        for (let offset = 0; offset < data.length && blocks.length <= this.MAX_BLOCKS;) {
+            const rawBytes = Math.min(payloadLimit, data.length - offset);
+            const encoded = encodePrefix?.(data.subarray(offset, offset + this.MAX_BLOCK_BYTES), payloadLimit);
+            if (encoded && encoded.rawBytes >= rawBytes && encoded.payload.length < encoded.rawBytes) {
+                blocks.push({payload: encoded.payload, rawBytes: encoded.rawBytes, rle: true});
+                offset += encoded.rawBytes;
+            } else {
+                blocks.push({payload: data.slice(offset, offset + rawBytes), rawBytes, rle: false});
+                offset += rawBytes;
+            }
+        }
+        return blocks;
+    },
+
     /**
      * Send an image with CRC verification; retries restart the whole layer.
      * @param {Uint8Array} data - Image data to send
@@ -397,8 +415,8 @@ const BleTransfer = {
         this.log(2, `GATT response fence interval: ${fenceInterval} block(s)`);
         // RLE 能力由 main.js 从 "mtu=<n> rle=1" 通知设置。每层开始时快照，
         // 保证本层块格式稳定；能力变化（如重连复位）从下一层生效。
-        const rleCodec = this.rleSupported ? this.getRleCodec() : null;
-        this.log(2, `RLE compression ${rleCodec ? 'enabled' : 'disabled'} for this layer`);
+        const encodePrefix = this.rleSupported ? this.getRleCodec()?.encodePrefix : null;
+        this.log(2, `RLE compression ${encodePrefix ? 'enabled' : 'disabled'} for this layer`);
         const characteristic = epdCharacteristic;
         const generation = typeof connectionGeneration === 'number' ? connectionGeneration : 0;
         const check = () => {
@@ -407,11 +425,14 @@ const BleTransfer = {
                 throw new Error('传图已取消：蓝牙连接已变化');
             if (owner) DeviceOperations.assert(owner);
         };
-        const chunkSize = Math.max(mtu - 8, 1);
-        const totalBlocks = Math.ceil(data.length / chunkSize);
-        if (totalBlocks > 512) {
-            this.log(1, `Too many blocks: ${totalBlocks} (MTU=${mtu}, chunk=${chunkSize})`);
-            throw new Error(`MTU过小(${mtu})，需要${totalBlocks}块，超过512上限`);
+        // Plan the entire layer before RESET_TRANSFER. Every retry reuses the
+        // same block boundaries and total, including mixed raw/RLE layers.
+        const payloadLimit = Math.min(mtu - 8, this.MAX_BLOCK_BYTES);
+        const blocks = this.planBlocks(data, payloadLimit, encodePrefix);
+        const totalBlocks = blocks.length;
+        if (totalBlocks > this.MAX_BLOCKS) {
+            this.log(1, `Too many blocks (MTU=${mtu}, payload limit=${payloadLimit})`);
+            throw new Error(`MTU过小(${mtu})，传图块数超过${this.MAX_BLOCKS}上限`);
         }
 
         // Set current layer based on step
@@ -446,28 +467,13 @@ const BleTransfer = {
                     throw new Error('BLE disconnected during transfer');
                 }
 
-                const offset = blockId * chunkSize;
-                const raw = data.slice(offset, Math.min(offset + chunkSize, data.length));
-                if (raw.length === 0) {
-                    continue;
-                }
-                // 逐块决定是否 RLE：只有压缩后更小才用（压缩可能更大），同一
-                // 层内允许 raw/RLE 块混用。CRC 与块数/进度仍按该块载荷语义。
-                let payload = raw;
-                let rle = false;
-                if (rleCodec) {
-                    const encoded = rleCodec.encodeBlock(raw);
-                    if (encoded.length < raw.length) {
-                        payload = encoded;
-                        rle = true;
-                    }
-                }
+                const {payload, rawBytes, rle} = blocks[blockId];
 
                 const isLastInBatch = ((blockId + 1) % fenceInterval === 0);
                 const isLastBlock = (blockId === totalBlocks - 1);
                 const useResponse = isLastInBatch || isLastBlock;
 
-                await this.sendBlockFast(blockId, totalBlocks, payload, useResponse, owner, rle, raw.length);
+                await this.sendBlockFast(blockId, totalBlocks, payload, useResponse, owner, rle, rawBytes);
                 check();
 
                 if (onProgress) {

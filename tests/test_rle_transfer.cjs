@@ -75,28 +75,35 @@ function parseBlockPacket(bytes) {
   };
 }
 
-// Send one layer through BleTransfer with the given MTU/rle advertisement and
-// return the captured WRITE_BLOCK packets.
-async function runRleLayer({ data, advertise = null } = {}) {
+// Send one layer through BleTransfer and return the captured GATT writes.
+async function runRleLayer({ data, advertise = null, retryFirst = false } = {}) {
   const state = setup();
   const { context, run } = state;
   const packets = [];
+  context.imageData = data;
+  context.retryFirst = retryFirst;
   context.capture = (bytes, withResponse) => packets.push({ bytes: Array.from(bytes), withResponse });
   context.setTimeout = (callback, delay) => setTimeout(callback, Math.min(delay, 10));
   if (advertise !== null) advertiseMtu(run, advertise);
   run(`bleDevice = {gatt:{connected:true}}; BleTransfer.logLevel = 0; BleTransfer.BATCH_DELAY_MS = 0;
     document.getElementById('interleavedcount').value = 100;
+    let resets = 0;
     epdCharacteristic = {
       writeValueWithResponse: async data => {
         capture(data, true);
-        if (data[0] === EpdCmd.QUERY_STATUS) BleTransfer.handleNotification(Uint8Array.of(
-          0xa1, BleTransfer.expectedBlocks, 0, BleTransfer.expectedBlocks, 0, BleTransfer.sessionId, 1));
+        if (data[0] === EpdCmd.RESET_TRANSFER) resets++;
+        if (data[0] === EpdCmd.QUERY_STATUS) {
+          const total = BleTransfer.expectedBlocks;
+          const received = retryFirst && resets === 1 ? total - 1 : total;
+          BleTransfer.handleNotification(Uint8Array.of(
+            0xa1, total, total >> 8, received, received >> 8, BleTransfer.sessionId, 1));
+        }
       },
       writeValueWithoutResponse: async data => capture(data, false),
     };`);
-  const ok = await run(`BleTransfer.sendImageWithResume(Uint8Array.from([${Array.from(data)}]), "bw")`);
+  const ok = await run('BleTransfer.sendImageWithResume(imageData, "bw")');
   return {
-    ...state, ok,
+    ...state, ok, packets,
     blocks: packets.filter(packet => packet.bytes[0] === run('EpdCmd.WRITE_BLOCK'))
       .map(packet => packet.bytes),
   };
@@ -152,20 +159,19 @@ test('rle=1 capability compresses flat blocks and sets total bit15 with a valid 
 });
 
 test('mixed data falls back to raw per block when compression does not shrink it', async () => {
-  const data = new Uint8Array(36);
-  data.fill(0x00, 0, 12);
-  for (let i = 0; i < 12; i++) data[12 + i] = 0x10 + i; // 12 distinct bytes -> 13B literal > 12B raw
-  data.fill(0xff, 24, 36);
+  const data = new Uint8Array(48).fill(0xff);
+  for (let i = 0; i < 12; i++) data[i] = 0x10 + i; // 12 distinct bytes need 13B when encoded
   const { ok, blocks, run } = await runRleLayer({ data, advertise: 'mtu=20 rle=1' });
   assert.equal(ok, true);
   assert.equal(run('BleTransfer.rleSupported'), true);
-  assert.equal(blocks.length, 3);
+  assert.equal(blocks.length, 2);
   const infos = blocks.map(parseBlockPacket);
-  assert.deepEqual(infos.map(info => info.rle), [true, false, true], 'only compressible blocks set bit15');
+  assert.deepEqual(infos.map(info => info.rle), [false, true], 'only compressible blocks set bit15');
   infos.forEach((info, index) => {
-    const raw = data.slice(index * 12, (index + 1) * 12);
+    const raw = index === 0 ? data.subarray(0, 12) : data.subarray(12);
     assert.equal(info.blockId, index);
-    assert.equal(info.totalBlocks, 3);
+    assert.equal(info.totalBlocks, 2);
+    assert.ok(info.packetLength <= 20);
     assert.equal(info.crc, referenceCrc16(info.payload));
     if (info.rle) {
       assert.ok(info.payload.length < raw.length);
@@ -175,6 +181,48 @@ test('mixed data falls back to raw per block when compression does not shrink it
       assert.deepEqual(Array.from(info.payload), Array.from(raw), 'incompressible block keeps raw bytes');
     }
   });
+});
+
+test('a flat 800x480 layer fits in 20-byte GATT writes with bounded expansion and valid CRC', async () => {
+  const data = new Uint8Array(48000).fill(0xff);
+  const { ok, blocks, run } = await runRleLayer({ data, advertise: 'mtu=20 rle=1' });
+  assert.equal(ok, true);
+  assert.equal(blocks.length, 204);
+  let offset = 0;
+  blocks.forEach((bytes, index) => {
+    const info = parseBlockPacket(bytes);
+    const raw = RleCodec.decode(info.payload);
+    assert.equal(info.blockId, index);
+    assert.equal(info.totalBlocks, 204);
+    assert.ok(info.rle && info.packetLength <= 20);
+    assert.ok(raw.length > 0 && raw.length <= 236);
+    assert.equal(info.crc, referenceCrc16(info.payload));
+    assert.deepEqual(raw, data.subarray(offset, offset + raw.length));
+    offset += raw.length;
+  });
+  assert.equal(offset, data.length);
+  assert.equal(run('BleTransfer.transferStats.bytesSent'), data.length);
+});
+
+test('a whole-layer retry uses the same mixed packet boundaries and bytes', async () => {
+  const data = new Uint8Array(320).fill(0xff);
+  data.set(Uint8Array.from({ length: 12 }, (_, i) => i));
+  const { ok, blocks, packets } = await runRleLayer({
+    data, advertise: 'mtu=20 rle=1', retryFirst: true,
+  });
+  assert.equal(ok, true);
+  assert.equal(packets.filter(({ bytes }) => bytes[0] === 0x32).length, 2);
+  assert.equal(blocks.length, 6);
+  assert.deepEqual(blocks.slice(0, 3), blocks.slice(3));
+});
+
+test('an incompressible layer over 512 blocks is rejected before any GATT write', async () => {
+  const { context, run } = setup();
+  context.imageData = Uint8Array.from({ length: 512 * 12 + 1 }, (_, i) => i & 0xff);
+  advertiseMtu(run, 'mtu=20 rle=1');
+  run('bleDevice = {gatt:{connected:true}}; let writes = 0; write = async () => { writes++; return false; };');
+  await assert.rejects(run('BleTransfer.sendImageWithResume(imageData, "bw")'), /超过512/);
+  assert.equal(run('writes'), 0);
 });
 
 test('RLE capability is cleared by connection reset and by transfer module init', () => {

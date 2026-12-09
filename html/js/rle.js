@@ -43,7 +43,7 @@
   }
 
   /**
-   * Compress a byte array into a self-contained RLE stream.
+   * Compress the input prefix that fits in a self-contained RLE stream.
    *
    * Longest-possible repeat runs (>= 3) are emitted first, capped at 130
    * bytes per run (e.g. 131 identical bytes -> run 130 + literal 1). The
@@ -52,10 +52,11 @@
    * bytes are identical so the encoder can switch to a repeat run.
    *
    * @param {Uint8Array|ArrayLike<number>} data
+   * @param {number} maxBytes maximum encoded length
    * @param {number} [maxLiteral=128] literal run cap, clamped to [1, 128]
-   * @returns {Uint8Array} encoded stream (may be longer than the input)
+   * @returns {{payload: Uint8Array, rawBytes: number}} encoded stream and input consumed
    */
-  function encode(data, maxLiteral) {
+  function encodePrefix(data, maxBytes, maxLiteral) {
     var input = toBytes(data);
     var limit = maxLiteral === undefined ? MAX_LITERAL : Number(maxLiteral);
     if (!Number.isFinite(limit)) limit = MAX_LITERAL;
@@ -64,11 +65,11 @@
     var length = input.length;
     // Upper bound: payload bytes + one control byte per literal run
     // (literal runs are capped at `limit` bytes; repeat runs are smaller).
-    var out = new Uint8Array(length + Math.ceil(length / limit) + 1);
+    var out = new Uint8Array(Math.min(maxBytes, length + Math.ceil(length / limit) + 1));
     var o = 0; // output write cursor
     var i = 0; // input read cursor
 
-    while (i < length) {
+    while (i < length && o + 2 <= out.length) {
       // Count the repeat run starting at i, capped to the wire maximum.
       var run = 1;
       while (i + run < length && run < MAX_RUN && input[i + run] === input[i]) run++;
@@ -83,7 +84,8 @@
       // Literal run: stop at maxLiteral or where a repeat run (>= 3) starts.
       var start = i;
       var literal = 0;
-      while (i < length && literal < limit) {
+      var literalLimit = Math.min(limit, out.length - o - 1);
+      while (i < length && literal < literalLimit) {
         if (i + 2 < length && input[i] === input[i + 1] && input[i] === input[i + 2]) break;
         i++;
         literal++;
@@ -100,7 +102,11 @@
       }
     }
 
-    return out.subarray(0, o);
+    return {payload: out.subarray(0, o), rawBytes: i};
+  }
+
+  function encode(data, maxLiteral) {
+    return encodePrefix(data, Infinity, maxLiteral).payload;
   }
 
   /**
@@ -147,6 +153,7 @@
     encode: encode,
     decode: decode,
     encodeBlock: encodeBlock,
+    encodePrefix: encodePrefix,
     // Names used by the upstream web page / task description:
     rleCompress: encode,
     rleDecode: decode,
