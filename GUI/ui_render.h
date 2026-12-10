@@ -510,10 +510,8 @@ static void DrawCalendar420(Adafruit_GFX *gfx, const tm_t *tm, const struct Luna
         [UI_GRID_ANNOTATION_LARGE_FONT] = GUI_FONT_WQY9,
     };
     if (gui_page_hits(gfx, 32, 56)) DrawWeekHeader(gfx, &weekdays, data, week_style);
-    if (lite_time_has_date()) {
-        if (gui_page_hits(gfx, 0, 32)) DrawCalendar420Header(gfx, tm, lunar, data);
-        if (gui_page_hits(gfx, 60, 294)) DrawMonthGrid(gfx, tm, data, &grid, grid_style);
-    }
+    if (gui_page_hits(gfx, 0, 32)) DrawCalendar420Header(gfx, tm, lunar, data);
+    if (gui_page_hits(gfx, 60, 294)) DrawMonthGrid(gfx, tm, data, &grid, grid_style);
 }
 #endif
 
@@ -557,7 +555,7 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
 #else
 #if EPD_IS_LITE
     if (data->mode != MODE_CALENDAR) return;
-    const bool has_date = lite_time_has_date(), synced = lite_time_valid();
+    const bool synced = lite_time_valid();
 #else
     if (data->mode < 1 || data->mode > 5)
         return;
@@ -568,9 +566,7 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         const ui_component_t *c = ui_resource_at(i);
         int16_t style[UI_MAX_PARAMS];
 #if EPD_IS_LITE
-        /* Only the weekday labels can be drawn before the first valid date. */
-        if ((!has_date && c->kind != UI_KIND_WEEK) ||
-            (c->flags & UI_FLAG_HIDDEN) || !gui_page_hits(gfx, c->y, c->y + c->h))
+        if ((c->flags & UI_FLAG_HIDDEN) || !gui_page_hits(gfx, c->y, c->y + c->h))
             continue;
 #else
         if (!(c->modes & (1U << (data->mode - 1U))) || (c->flags & UI_FLAG_HIDDEN) ||

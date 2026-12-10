@@ -536,10 +536,10 @@ int main(void)
     render(2030, 2, 28, 0);
     assert(count_ink(actual.black, 130, 0, 300, 32) > 20);
     has_date = synced = false;
-    render(2026, 8, 15, 0);
+    render(1970, 1, 1, 0); /* A cold boot has a zero timestamp. */
     assert(ink(actual.red, 10, 32));
-    assert(count_ink(actual.black, 0, 0, WIDTH, 32) == 0);
-    assert(count_ink(actual.black, 0, 176, WIDTH, HEIGHT) == 0);
+    assert(count_ink(actual.red, 10, 0, 110, 32) > 0);
+    assert(count_ink(actual.black, 0, 176, WIDTH, HEIGHT) > 0);
     assert(ink(actual.black, 70, 130));
     assert(count_ink(actual.red, 75, 131, 325, 150) > 0);
     assert(count_ink(actual.black, 75, 151, 325, 169) > 0);

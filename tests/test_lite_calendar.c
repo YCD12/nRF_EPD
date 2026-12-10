@@ -71,7 +71,7 @@ static void render(unsigned year,bool covered) {
 }
 
 typedef struct {
-    bool weekday_red, todo_header, sync_border, sync_title;
+    bool calendar_header, calendar_grid, weekday_red, todo_header, sync_border, sync_title;
 } sync_frame_t;
 
 static void capture_sync_frame(void *ctx, uint8_t *black, uint8_t *red,
@@ -82,6 +82,12 @@ static void capture_sync_frame(void *ctx, uint8_t *black, uint8_t *red,
     for (unsigned row = 0; row < h; ++row) {
         unsigned line = y + row, offset = row * (w / 8U);
         if (line == 0) frame->todo_header = !(black[offset] & 0x80U);
+        if (line >= 8 && line < 40)
+            for (unsigned col = 2; col < 25; ++col)
+                frame->calendar_header |= (black[offset + col] & red[offset + col]) != 0xffU;
+        if (line >= 300)
+            for (unsigned col = 2; col < w / 8U - 2; ++col)
+                frame->calendar_grid |= black[offset + col] != 0xffU;
         if (line == 44) frame->weekday_red = !(red[offset + 1] & 0x20U);
         if (line == 220) frame->sync_border = !(black[offset + 33] & 0x02U);
         if (line > 220 && line < 237)
@@ -96,9 +102,19 @@ static void test_sync_overlay(void)
     sync_frame_t frame = {0};
     has_date = synced = false;
     DrawGUI(&data, capture_sync_frame, &frame);
-    assert(GUI_RenderValid() && frame.weekday_red && frame.sync_border && frame.sync_title);
+    assert(GUI_RenderValid() && frame.calendar_header && frame.calendar_grid);
+    assert(frame.weekday_red && frame.sync_border && frame.sync_title);
+
+    tm_t date = {.tm_year=2027,.tm_mon=2,.tm_mday=7};
+    data.timestamp = transformTimeStruct(&date);
+    has_date = synced = true;
+    frame = (sync_frame_t){0};
+    DrawGUI(&data, capture_sync_frame, &frame);
+    assert(GUI_RenderValid() && frame.calendar_header && frame.calendar_grid);
+    assert(!frame.sync_border && !frame.sync_title);
 
     data.mode = MODE_TODO;
+    has_date = synced = false;
     frame = (sync_frame_t){0};
     DrawGUI(&data, capture_sync_frame, &frame);
     assert(GUI_RenderValid() && frame.todo_header && frame.sync_border && frame.sync_title);

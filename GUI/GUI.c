@@ -951,6 +951,12 @@ void DrawGUI(gui_data_t* data, buffer_callback callback, void* callback_data) {
 
     // 将UNIX时间戳转换为tm结构
     transformTime(data->timestamp, &tm);
+#if EPD_IS_LITE
+    if (data->mode == MODE_CALENDAR && !lite_time_has_date()) {
+        /* Preview the first built-in month with no day selected as today. */
+        tm = (tm_t){.tm_year = BUILTIN_CALENDAR_YEAR_MIN - YEAR0};
+    }
+#endif
 
     Adafruit_GFX *gfx = &m_gui_gfx;
     /* Static page buffer; page sizing must not depend on the heap reserve. */
