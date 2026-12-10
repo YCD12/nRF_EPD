@@ -162,7 +162,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
             int scale = DISPLAY_SCALE;
             int drawX;
             int drawY;
-            gui_data_t data;
+            gui_data_t data = {0};
 
             g_paintHDC = hdc;
 

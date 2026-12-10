@@ -863,6 +863,11 @@
         }
         packages = changed;
       }
+      const todoPackage = packages.find(item => item.pack.id === 9);
+      if (todoPackage) {
+        const todo = root.TodoCalendar;
+        todo.assertReminderDuration(todo.unpack(todoPackage.pack.payload).items);
+      }
       // Complete every available backup before starting the first erase. A
       // transport error is fatal here: it must not discard personal glyphs.
       if (!attempt.initializing && typeof session.readPackage === 'function') {

@@ -608,11 +608,13 @@ static rs_result_t epd_resource_event(void *context, resource_event_t event, uin
     return RS_INCOMPATIBLE;
 #else
     ble_epd_t *p_epd = context;
+    const uint16_t todo_dependencies = (1U << RS_PART_PARTITION_TABLE) |
+        (1U << RS_PART_TODO_ITEMS) | (1U << RS_PART_UI_RESOURCES);
     if (event == RESOURCE_ENTER) return epd_resource_idle(p_epd) ? RS_OK : RS_BUSY;
     if (event == RESOURCE_INVALIDATE) {
         epd_resources_invalidate_partitions(changed);
         epd_clock_refresh_invalidate();
-        if (changed & ((1U << RS_PART_PARTITION_TABLE) | (1U << RS_PART_TODO_ITEMS)))
+        if (changed & todo_dependencies)
             todo_items_suspend_display();
         else
             todo_items_invalidate();
@@ -628,19 +630,18 @@ static rs_result_t epd_resource_event(void *context, resource_event_t event, uin
     if (changed & ((1U << RS_PART_PARTITION_TABLE) | (1U << RS_PART_EPD_CONFIG))) {
         epd_config_t config;
         epd_config_read(&config);
-        if (epd_config_read_pending()) return RS_IO;
+        if (epd_config_read_pending()) return epd_resources_defer_retry();
         if (!epd_config_apply(p_epd, &config)) return RS_INVALID;
     }
     if (changed & ((1U << RS_PART_PARTITION_TABLE) | (1U << RS_PART_CALENDAR_ANNOTATIONS))) {
         calendar_annotations_store_init();
-        if (!calendar_annotations_store_valid()) return RS_INVALID;
+        if (!calendar_annotations_store_valid())
+            return calendar_annotations_reload_pending() ? epd_resources_defer_retry() : RS_INVALID;
     }
-    if ((changed & ((1U << RS_PART_PARTITION_TABLE) | (1U << RS_PART_TODO_ITEMS))) ||
+    if ((changed & todo_dependencies) ||
         (epd_is_todo_mode((display_mode_t)p_epd->config.display_mode) && !todo_items_ready())) {
-        /* Retry a previously failed boot/activation read in main context.
-         * A valid unchanged list stays cached; optional TODO damage does not
-         * block activation of the other display modes. */
-        if (!todo_items_init()) return RS_INVALID;
+        /* Revalidate the list and its capacity against the installed layout. */
+        if (!todo_items_init()) return todo_items_load_pending() ? epd_resources_defer_retry() : RS_INVALID;
     }
     /* LEAVE already validated unchanged resources; RUN_OFFLINE can reuse them. */
     rs_result_t result = !changed && epd_resources_ready() ? RS_OK : epd_resources_apply();
@@ -1070,7 +1071,6 @@ uint32_t ble_epd_init(ble_epd_t* p_epd) {
     epd_annotations_set_service(p_epd);
     calendar_annotations_store_init();
     calendar_annotations_store_on_applied(annotations_store_applied);
-    if (EPD_FEATURE_TODO) (void)todo_items_init();
 
     // Invalid persisted fields recover together, using the same validation as updates.
     if (!epd_config_validate(&p_epd->config)) {
@@ -1190,7 +1190,14 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
     /* Explicit boot/user refreshes may show the missing-resource fallback.
      * Periodic work must wait for a successful activation: retrying an erased
      * font/layout cannot repair it and can starve BLE recovery commands. */
-    if ((!force_update && !epd_resources_ready()) || p_epd->transfer_ctx.transfer_active) return;
+#if EPD_FEATURE_TODO
+    const bool startup_pending = epd_resources_load_pending();
+#endif
+    if ((!force_update && !epd_resources_ready()
+#if EPD_FEATURE_TODO
+         && !startup_pending
+#endif
+        ) || p_epd->transfer_ctx.transfer_active) return;
     if (p_epd->is_refreshing && !force_update) {
 #if EPD_FEATURE_LITE_TODO
         if (p_epd->config.display_mode == MODE_TODO) p_epd->lite_todo_check_pending = true;
@@ -1205,24 +1212,36 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
     // 日历/时钟模板统一强制一次全刷：时钟模式平时只对时间做差分局刷，日期/农历
     // 不会随分钟刷新更新；跨天全刷确保午夜后日期、星期、农历立即刷新。
     // 放在低电量早退之后：若跨天恰逢暂停期，恢复后仍能在下一 tick 补触发。
-    static uint32_t s_last_tick_day = 0;
-    static bool s_tick_day_inited = false;
+    static uint32_t s_last_tick_day = UINT32_MAX;
     uint32_t current_day = timestamp / 86400U;
     bool day_rolled_over = false;
     epd_refresh_schedule_in_t schedule_in;
     epd_refresh_schedule_out_t decision;
+    display_mode_t mode = (display_mode_t)p_epd->config.display_mode;
+    bool todo_mode = epd_is_todo_mode(mode);
+    bool todo_time_valid = false;
+    bool todo_draws_date = false;
+#if EPD_FEATURE_TODO
+    const bool load_pending = startup_pending || (todo_mode && todo_items_load_pending());
+    todo_time_valid = todo_mode && app_time_valid();
+    todo_draws_date = todo_time_valid && (mode == MODE_TODO_CALENDAR ||
+                      ui_resources_use_calendar(1U << (MODE_TODO - 1U)));
+#endif
 
-    if (!s_tick_day_inited) {
-        s_tick_day_inited = true;
+    if (current_day != s_last_tick_day) {
+        day_rolled_over = s_last_tick_day != UINT32_MAX;
         s_last_tick_day = current_day;
-    } else if (current_day != s_last_tick_day) {
-        s_last_tick_day = current_day;
-        day_rolled_over = true;
     }
 
-    /* Lite's fullscreen TODO has no daily canvas change. Keep a failed frame
-     * pending even when its phases still match the last successful frame. */
-    if (day_rolled_over && !(EPD_FEATURE_LITE_TODO && p_epd->config.display_mode == MODE_TODO))
+    /* A plain fullscreen TODO only needs the day change when its counters or
+     * rows change. Custom Full layouts can also draw the current date. */
+    if (todo_mode && !todo_draws_date) day_rolled_over = false;
+    /* Preserve a failed startup load or Lite TODO frame's backoff across midnight. */
+    if (day_rolled_over
+#if EPD_FEATURE_TODO
+        && !load_pending
+#endif
+        && !(EPD_FEATURE_LITE_TODO && p_epd->config.display_mode == MODE_TODO))
         epd_display_retry_reset();
     if (!force_update && epd_display_retry_waiting())
         return;
@@ -1232,8 +1251,11 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
     if (p_epd->last_full_clear != 0U &&
         p_epd->last_full_clear / 86400U == current_day) day_rolled_over = false;
 
-    if (epd_display_retry_scheduled() &&
-        (!epd_is_todo_mode((display_mode_t)p_epd->config.display_mode) || todo_items_ready()))
+#if EPD_FEATURE_TODO
+    if (load_pending || (epd_display_retry_scheduled() && (!todo_mode || todo_items_ready())))
+#else
+    if (epd_display_retry_scheduled())
+#endif
         force_update = true;
 #if EPD_FEATURE_LITE_TODO
     if (p_epd->config.display_mode == MODE_TODO && !force_update) {
@@ -1248,11 +1270,10 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
         p_epd->force_full_refresh = true;
     }
 
-    if (epd_is_todo_mode((display_mode_t)p_epd->config.display_mode) && todo_items_ready() &&
+    if (todo_mode && todo_items_ready() &&
         (p_epd->force_full_refresh ||
-         (p_epd->config.display_mode == MODE_TODO_CALENDAR &&
-          p_epd->last_full_clear / 86400U != current_day) ||
-         todo_items_selection_changed(timestamp))) {
+         (todo_draws_date && p_epd->last_full_clear / 86400U != current_day) ||
+         (todo_time_valid && todo_items_selection_changed(timestamp)))) {
         /* Rollover/config/forced redraws can fail without changing the task
          * selection. The split calendar also compares the successfully drawn
          * day, so an old queued frame cannot consume its only rollover tick.
@@ -1260,7 +1281,7 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
         force_update = true;
     }
     schedule_in = (epd_refresh_schedule_in_t){
-        .mode = (display_mode_t)p_epd->config.display_mode,
+        .mode = mode,
         .timestamp = timestamp,
         .force_update = force_update,
         .low_battery_hold = false,

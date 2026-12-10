@@ -5,7 +5,9 @@
 
 /* Only metadata is cached; payloads remain on SPI Flash. */
 static uint16_t m_count;
-static bool m_render_valid = true;
+static uint8_t m_render_errors;
+#define RENDER_ERROR_OTHER 1U
+#define RENDER_ERROR_IO    2U
 static struct {
     uint32_t offset;
     uint32_t length;
@@ -38,30 +40,33 @@ void resource_put_u32(uint8_t *p, uint32_t v)
 
 void resource_store_render_begin(void)
 {
-    m_render_valid = true;
+    m_render_errors = 0U;
     /* A failed STATUS/config mount clears the table while consumers may still
      * cache their validated metadata. Retry once per frame, never per glyph.
      * Mount still rejects invalid tables and active updates, so an old mapping
      * cannot survive table replacement or a maintenance transaction. */
-    if (!m_count || m_update.active) (void)resource_store_mount();
+    (void)resource_store_ensure_mounted();
 }
-bool resource_store_render_valid(void) { return m_render_valid; }
+bool resource_store_render_valid(void) { return m_render_errors == 0U; }
+bool resource_store_io_failed(void) { return (m_render_errors & RENDER_ERROR_IO) != 0U; }
 
 static rs_result_t render_error(rs_result_t result)
 {
-    m_render_valid = false;
+    m_render_errors |= RENDER_ERROR_OTHER;
     return result;
 }
 
-static rs_result_t read_flash(uint32_t address, void *data, size_t length)
+rs_result_t resource_store_read_flash(uint32_t address, void *data, size_t length)
 {
-    return fm25q04b_read(address, data, length) == NRF_SUCCESS ? RS_OK : render_error(RS_IO);
+    if (fm25q04b_read(address, data, length) == NRF_SUCCESS) return RS_OK;
+    m_render_errors |= RENDER_ERROR_IO;
+    return RS_IO;
 }
 
 static rs_result_t entry_read(unsigned index, rs_partition_t *p)
 {
     uint8_t b[RS_ENTRY_SIZE];
-    rs_result_t r = read_flash(RS_HEADER_SIZE + index * RS_ENTRY_SIZE, b, sizeof(b));
+    rs_result_t r = resource_store_read_flash(RS_HEADER_SIZE + index * RS_ENTRY_SIZE, b, sizeof(b));
     if (r != RS_OK) return r;
     p->id = resource_decode_u16(b);
     p->type = resource_decode_u16(b + 2);
@@ -100,7 +105,7 @@ static rs_result_t table_validate(uint32_t length)
 
 static rs_result_t header_read(const rs_partition_t *p, uint8_t *b)
 {
-    if (read_flash(p->offset, b, RS_HEADER_SIZE) != RS_OK) return RS_IO;
+    if (resource_store_read_flash(p->offset, b, RS_HEADER_SIZE) != RS_OK) return RS_IO;
     if (resource_get_u32(b) != RS_MAGIC || resource_get_u32(b + 28) != RS_COMMIT)
         return RS_NOT_FOUND;
     if (resource_get_u32(b + 4) != ((uint32_t)RS_ABI << 16 | p->id) ||
@@ -136,10 +141,14 @@ rs_result_t resource_store_mount(void)
     m_read_cache.valid = false;
     rs_result_t r = header_read(&table, b);
     if (r == RS_OK) r = resource_crc32_flash(RS_HEADER_SIZE, resource_get_u32(b + 12), resource_get_u32(b + 16));
-    if (r == RS_IO) render_error(r);
     if (r == RS_OK) r = table_validate(resource_get_u32(b + 12));
     if (r == RS_OK) m_count = resource_get_u32(b + 12) / RS_ENTRY_SIZE;
     return r;
+}
+
+rs_result_t resource_store_ensure_mounted(void)
+{
+    return m_count && !m_update.active ? RS_OK : resource_store_mount();
 }
 
 rs_result_t resource_store_find(uint16_t id, rs_partition_t *p)
@@ -166,7 +175,6 @@ static rs_result_t package_info(uint16_t id, rs_package_info_t *info, bool verif
         uint32_t payload_length = resource_get_u32(header + 12);
         if (verify)
             r = resource_crc32_flash(p.offset + RS_HEADER_SIZE, payload_length, resource_get_u32(header + 16));
-        if (r == RS_IO) render_error(r);
         if (r == RS_OK) {
             if (verify) cache_package(id, p.offset, payload_length);
             info->revision = resource_get_u32(header + 8);
@@ -214,7 +222,7 @@ rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t
     /* Cache only validated metadata. Consumers must still open (full CRC)
      * once before using a package; a cache hit never bypasses open(). */
     if (!cached) cache_package(id, base, payload_length);
-    return read_flash(base + RS_HEADER_SIZE + offset, data, length);
+    return resource_store_read_flash(base + RS_HEADER_SIZE + offset, data, length);
 }
 
 static rs_result_t fail_io(void)
@@ -274,7 +282,7 @@ rs_result_t resource_store_begin(uint16_t id, uint32_t length, uint32_t crc, uin
     if (id == RS_PART_PARTITION_TABLE) m_count = 0;
     /* Invalidate BEFORE erasing anything. Readback makes ambiguous errors fail closed. */
     if (fm25q04b_write(p.offset + 28, invalid, 4) != NRF_SUCCESS ||
-        read_flash(p.offset + 28, check, 4) != RS_OK || memcmp(invalid, check, 4) ||
+        resource_store_read_flash(p.offset + 28, check, 4) != RS_OK || memcmp(invalid, check, 4) ||
         fm25q04b_erase_sector(p.offset) != NRF_SUCCESS) return fail_io();
     m_update.erased_end = p.offset + RS_SECTOR_SIZE;
     return RS_OK;
@@ -289,7 +297,7 @@ static rs_result_t compare_received(uint32_t offset, const uint8_t *data, size_t
         size_t n = length > sizeof(check) ? sizeof(check) : length;
         if (offset < durable) {
             if (n > durable - offset) n = durable - offset;
-            if (read_flash(m_update.partition.offset + RS_HEADER_SIZE + offset, check, n) != RS_OK)
+            if (resource_store_read_flash(m_update.partition.offset + RS_HEADER_SIZE + offset, check, n) != RS_OK)
                 return fail_io();
             if (memcmp(check, data, n)) return RS_INVALID;
         } else if (memcmp(m_update.page + offset - durable, data, n)) return RS_INVALID;
@@ -350,7 +358,7 @@ rs_result_t resource_store_read_config_tail(uint8_t data[RS_CONFIG_TAIL_SIZE])
 {
     if (!data || !m_read_cache.valid || m_read_cache.id != RS_PART_EPD_CONFIG ||
         m_read_cache.length > RS_SECTOR_SIZE - RS_HEADER_SIZE - RS_CONFIG_TAIL_SIZE) return RS_INVALID;
-    return read_flash(m_read_cache.offset + RS_SECTOR_SIZE - RS_CONFIG_TAIL_SIZE,
+    return resource_store_read_flash(m_read_cache.offset + RS_SECTOR_SIZE - RS_CONFIG_TAIL_SIZE,
                       data, RS_CONFIG_TAIL_SIZE);
 }
 
@@ -361,7 +369,7 @@ rs_result_t resource_store_write_config_tail(const uint8_t data[RS_CONFIG_TAIL_S
     uint8_t check[RS_CONFIG_TAIL_SIZE];
     uint32_t address = m_update.partition.offset + RS_SECTOR_SIZE - sizeof(check);
     if (fm25q04b_write(address, data, sizeof(check)) != NRF_SUCCESS ||
-        read_flash(address, check, sizeof(check)) != RS_OK) return fail_io();
+        resource_store_read_flash(address, check, sizeof(check)) != RS_OK) return fail_io();
     return memcmp(data, check, sizeof(check)) ? RS_CRC : RS_OK;
 }
 
@@ -382,10 +390,10 @@ rs_result_t resource_store_commit(void)
     resource_put_u32(b + 24, resource_crc32(UINT32_MAX, b, 24) ^ UINT32_MAX);
     resource_put_u32(b + 28, UINT32_MAX);
     if (fm25q04b_write(base, b, sizeof(b)) != NRF_SUCCESS ||
-        read_flash(base, check, sizeof(check)) != RS_OK || memcmp(b, check, sizeof(b))) return fail_io();
+        resource_store_read_flash(base, check, sizeof(check)) != RS_OK || memcmp(b, check, sizeof(b))) return fail_io();
     resource_put_u32(b + 28, RS_COMMIT);
     if (fm25q04b_write(base + 28, b + 28, 4) != NRF_SUCCESS ||
-        read_flash(base, check, sizeof(check)) != RS_OK || memcmp(b, check, sizeof(b))) return fail_io();
+        resource_store_read_flash(base, check, sizeof(check)) != RS_OK || memcmp(b, check, sizeof(b))) return fail_io();
     bool table = m_update.active == RS_PART_PARTITION_TABLE;
     resource_store_abort();
     return table ? resource_store_mount() : RS_OK;

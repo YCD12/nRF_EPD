@@ -74,6 +74,10 @@ ret_code_t fm25q04b_read(uint32_t address, void* data, size_t length)
     return NRF_SUCCESS;
 }
 
+rs_result_t resource_store_read_flash(uint32_t address, void *data, size_t length)
+{
+    return fm25q04b_read(address, data, length) == NRF_SUCCESS ? RS_OK : RS_IO;
+}
 int fm25q04b_read_region(const void* context, uint32_t offset,
                          uint8_t* data, size_t length)
 {
@@ -294,6 +298,9 @@ int main(void)
         font_store_host_reset(); assert(font_store_init() == NRF_SUCCESS);
         assert(font_store_todo_font_size() == todo_font_sizes[i]);
         assert(font_store_todo_font_key() == 0x12345678UL);
+        assert(font_store_todo_font_matches(todo_font_sizes[i], 0x12345678UL));
+        assert(!font_store_todo_font_matches(todo_font_sizes[i], 0x12345679UL));
+        assert(!font_store_todo_font_matches(0U, 0x12345678UL));
         assert(memcmp(font_store_todo_font_metrics(), &todo_font_geometry[i],
                       sizeof(u8g2_font_placeholder_t)) == 0);
         assert(font_store_todo_font_metrics()->x_offset < 0);

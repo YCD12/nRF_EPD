@@ -25,6 +25,7 @@ bool font_store_ready(void);
 const u8g2_font_source_t* font_store_get_source(font_store_slot_t slot);
 uint8_t font_store_todo_font_size(void);
 uint32_t font_store_todo_font_key(void);
+bool font_store_todo_font_matches(uint8_t size, uint32_t key);
 const u8g2_font_placeholder_t *font_store_todo_font_metrics(void);
 const u8g2_font_placeholder_t *font_store_font_metrics(font_store_slot_t slot);
 

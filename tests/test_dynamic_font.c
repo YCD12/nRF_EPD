@@ -37,6 +37,10 @@ ret_code_t fm25q04b_read(uint32_t address, void *data, size_t length)
     memcpy(data, font_pack + address - base, length);
     return NRF_SUCCESS;
 }
+rs_result_t resource_store_read_flash(uint32_t address, void *data, size_t length)
+{
+    return fm25q04b_read(address, data, length) == NRF_SUCCESS ? RS_OK : RS_IO;
+}
 int fm25q04b_read_region(const void *context, uint32_t offset,
                        uint8_t *data, size_t length)
 {

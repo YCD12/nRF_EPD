@@ -21,6 +21,8 @@ void todo_resources_stub_load(const uint8_t *data, size_t length)
 
 void todo_resources_stub_fail_reads(bool fail) { fail_reads = fail; }
 
+rs_result_t resource_store_ensure_mounted(void) { return RS_OK; }
+
 rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 {
     if (id != RS_PART_TODO_ITEMS || payload_length == 0U) return RS_NOT_FOUND;

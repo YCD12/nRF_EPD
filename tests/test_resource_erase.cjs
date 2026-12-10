@@ -53,6 +53,7 @@ function fixture(options={}) {
   const context={Uint8Array,appVersion:firmwarePolicy.newWebMinVersion,document:{getElementById:node},EPDResourceStore:{...api,ResourceClient:Client},
     confirm(message){prompts.push(message);return options.confirm!==false;}};
   context.EpdFirmwarePolicy = firmwarePolicy;
+  context.TodoCalendar = require('../html/js/todo_calendar.js');
   vm.runInNewContext(fs.readFileSync(require.resolve('../html/js/resource_installer.js'),'utf8'),context);
   const installer=context.ExternalResourceInstaller;
   installer.bind({});

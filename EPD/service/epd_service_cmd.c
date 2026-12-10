@@ -327,6 +327,8 @@ static void cmd_sync_time_silent(ble_epd_t *p_epd, uint8_t *p_data, uint16_t len
     if (length < 5) return;
 #if EPD_IS_LITE
     bool needs_sync = !lite_time_valid();
+#elif EPD_FEATURE_TODO
+    bool needs_sync = !app_time_valid() && epd_is_todo_mode((display_mode_t)p_epd->config.display_mode);
 #endif
     uint32_t ts = epd_parse_time_payload(p_data, length);
     set_timestamp(ts);
@@ -336,6 +338,8 @@ static void cmd_sync_time_silent(ble_epd_t *p_epd, uint8_t *p_data, uint16_t len
 #if EPD_IS_LITE
     /* A same-day reconnect must not redraw an already synced calendar. */
     ble_epd_on_timer(p_epd, ts, needs_sync);
+#elif EPD_FEATURE_TODO
+    if (needs_sync) ble_epd_on_timer(p_epd, ts, true);
 #endif
 }
 
@@ -570,7 +574,11 @@ static void cmd_sys_sleep(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /*
 static void cmd_sys_reset(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* MCU 复位 */
 {
     (void)p_epd; (void)p_data; (void)length;
+#if EPD_IS_LITE
     nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_RESET);
+#else
+    app_request_reset();
+#endif
 }
 
 static void cmd_cfg_erase(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 擦配置并复位 */

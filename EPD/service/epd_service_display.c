@@ -19,6 +19,7 @@
 #include "epd_battery_policy.h"
 #include "epd_clock_refresh.h"
 #include "epd_refresh_policy.h"
+#include "epd_resources.h"
 #include "resource_transfer.h"
 #include "resource_protocol.h"
 #include "todo_items.h"
@@ -79,6 +80,17 @@ static void epd_display_complete(ble_epd_t *p_epd)
 {
     epd_display_queue_finish(&p_epd->display_queue);
     epd_service_schedule_display(p_epd);
+}
+
+/* Only the main-context refresh worker owns this shutdown path. */
+static void epd_shutdown_critical_battery(ble_epd_t *p_epd)
+{
+    if (!EPD_IS_LITE && p_epd->gpio_connection_ref) {
+        EPD_GPIO_Uninit();
+        p_epd->gpio_connection_ref = false;
+        p_epd->epd = NULL;
+    }
+    sleep_mode_enter();
 }
 
 #if NRF_LOG_ENABLED || BLE_LOG_REDIRECT_ALL_NRF_LOG
@@ -232,7 +244,7 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
 #endif
     p_epd->force_full_refresh = false;
     epd_display_retry_reset();
-    if (epd_is_todo_mode(data->mode)) {
+    if (epd_is_todo_mode(data->mode) && !data->todo_time_pending) {
         todo_items_successful_refresh(data->timestamp);
     }
 #if EPD_FEATURE_LITE_TODO
@@ -307,14 +319,24 @@ void epd_gui_update(void* p_event_data, uint16_t event_size) {
         return;
     }
 
-    /* A queued request can cross a minute, task boundary or midnight. */
-    requested_timestamp = timestamp();
-
     // 设置刷新标志，阻止中断中的 WRITE_BLOCK 重入面板操作。
     p_epd->is_refreshing = true;
-    p_epd->last_refresh_start = requested_timestamp;
-
     app_feed_wdt();  // 开始时喂狗
+#if EPD_FEATURE_TODO
+    if (!epd_resources_prepare_display(epd_is_todo_mode(mode))) {
+        epd_display_retry_failed();
+        /* The ADC needs no panel GPIO. A failed Flash read must still allow
+         * critical-battery shutdown with the last displayed frame intact. */
+        uint16_t voltage_mv = EPD_ReadVoltageAndCache();
+        if (voltage_mv != 0U && epd_battery_is_critical(voltage_mv)) epd_shutdown_critical_battery(p_epd);
+        p_epd->is_refreshing = false;
+        epd_display_complete(p_epd);
+        return;
+    }
+#endif
+    /* A queued request or resource read can cross a task boundary or midnight. */
+    requested_timestamp = timestamp();
+    p_epd->last_refresh_start = requested_timestamp;
     EPD_GPIO_Init();
     EPD_ClearBusyAbort();
     epd_service_busy_error_clear(p_epd);  // 每个刷新周期前清除忙超时标志
@@ -345,6 +367,9 @@ void epd_gui_update(void* p_event_data, uint16_t event_size) {
         .color       = epd->color,
         .width       = epd->width,
         .height      = epd->height,
+#if EPD_FEATURE_TODO
+        .todo_time_pending = epd_is_todo_mode(mode) && !app_time_valid(),
+#endif
         .timestamp   = requested_timestamp,
         .week_start  = p_epd->config.week_start,
         .temperature = 0,
@@ -491,15 +516,12 @@ finish_refresh:
         }
     }
 
-    if (critical_battery) {
-        sleep_mode_enter();
-    }
-
 release_gpio:
     EPD_GPIO_Uninit();  // 所有刷新退出路径释放本次持有的引用
 #if EPD_IS_LITE
     if (!p_epd->transfer_ctx.transfer_active) epd_panel_retire(p_epd);
 #endif
+    if (critical_battery) epd_shutdown_critical_battery(p_epd);
 
     // 刷新完成后清除刷新标志
     p_epd->is_refreshing = false;

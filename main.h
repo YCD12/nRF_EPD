@@ -3,8 +3,11 @@
 
 uint32_t app_uptime_seconds(void);
 uint32_t timestamp(void);
+bool app_time_valid(void); /* Full wall-clock validity after first sync. */
 void set_timestamp(uint32_t timestamp);
 void sleep_mode_enter(void);
+/* Full defers the BLE reset request until the current scheduled work finishes. */
+void app_request_reset(void);
 void app_feed_wdt(void);
 /* Full advertising uses the configured value on the next start. */
 void app_set_advertising_interval(uint16_t interval);

@@ -83,7 +83,6 @@ static void resource_protocol_set_handler(void (*handler)(void), void *context)
 }
 static void annotations_store_applied(void) {}
 static void calendar_annotations_store_init(void) { store_inits++; }
-static bool todo_items_init(void) { return true; }
 static void calendar_annotations_store_on_applied(void (*callback)(void))
 {
     applied_callback = callback;

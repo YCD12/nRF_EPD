@@ -29,6 +29,7 @@ typedef struct {
 
 /* All store APIs run in main context. Mount/read never write or format Flash. */
 rs_result_t resource_store_mount(void);
+rs_result_t resource_store_ensure_mounted(void);
 rs_result_t resource_store_find(uint16_t id, rs_partition_t *partition);
 rs_result_t resource_store_info(uint16_t id, rs_package_info_t *info);
 /* Verify the complete payload and return metadata from the same header read.
@@ -41,6 +42,9 @@ rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t
  * frame commit. Missing packages permit NO DATA. */
 void resource_store_render_begin(void);
 bool resource_store_render_valid(void);
+/* Physical reads used by the resource validators share the I/O error latch. */
+rs_result_t resource_store_read_flash(uint32_t address, void *data, size_t length);
+bool resource_store_io_failed(void);
 /* Table (ID 1) is repairable at the fixed locator even when mount fails.
  * Updates require callers to enter an exclusive resource-write session first. */
 rs_result_t resource_store_begin(uint16_t id, uint32_t length, uint32_t crc, uint32_t revision);

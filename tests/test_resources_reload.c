@@ -6,6 +6,8 @@
 #include "fm25q04b.h"
 #include "calendar_resources.h"
 #include "ui_resources.h"
+#include "todo_items.h"
+#include "resource_layout.h"
 
 static uint8_t flash[FM25Q04B_SIZE_BYTES], fonts[262144];
 static bool flash_initialized;
@@ -60,7 +62,34 @@ int main(int argc, char **argv)
     /* The boot mount used to run before ble_epd_init() initialized SPI. */
     assert(epd_resources_reload() == RS_IO && !epd_resources_ready());
     assert(fm25q04b_init() == NRF_SUCCESS);
-    assert(epd_resources_reload() == RS_OK && epd_resources_ready());
+    assert(epd_resources_load_pending() && !todo_items_ready());
+    /* A startup table read can also fail after the SPI driver is ready. */
+    fail_start = RS_OFFSET_PARTITION_TABLE; fail_end = fail_start + 1U; fail_once = true;
+    assert(epd_resources_reload() == RS_IO && !todo_items_ready() && !fail_once);
+    fail_once = true;
+    assert(!todo_items_init() && todo_items_load_pending() && !todo_items_ready());
+    epd_resources_invalidate_partitions(1U << RS_PART_UI_RESOURCES);
+    assert(epd_resources_load_pending());
+    fail_once = true;
+    assert(epd_resources_apply() == RS_IO && epd_resources_load_pending());
+    assert(epd_resources_prepare_display(true) && epd_resources_ready() && !epd_resources_load_pending());
+    assert(todo_items_ready() && todo_items_count() == 1U);
+
+    todo_items_suspend_display(); /* Simulate a new boot. */
+    fail_start = RS_OFFSET_TODO_ITEMS; fail_end = fail_start + 1U; fail_once = true;
+    assert(epd_resources_reload() == RS_OK && epd_resources_ready() && !fail_once);
+    assert(todo_items_load_pending() && epd_resources_prepare_display(false) && todo_items_load_pending());
+    /* STATUS can discard the table while the optional TODO read is pending. */
+    fail_start = RS_OFFSET_PARTITION_TABLE; fail_end = fail_start + 1U; fail_once = true;
+    assert(resource_store_mount() == RS_IO && epd_resources_ready());
+    fail_once = true;
+    assert(!epd_resources_prepare_display(true) && todo_items_load_pending() && !todo_items_ready());
+    assert(epd_resources_prepare_display(true) && todo_items_ready() && todo_items_count() == 1U);
+
+    const uint8_t large_font_height = 56U;
+    fail_start = RS_OFFSET_UI_RESOURCES; fail_end = fail_start + RS_SIZE_UI_RESOURCES; fail_once = true;
+    assert(ui_resources_todo_capacity(large_font_height) == 6U && fail_once);
+    fail_once = false;
     uint8_t ui[4096];uint32_t ui_length;
     assert(resource_store_open(6,&ui_length)==RS_OK&&ui_length<=sizeof(ui));
     assert(resource_store_read(6, 0, ui, ui_length) == RS_OK);
@@ -79,6 +108,8 @@ int main(int argc, char **argv)
     ui[16 + 8] = 255; ui[16 + 9] = 127; /* Valid CRC, invalid geometry. */
     replace(6, ui, ui_length);
     assert(epd_resources_apply() == RS_INVALID && !epd_resources_ready() && font_reads == before);
+    assert(epd_resources_reload() == RS_INVALID && !epd_resources_load_pending());
+    before = font_reads;
     ui[16 + 8] = 10; ui[16 + 9] = 0;
     replace(6, ui, ui_length);
     assert(epd_resources_apply() == RS_OK && font_reads == before);
@@ -107,12 +138,14 @@ int main(int argc, char **argv)
     /* Every failed initialization is explicitly retryable without rewriting a
      * healthy package. A successful font cache is still reused above. */
     for (unsigned p = 0; p < 3U; ++p) {
-        epd_resources_invalidate();
+        todo_items_suspend_display();
         fail_start = p == 0U ? 0x18000U : p == 1U ? 0x4000U : 0x8000U;
         fail_end = fail_start + 0x1000U;
         fail_once = true;
-        assert(epd_resources_apply() != RS_OK && !epd_resources_ready() && !fail_once);
-        assert(epd_resources_apply() == RS_OK && epd_resources_ready());
+        assert(epd_resources_reload() == RS_IO && epd_resources_load_pending() && !epd_resources_ready() && !fail_once);
+        assert(!todo_items_ready());
+        assert(epd_resources_prepare_display(true) && epd_resources_ready() && !epd_resources_load_pending());
+        assert(todo_items_ready() && todo_items_count() == 1U);
     }
     /* Consumers remain ready after a failed unrelated STATUS/config mount.
      * Starting the next frame must restore the table without reloading fonts. */
@@ -126,6 +159,36 @@ int main(int argc, char **argv)
     assert(ui_resources_retry_init() && calendar_resources_retry_init());
     assert(ui_resource_params(component, params) && resource_store_render_valid());
     assert(font_reads == before);
+
+    uint8_t extended[TODO_ITEMS_HEADER_SIZE + TODO_ITEMS_RECORD_SIZE + TODO_ITEMS_TIMING_TAIL_SIZE] = {0};
+    resource_put_u32(extended, TODO_ITEMS_MAGIC);
+    extended[4] = TODO_ITEMS_TIMING_VERSION;
+    extended[5] = TODO_ITEMS_RECORD_SIZE;
+    extended[6] = 1U;
+    extended[8] = 7U;
+    extended[9] = 32U;
+    extended[10] = 3U;
+    resource_put_u32(extended + 12, 1U);
+    uint8_t *record = extended + TODO_ITEMS_HEADER_SIZE;
+    resource_put_u32(record, 1U);
+    record[12] = TODO_ITEM_PERMANENT;
+    record[13] = 1U;
+    record[14] = 'A';
+    replace(RS_PART_TODO_ITEMS, extended, sizeof(extended));
+    epd_resources_invalidate_partitions(1U << RS_PART_UI_RESOURCES);
+    fail_start = RS_OFFSET_UI_RESOURCES; fail_end = fail_start + 1U; fail_once = true;
+    assert(!todo_items_init() && !fail_once && todo_items_load_pending());
+    /* Retry against the actual six-row layout and reject the seven-row pack. */
+    assert(!todo_items_init() && !todo_items_load_pending());
+    assert(ui_resources_todo_capacity(58U) == 6U && !todo_items_ready());
+    extended[8] = 6U;
+    replace(RS_PART_TODO_ITEMS, extended, sizeof(extended));
+    epd_resources_invalidate_partitions(1U << RS_PART_UI_RESOURCES);
+    fail_once = true;
+    assert(!todo_items_init() && todo_items_load_pending());
+    assert(epd_resources_defer_retry() == RS_IO && epd_resources_prepare_display(true));
+    assert(todo_items_ready() && todo_items_display_limit() == 6U);
+    puts("PASS: TODO capacity waits for a valid layout after I/O failure and enforces its row limit");
     puts("PASS: transient font/calendar/UI init retries and cached consumers after mount recovery");
     puts("PASS: selective UI reload, semantic rejection, repair, table invalidation and relocated font sources");
 }

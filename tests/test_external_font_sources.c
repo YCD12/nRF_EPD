@@ -38,8 +38,9 @@ const u8g2_font_source_t* font_store_get_source(font_store_slot_t slot) {
 const u8g2_font_placeholder_t *font_store_font_metrics(font_store_slot_t slot) {
     return slot<3?&font_slot_geometry[slot]:NULL;
 }
-uint8_t font_store_todo_font_size(void) { return todo_font_size; }
-uint32_t font_store_todo_font_key(void) { return todo_font_size != 0U ? 0x12345678UL : 0U; }
+bool font_store_todo_font_matches(uint8_t size, uint32_t key) {
+    return font_store_get_source(FONT_STORE_SLOT_TODO) && todo_font_size == size && key == 0x12345678UL;
+}
 const u8g2_font_placeholder_t *font_store_todo_font_metrics(void) {
     if (!ready || todo_font_size == 0U) return NULL;
     if (todo_font_extended) return todo_font_metrics_for_size(todo_font_size);

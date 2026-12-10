@@ -37,6 +37,7 @@ def function(source, name):
 
 # Five service modules, concatenated in dependency (definition) order.
 SERVICE_SOURCES = (
+    'EPD/app/epd_resources.c',
     'EPD/service/epd_service_control.c',
     'EPD/service/epd_service_transfer.c',
     'EPD/service/epd_service_display.c',
@@ -47,16 +48,18 @@ source = '\n'.join((ROOT / path).read_text(encoding='utf-8') for path in SERVICE
 retry_state = re.search(r'static volatile uint32_t s_display_retry_at;\s*'
                         r'static volatile uint8_t s_display_retry_step;', source).group(0)
 handlers = retry_state + '\n' + '\n'.join(function(source, name) for name in (
+    'epd_resources_load_pending', 'epd_resources_defer_retry', 'epd_resources_apply',
+    'epd_resources_ready', 'epd_resources_prepare_display',
     'epd_display_retry_reset', 'epd_display_retry_failed',
     'epd_display_retry_scheduled', 'epd_display_retry_waiting',
-    'epd_display_request', 'epd_display_complete',
+    'epd_display_request', 'epd_display_complete', 'epd_shutdown_critical_battery',
     'epd_perform_full_refresh', 'epd_gui_update',
     'epd_parse_time_payload', 'epd_config_pins_valid', 'epd_config_validate',
     'epd_config_apply', 'epd_update_display_mode', 'epd_switch_from_clock_mode',
-    'epd_command_ack', 'epd_todo_font_valid', 'cmd_set_mode',
+    'epd_command_ack', 'epd_todo_font_valid', 'cmd_set_mode', 'cmd_sync_time_silent',
     'epd_append_char', 'epd_append_uint', 'epd_make_prefixed_uint',
     'epd_make_mtu_string',  # initial_notify stage2 "mtu=<n> rle=1"
-    'epd_control_notifications_process', 'epd_resource_event', 'ble_epd_on_timer'))
+    'epd_control_notifications_process', 'epd_resource_event', 'ble_epd_on_timer', 'ble_epd_sleep_prepare'))
 fixture = (ROOT / 'tests/todo_service_pipeline_fixture.c').read_text(encoding='utf-8')
 out = Path(os.environ.get('HOST_TEST_OUT', ROOT / '_build/host_tests'))
 out.mkdir(parents=True, exist_ok=True)

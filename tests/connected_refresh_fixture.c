@@ -98,18 +98,23 @@ static bool epd_panel_can_partial(const epd_model_t *epd) { (void)epd; return tr
 bool resource_protocol_entered(void) { return entered; }
 bool resource_transfer_reply_pending(void) { return resource_reply_pending; }
 bool epd_resources_ready(void) { return resources_ready; }
+static bool epd_resources_load_pending(void) { return false; }
+static bool epd_resources_prepare_display(bool todo_mode) { (void)todo_mode; return true; }
 static void epd_clock_refresh_invalidate(void) { clock_valid = false; }
 static bool epd_clock_refresh_is_valid(void) { return clock_valid; }
 static void app_feed_wdt(void) {}
 static void nrf_delay_ms(unsigned ms) { (void)ms; }
 static void sleep_mode_enter(void) { assert(!"unexpected system sleep"); }
 static uint32_t timestamp(void) { return now; }
+bool app_time_valid(void) { return true; }
+bool ui_resources_use_calendar(uint8_t mode_mask) { (void)mode_mask; return false; }
 static void set_timestamp(uint32_t value) { now = value; }
 static uint32_t app_uptime_seconds(void) { return now; }
 static uint16_t EPD_ReadVoltageAndCache(void)
 { assert(!timer_active); adc_reads++; return adc_voltage; }
 static bool calendar_annotations_rx_active(void) { return false; }
 static bool todo_items_ready(void) { return todo_loaded; }
+static bool todo_items_load_pending(void) { return false; }
 static bool todo_items_init(void) { todo_reloads++; todo_loaded = todo_reload_succeeds; return todo_loaded; }
 static bool todo_items_selection_changed(uint32_t ts) { (void)ts; return false; }
 static uint8_t todo_font_slot = 1U;

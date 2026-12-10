@@ -8,6 +8,7 @@ const layout = require('../docs/external-flash-layout-v1.draft.json');
 function loadInstaller(context) {
   if (!Object.hasOwn(context, 'appVersion')) context.appVersion = firmwarePolicy.newWebMinVersion;
   context.EpdFirmwarePolicy = firmwarePolicy;
+  context.TodoCalendar ??= require('../html/js/todo_calendar.js');
   vm.runInNewContext(fs.readFileSync(require.resolve('../html/js/resource_installer.js'), 'utf8'), context);
 }
 function wrap(id, payload) {

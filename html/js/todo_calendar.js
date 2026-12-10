@@ -7,7 +7,7 @@
   const firmwarePolicy = node ? require('./main.js') : root.EpdFirmwarePolicy;
   const defaultLayout = uiModel.defaults();
   const SYNC_KEY_PREFIX = 'epd_todo_calendar_confirmed_v1:';
-  const LITE_TODO_TICK_SECONDS = 10;
+  const MIN_REMINDER_SECONDS = 60;
 
   // Times are seconds on the device's local wall clock, as used by SYNC_TIME.
   // They are intentionally independent of the browser's UTC offset.
@@ -575,6 +575,7 @@
         const item = this.normalizeItem({ id: this._editingId ?? replacement?.id ?? this.nextId(), text: this.value('todoCalendarText'),
           start: this.value('todoCalendarStart'), end: this.value('todoCalendarEnd'),
           resident: this.checked('todoCalendarResident'), completed: this.checked('todoCalendarCompleted') });
+        this.assertReminderDuration([item]);
         const index = this.items.findIndex(old => old.id === item.id);
         if (index < 0) {
           const maximum = this.recordLimit();
@@ -946,19 +947,43 @@
     supportsTiming() {
       return !this.usesInternalStorage() || root.deviceSupportsLiteTimedTodo?.() === true;
     },
-    updateLiteTimingWarning() {
+    reminderDurationError(items = this.items) {
+      const item = items.find(entry => !entry.resident && entry.end - entry.start < MIN_REMINDER_SECONDS);
+      return item ? `「${item.text}」的触发到截止须至少 1 分钟，请调整时间或改为常驻。` : '';
+    },
+    assertReminderDuration(items) {
+      const message = this.reminderDurationError(items);
+      if (message) throw new Error(message);
+    },
+    updateTimingWarning() {
       const warning = this.element('todoCalendarTimingWarning');
       if (!warning) return;
-      let text = '';
-      if (this.usesInternalStorage() && this.supportsTiming()) {
-        const padding = 60 * (this.leadMinutes + this.retainMinutes);
-        const short = this.items.filter(item => !item.resident && !item.completed &&
-          item.end - item.start + padding < LITE_TODO_TICK_SECONDS);
-        if (short.length) {
-          const label = short.length === 1 ? `「${short[0].text}」` : `${short.length} 条待办`;
-          text = `${label}的可见时段不足 ${LITE_TODO_TICK_SECONDS} 秒，可能错过 Lite 的检查。请延长时段，或增加提前显示和过期保留时间。`;
+      const text = this.reminderDurationError();
+      warning.hidden = !text;
+      if (warning.textContent !== text) warning.textContent = text;
+    },
+    updateQueueWarning(now) {
+      const warning = this.element('todoCalendarQueueWarning');
+      if (!warning) return;
+      const items = this.items.filter(item => !item.completed).sort((a, b) => this.compare(a, b));
+      const timed = this.supportsTiming() ? items.filter(item => !item.resident) : [];
+      const blocked = new Set(timed.filter(item => item.end > now));
+      const lead = this.leadMinutes * 60, retain = this.retainMinutes * 60;
+      // Rows can enter or leave the visible selection only at these boundaries.
+      const boundaries = new Set(timed.flatMap(item => [Math.max(0, item.start - lead), item.start, item.end + retain]));
+      for (const time of boundaries) {
+        if (!blocked.size) break;
+        let slots = this.limit;
+        for (const item of items) {
+          const phase = this.phase(item, time);
+          if (phase === 'hidden') continue;
+          if (phase === 'active') blocked.delete(item);
+          if (--slots === 0) break;
         }
       }
+      const names = [...blocked].slice(0, 2).map(item => `「${item.text}」`).join('、');
+      const label = blocked.size > 2 ? `${names}等 ${blocked.size} 项` : names;
+      const text = blocked.size ? `${label}在整个触发至截止时段都会排队。可增加显示名额、缩短重叠时段或完成前面的事项。` : '';
       warning.hidden = !text;
       if (warning.textContent !== text) warning.textContent = text;
     },
@@ -980,10 +1005,13 @@
     },
     async save(parent = null) {
       if (!this.requireDevice()) return false;
-      this.updateLiteTimingWarning();
+      this.updateTimingWarning();
       const overflow = this.liteOverflowMessage();
       if (overflow) { this.report(overflow, true); return false; }
-      try { this.assertEditorApplied(); }
+      try {
+        this.assertEditorApplied();
+        this.assertReminderDuration(this.items);
+      }
       catch (error) { this.report(error.message, true); return false; }
       return this.deviceTask(async owner => {
         const deviceId = this.deviceId(), internal = this.usesInternalStorage();
@@ -1201,7 +1229,7 @@
     render() {
       this.pruneSelection();
       this.syncOptions(); this.syncLayout();
-      this.updateLiteTimingWarning();
+      this.updateTimingWarning();
       const internal = this.usesInternalStorage();
       const count = this.element('todoCalendarCount'); if (count) count.textContent = `${this.items.length} / ${this.recordLimit()}`;
       const now = this.previewNow(), active = this.activeItems(now), shown = active.slice(0, this.limit), visible = new Set(shown.map(item => item.id));
@@ -1267,6 +1295,7 @@
       }
       const summary = this.element('todoCalendarPreviewSummary');
       if (summary) summary.textContent = `${internal ? '' : `${this.displayTime(now)} · `}显示 ${shown.length} / ${this.limit} 项${active.length > shown.length ? ` · ${active.length - shown.length} 项等待空位` : ''}`;
+      this.updateQueueWarning(now);
       if (!internal) this.renderCalendar(now);
       this.updateEditor(); this.controls(false, false);
       this.renderResourcePreview(now);

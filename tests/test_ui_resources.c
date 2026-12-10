@@ -13,6 +13,8 @@ static void put16(uint8_t *p, uint16_t n) {
     p[1] = n >> 8;
 }
 rs_result_t resource_store_mount(void) { return mount_ok ? RS_OK : RS_NOT_FOUND; }
+void resource_store_render_begin(void) {}
+bool resource_store_io_failed(void) { return false; }
 rs_result_t resource_store_open_info(uint16_t id, rs_package_info_t *info) {
     if (id != 6)
         return RS_NOT_FOUND;
@@ -66,7 +68,7 @@ int main(void) {
     assert(ui_resources_count() == 51);
     assert(ui_resources_revision() == 7);
     assert(ui_resource_component(UI_COMP_TODO_SPLIT)->h == 384);
-    assert(ui_resources_todo_capacity(58, true) == 6);
+    assert(ui_resources_todo_capacity(58) == 6);
     const ui_component_t *temp = ui_resource_component((ui_component_id_t)23);
     assert(temp && temp->align == 2 && temp->x + temp->w == 775);
     char text[256];
@@ -79,10 +81,11 @@ int main(void) {
     assert(g.face_x == 6 && g.face_y == 2);
     reset();
     payload[16+19*32+3]=1;payload[16+20*32+3]=1;
-    assert(ui_resources_init()&&ui_resources_todo_capacity(58,true)==8);
+    assert(ui_resources_init()&&ui_resources_todo_capacity(58)==8);
     reset();
     payload[3] = '1';
     assert(!ui_resources_init());
+    assert(ui_resources_todo_capacity(58) == 0);
     reset();
     put16(payload + 16 + 8, 799);
     assert(!ui_resources_init());

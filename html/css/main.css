@@ -247,7 +247,7 @@ canvas.text-placement-mode { border: 2px dashed var(--primary-color) !important;
 .todo-calendar-form .field, .todo-calendar-options .field, .todo-preview-settings .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .todo-calendar-capacity { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--warning-bg); }
 .todo-calendar-capacity p { margin: 0; color: var(--warning-color); }
-#todoCalendarTimingWarning { color: var(--warning-color); }
+#todoCalendarTimingWarning, #todoCalendarQueueWarning { color: var(--warning-color); }
 .todo-calendar-capacity-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .todo-calendar-capacity-actions .field { flex: 1 1 220px; }
 .todo-calendar-form input { scroll-margin-top: 124px; }

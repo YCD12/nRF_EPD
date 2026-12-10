@@ -39,6 +39,9 @@ fixture = r'''
 #include "resource_store.h"
 #include "resource_layout.h"
 #include "todo_items.h"
+#include "tests/stubs/ui_default_payload.h"
+
+void ui_resources_stub_load(const uint8_t *bytes, size_t length);
 
 #define NRF_LOG_INFO(...) test_log(__VA_ARGS__)
 #define NRF_LOG_WARNING(...) ((void)0)
@@ -77,6 +80,7 @@ static todo_selection_t rendered_selection;
 
 static void put32(uint8_t *p, uint32_t value)
 { for (unsigned i=0U; i<4U; i++) p[i]=(uint8_t)(value>>(8U*i)); }
+rs_result_t resource_store_ensure_mounted(void) { return RS_OK; }
 rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 {
     assert(!timer_active && id == RS_PART_TODO_ITEMS);
@@ -106,8 +110,10 @@ static void make_payload(void)
 }
 bool resource_protocol_entered(void) { return entered; }
 static bool epd_resources_ready(void) { return true; }
+static bool epd_resources_load_pending(void) { return false; }
 static bool calendar_annotations_rx_active(void) { return false; }
 static uint32_t app_uptime_seconds(void) { return now; }
+bool app_time_valid(void) { return true; }
 static void epd_display_request(ble_epd_t *p, uint32_t ts)
 { assert(p==current); requests++; requested_timestamp=ts; }
 static void app_feed_wdt(void) {}
@@ -139,7 +145,7 @@ void DrawGUI(gui_data_t *data, buffer_callback callback, void *ctx)
     todo_item_t item;
     assert(callback==panel_write && ctx==&panel);
     draws++;
-    render_valid=todo_items_select(data->timestamp,&selection);
+    render_valid=todo_items_select(data->timestamp, true, &selection);
     rendered_selection=selection;
     for (unsigned i=0U; i<selection.count; i++) {
         if (!todo_items_read(selection.index[i],&item)) render_valid=false;
@@ -172,6 +178,15 @@ int main(int argc, char **argv)
     assert(argc == 2 && strlen(argv[1]) == 1U);
     display_mode_t mode = (display_mode_t)(argv[1][0] - '0');
     assert(epd_is_todo_mode(mode));
+    if (mode == MODE_TODO) {
+        /* Also exercise a fullscreen layout that includes a date template. */
+        uint8_t custom_layout[sizeof(ui_default_payload)];
+        memcpy(custom_layout, ui_default_payload, sizeof(custom_layout));
+        assert(custom_layout[17] == UI_COMP_CAL_HEADER);
+        custom_layout[16] |= 1U << (MODE_TODO - 1U);
+        ui_resources_stub_load(custom_layout, sizeof(custom_layout));
+        assert(ui_resources_init() && ui_resources_use_calendar(1U << (MODE_TODO - 1U)));
+    }
     ble_epd_t p={.config={.display_mode=mode}};
     current=&p;
     make_payload(); assert(todo_items_init());
@@ -335,15 +350,23 @@ int main(int argc, char **argv)
     assert(!p.force_full_refresh && !todo_items_selection_changed(old_day+2U));
     before_rollover=requests;
     tick(&p,old_day+2U,false);
-    if (mode==MODE_TODO_CALENDAR) {
-        assert(requests==before_rollover+1U && requested_timestamp==old_day+2U);
-        assert(refresh_at(&p,old_day+2U));
-    } else {
-        assert(requests==before_rollover); /* Full TODO has no calendar date. */
-    }
+    assert(requests==before_rollover+1U && requested_timestamp==old_day+2U);
+    assert(refresh_at(&p,old_day+2U));
     before_rollover=requests;
     tick(&p,old_day+3U,false);
     assert(requests==before_rollover);
+    if (mode == MODE_TODO) {
+        ui_resources_stub_load(ui_default_payload, sizeof(ui_default_payload));
+        assert(ui_resources_init() && !ui_resources_use_calendar(1U << (MODE_TODO - 1U)));
+        tick(&p,old_day+86401U,false);
+        assert(requests==before_rollover); /* An unchanged default screen stays asleep. */
+        tick(&p,86399U,true);
+        assert(refresh_at(&p,86399U) && rendered_selection.daily_count==2U);
+        before_rollover=requests;
+        tick(&p,86400U,false);
+        assert(requests==before_rollover+1U);
+        assert(refresh_at(&p,86400U) && rendered_selection.daily_count==1U);
+    }
     puts("PASS: real TODO timer/full-refresh retry, RAM-only IRQ, rollover and v4 lead/trigger/deadline/removal phases");
     return 0;
 }

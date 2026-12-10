@@ -62,6 +62,7 @@ static void reset_clock(uint32_t initial_ticks)
     m_timestamp = INITIAL_TIMESTAMP;
     m_uptime_seconds = 1U;
     m_clock_started = false;
+    m_time_valid = false;
     m_clock_last_ticks = m_clock_subsecond_ticks = m_uptime_subsecond_ticks = 0U;
     m_clock_calibration_remainder = 0U;
     rtc_ticks = initial_ticks & RTC_MASK;
@@ -157,7 +158,9 @@ static void test_sync_preserves_uptime_phase_and_timer(void)
     start_clock();
     advance_ticks(3U * CLOCK_TICKS_PER_SECOND / 4U);
     assert_unsynced_time();
+    assert(!app_time_valid());
     set_timestamp(sync_time);
+    assert(app_time_valid());
     uint64_t wall_ticks_at_sync = oracle_ticks();
     advance_ticks(CLOCK_TICKS_PER_SECOND / 2U);
     assert(timestamp() == sync_time +

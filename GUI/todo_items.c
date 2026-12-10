@@ -22,8 +22,9 @@ static uint8_t m_font_slot = 1U;
 static uint32_t m_font_key;
 static uint8_t m_font_style;
 static bool m_extended_font;
-static uint16_t m_lead_minutes, m_retain_minutes;
-static volatile bool m_ready;
+static uint32_t m_lead_seconds, m_retain_seconds;
+enum { TODO_UNAVAILABLE, TODO_READY, TODO_RETRY };
+static volatile uint8_t m_state;
 static volatile bool m_snapshot_valid;
 static todo_selection_t m_snapshot;
 
@@ -61,27 +62,11 @@ static bool text_valid(const uint8_t *bytes, uint8_t length)
     if (length == 0U || length > TODO_ITEMS_TEXT_MAX) return false;
     while (at < length) {
         uint8_t first = bytes[at++];
-        uint16_t code;
-        if (first < 0x80U) {
-            code = first;
-        } else if (first >= 0xC2U && first <= 0xDFU) {
-            uint8_t next;
-            if (at >= length) return false;
-            next = bytes[at++];
-            if ((next & 0xC0U) != 0x80U) return false;
-            code = (uint16_t)(((uint16_t)(first & 0x1FU) << 6) | (next & 0x3FU));
-        } else if (first >= 0xE0U && first <= 0xEFU) {
-            uint8_t second, third;
-            if ((uint16_t)at + 1U >= length) return false;
-            second = bytes[at++];
-            third = bytes[at++];
-            if ((second & 0xC0U) != 0x80U || (third & 0xC0U) != 0x80U ||
-                (first == 0xE0U && second < 0xA0U) ||
-                (first == 0xEDU && second >= 0xA0U)) return false;
-            code = (uint16_t)(((uint16_t)(first & 0x0FU) << 12) |
-                              ((uint16_t)(second & 0x3FU) << 6) | (third & 0x3FU));
-        } else {
-            return false;
+        uint16_t code = first;
+        if (first >= 0x80U) {
+            code = ui_resource_decode_utf8_bmp(bytes + at - 1U, length - at + 1U);
+            if (!code) return false;
+            at += (first < 0xE0U) ? 1U : 2U;
         }
         if (!codepoint_displayable(code)) return false;
     }
@@ -117,16 +102,22 @@ void todo_items_invalidate(void) { m_snapshot_valid = false; }
 void todo_items_reset(void)
 {
     /* Hide the list before clearing any metadata visible to the timer. */
-    m_ready = false;
+    m_state = TODO_UNAVAILABLE;
     todo_items_invalidate();
     m_count = 0U;
     m_limit = TODO_ITEMS_DEFAULT_LIMIT;
     m_font_size = TODO_ITEMS_DEFAULT_FONT_SIZE;
     m_font_slot = 1U; m_font_key = 0U;
     m_font_style = 0U; m_extended_font = false;
-    m_lead_minutes = 0U; m_retain_minutes = 0U;
-    memset(m_items, 0, sizeof(m_items));
-    memset(m_flags, 0, sizeof(m_flags));
+    m_lead_seconds = 0U; m_retain_seconds = 0U;
+    /* Each published entry is initialized before m_count becomes visible. */
+}
+
+static bool todo_load_read(uint32_t offset, void *bytes, size_t length)
+{
+    rs_result_t result = resource_store_read(RS_PART_TODO_ITEMS, offset, bytes, length);
+    if (result == RS_IO) m_state = TODO_RETRY;
+    return result == RS_OK;
 }
 
 bool todo_items_init(void)
@@ -140,13 +131,19 @@ bool todo_items_init(void)
     rs_result_t result;
 
     todo_items_reset();
-    result = resource_store_open(RS_PART_TODO_ITEMS, &length);
-    if (result == RS_NOT_FOUND) {
-        m_ready = true;
-        return true;
+    result = resource_store_ensure_mounted();
+    if (result == RS_OK) {
+        result = resource_store_open(RS_PART_TODO_ITEMS, &length);
+        if (result == RS_NOT_FOUND) {
+            m_state = TODO_READY;
+            return true;
+        }
     }
-    if (result != RS_OK || length < TODO_ITEMS_HEADER_SIZE ||
-        resource_store_read(RS_PART_TODO_ITEMS, 0U, header, sizeof(header)) != RS_OK)
+    if (result != RS_OK) {
+        if (result == RS_IO) m_state = TODO_RETRY;
+        return false;
+    }
+    if (length < TODO_ITEMS_HEADER_SIZE || !todo_load_read(0U, header, sizeof(header)))
         return false;
     count = resource_decode_u16(header + 6U);
     uint8_t version = header[4];
@@ -167,28 +164,30 @@ bool todo_items_init(void)
         length != tail + header[11] + tail_size)
         return false;
     if (tail_size != 0U) {
-        if (resource_store_read(RS_PART_TODO_ITEMS, tail, raw, tail_size) != RS_OK ||
+        if (!todo_load_read(tail, raw, tail_size) ||
             (raw[0] & ~(TODO_FONT_BOLD | TODO_FONT_ITALIC)) != 0U) return false;
         style = raw[0];
-        tail += tail_size;
         if (timing) {
             lead = resource_decode_u16(raw + 1U); retain = resource_decode_u16(raw + 3U);
             if (lead > TODO_ITEMS_MAX_TIMING_MINUTES || retain > TODO_ITEMS_MAX_TIMING_MINUTES) return false;
         }
     }
     bool extended = header[9] > 12U || style != 0U;
-    if ((typography && !extended) ||
-        (extended ? ((!typography && !timing) || !custom || metrics == NULL ||
-                     header[8] > ui_resources_todo_capacity((uint8_t)metrics->max_char_height, true)) :
-                    (header[9] != 9U && header[9] != 12U)) ||
-        (custom && !extended && header[11] == 0U)) return false;
-    if (custom && header[11] != 0U &&
-        (resource_store_read(RS_PART_TODO_ITEMS, tail, raw, header[11]) != RS_OK ||
-         !text_valid(raw, header[11]))) return false;
+    if (extended) {
+        if ((!typography && !timing) || !custom || metrics == NULL) return false;
+        uint8_t capacity = ui_resources_todo_capacity((uint8_t)metrics->max_char_height);
+        if (capacity == UI_TODO_CAPACITY_RETRY) {
+            m_state = TODO_RETRY;
+            return false;
+        }
+        if (header[8] > capacity) return false;
+    } else if (typography || (header[9] != 9U && header[9] != 12U) || (custom && header[11] == 0U)) {
+        return false;
+    }
+    /* The web uses the font name. The MCU only needs its length and the font key. */
     for (uint16_t i = 0U; i < count; i++) {
-        if (resource_store_read(RS_PART_TODO_ITEMS,
-                TODO_ITEMS_HEADER_SIZE + (uint32_t)i * TODO_ITEMS_RECORD_SIZE,
-                raw, sizeof(raw)) != RS_OK || !record_valid(raw)) return false;
+        if (!todo_load_read(TODO_ITEMS_HEADER_SIZE + (uint32_t)i * TODO_ITEMS_RECORD_SIZE,
+                            raw, sizeof(raw)) || !record_valid(raw)) return false;
         uint32_t id = resource_decode_u32(raw);
         for (uint16_t j = 0U; j < i; j++) {
             if (m_items[j].id == id) return false;
@@ -210,16 +209,17 @@ bool todo_items_init(void)
     m_font_key = custom ? resource_decode_u32(header + 12U) : 0U;
     m_extended_font = extended;
     m_font_style = style;
-    m_lead_minutes = lead; m_retain_minutes = retain;
+    m_lead_seconds = (uint32_t)lead * 60U; m_retain_seconds = (uint32_t)retain * 60U;
     m_count = (uint8_t)count;
     /* A corrupt record never publishes an earlier, partially read list. */
-    m_ready = true;
+    m_state = TODO_READY;
     return true;
 }
 
-bool todo_items_ready(void) { return m_ready; }
-void todo_items_suspend_display(void) { m_ready = false; todo_items_invalidate(); }
-uint8_t todo_items_count(void) { return m_ready ? m_count : 0U; }
+bool todo_items_ready(void) { return m_state == TODO_READY; }
+bool todo_items_load_pending(void) { return m_state == TODO_RETRY; }
+void todo_items_suspend_display(void) { m_state = TODO_UNAVAILABLE; todo_items_invalidate(); }
+uint8_t todo_items_count(void) { return todo_items_ready() ? m_count : 0U; }
 uint8_t todo_items_remaining_count(void)
 {
     uint8_t count = todo_items_count(), remaining = count;
@@ -233,8 +233,8 @@ uint8_t todo_items_font_slot(void) { return m_font_slot; }
 uint32_t todo_items_font_key(void) { return m_font_key; }
 uint8_t todo_items_font_style(void) { return m_font_style; }
 bool todo_items_extended_font(void) { return m_extended_font; }
-uint16_t todo_items_lead_minutes(void) { return m_lead_minutes; }
-uint16_t todo_items_retain_minutes(void) { return m_retain_minutes; }
+uint16_t todo_items_lead_minutes(void) { return (uint16_t)(m_lead_seconds / 60U); }
+uint16_t todo_items_retain_minutes(void) { return (uint16_t)(m_retain_seconds / 60U); }
 uint8_t todo_items_display_limit(void) { return m_limit; }
 
 bool todo_items_read(uint8_t index, todo_item_t *item)
@@ -242,7 +242,7 @@ bool todo_items_read(uint8_t index, todo_item_t *item)
     uint8_t raw[TODO_ITEMS_RECORD_SIZE];
     if (item == NULL) return false;
     memset(item, 0, sizeof(*item));
-    if (!m_ready || index >= m_count ||
+    if (!todo_items_ready() || index >= m_count ||
         resource_store_read(RS_PART_TODO_ITEMS,
             TODO_ITEMS_HEADER_SIZE + (uint32_t)index * TODO_ITEMS_RECORD_SIZE,
             raw, sizeof(raw)) != RS_OK || !record_valid(raw) ||
@@ -259,9 +259,9 @@ bool todo_items_read(uint8_t index, todo_item_t *item)
 
 todo_phase_t todo_items_phase(uint8_t index, uint32_t now)
 {
-    if (!m_ready || index >= m_count) return TODO_PHASE_HIDDEN;
+    if (!todo_items_ready() || index >= m_count) return TODO_PHASE_HIDDEN;
     return todo_phase_at(m_flags[index], m_items[index].start, m_items[index].end, now,
-                         (uint32_t)m_lead_minutes * 60U, (uint32_t)m_retain_minutes * 60U);
+                         m_lead_seconds, m_retain_seconds);
 }
 
 uint8_t todo_items_daily_count(uint32_t now)
@@ -273,9 +273,9 @@ uint8_t todo_items_daily_count(uint32_t now)
      */
     bool final_day = day_start > UINT32_MAX - 86400U;
     uint32_t day_end = final_day ? UINT32_MAX : day_start + 86400U;
-    uint32_t lead = (uint32_t)m_lead_minutes * 60U;
-    uint32_t retain = (uint32_t)m_retain_minutes * 60U;
-    if (!m_ready) return 0U;
+    uint32_t lead = m_lead_seconds;
+    uint32_t retain = m_retain_seconds;
+    if (!todo_items_ready()) return 0U;
     for (uint8_t i = 0U; i < m_count; i++) {
         if ((m_flags[i] & TODO_ITEM_COMPLETED) != 0U) continue;
         uint32_t start = m_items[i].start > lead ? m_items[i].start - lead : 0U;
@@ -286,14 +286,14 @@ uint8_t todo_items_daily_count(uint32_t now)
     return count;
 }
 
-bool todo_items_select(uint32_t now, todo_selection_t *selection)
+bool todo_items_select(uint32_t now, bool time_valid, todo_selection_t *selection)
 {
     if (selection == NULL) return false;
     memset(selection, 0, sizeof(*selection));
-    if (!m_ready) return false;
-    selection->daily_count = todo_items_daily_count(now);
+    if (!todo_items_ready()) return false;
     for (uint8_t i = 0U; i < m_count; i++) {
         uint8_t index = m_order[i];
+        if (!time_valid && !(m_flags[index] & TODO_ITEM_PERMANENT)) break;
         todo_phase_t phase = todo_items_phase(index, now);
         if (phase == TODO_PHASE_HIDDEN) continue;
         selection->active_count++;
@@ -304,6 +304,7 @@ bool todo_items_select(uint32_t now, todo_selection_t *selection)
         selection->phase[row] = (uint8_t)phase;
     }
     selection->queued_count = (uint8_t)(selection->active_count - selection->count);
+    selection->daily_count = time_valid ? todo_items_daily_count(now) : selection->active_count;
     return true;
 }
 
@@ -316,7 +317,7 @@ bool todo_items_selection_changed(uint32_t now)
         sizeof(todo_selection_t) == 4U + 6U * TODO_ITEMS_MAX_VISIBLE ? 1 : -1];
     (void)sizeof(selection_without_padding);
     todo_selection_t selection;
-    if (!todo_items_select(now, &selection) || !m_snapshot_valid) return true;
+    if (!todo_items_select(now, true, &selection) || !m_snapshot_valid) return true;
     /* The heading shows visible/daily counts only. A task entering or leaving
      * the hidden queue does not change pixels while the visible rows stay the
      * same, so do not spend a full panel refresh on these bookkeeping counts. */
@@ -328,7 +329,7 @@ bool todo_items_selection_changed(uint32_t now)
 void todo_items_successful_refresh(uint32_t now)
 {
     todo_selection_t selection;
-    if (!todo_items_select(now, &selection)) return;
+    if (!todo_items_select(now, true, &selection)) return;
     m_snapshot_valid = false;
     m_snapshot = selection;
     m_snapshot_valid = true;

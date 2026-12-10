@@ -46,13 +46,6 @@ epd_refresh_schedule_out_t epd_refresh_schedule(const epd_refresh_schedule_in_t 
         return out;
     }
 
-    /* 同一分钟内跳过重复的周期触发（SET_TIME 与 1 Hz 定时器都可能落在 :00）。
-     * 不要跳过下一分钟：若在 :16 中途使能，距 :00 仅 44 秒，时钟仍须局刷。 */
-    if (!in->force_update && !out.force_full && in->last_refresh_start != 0U &&
-        (in->timestamp / 60U) == (in->last_refresh_start / 60U)) {
-        return out;
-    }
-
     out.should_refresh = true;
     return out;
 }

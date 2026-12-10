@@ -537,25 +537,78 @@ test('an explicitly saved empty Lite list requires reconciliation, while the fir
   assert.equal(api.unpack(stored).items.length, 0);
 });
 
-test('Lite shows a warning before saving a window shorter than a scheduler tick', async () => {
-  const { api, context, element, field } = fixture({ dom: true });
-  context.deviceUsesLitePersonal = bit => bit === 3;
-  context.deviceSupportsLiteTimedTodo = () => true;
-  const warning = element('todoCalendarTimingWarning');
-  let writes = 0;
-  context.litePersonalSave = async () => { ++writes; return true; };
-  api.items = [item(1, { end: start + 5 }), item(2, { end: start + 1, completed: true })];
+for (const lite of [false, true]) {
+  test(`${lite ? 'Lite' : 'Full'} allows restoring old drafts but blocks saving a reminder shorter than one minute`, async () => {
+    const { api, context, element, calls } = fixture({ dom: true, timing: { leadMinutes: 10, retainMinutes: 5 } });
+    context.deviceUsesLitePersonal = bit => lite && bit === 3;
+    context.deviceSupportsLiteTimedTodo = () => lite;
+    context.litePersonalSave = async (...args) => { calls.push(['save', ...args]); return true; };
+    const legacy = api.pack({ items: [item(1, { end: start + 59 })], limit: 5, fontSize: 9 });
+    api.items = api.unpack(legacy).items;
+    api.changed();
+    const warning = element('todoCalendarTimingWarning');
+    assert.equal(warning.hidden, false);
+    assert.match(warning.textContent, /事项 1.*至少 1 分钟/);
+    assert.equal(await api.save(), false);
+    assert.deepEqual(calls, []);
+    api.items[0].end = start + 60;
+    api.changed();
+    assert.equal(warning.hidden, true);
+    assert.equal(await api.save(), true);
+    assert.equal(calls.filter(([kind]) => kind === 'save').length, 1);
+  });
+}
+
+test('the reminder editor rejects 59 seconds, allows 60 seconds, and exempts resident tasks', () => {
+  const { api, field, element } = fixture({ dom: true });
+  field('todoCalendarText', '定时测试');
+  field('todoCalendarStart', api.formatTime(start));
+  field('todoCalendarEnd', api.formatTime(start + 59));
+  assert.equal(api.addOrUpdate(), false);
+  assert.match(element('todoCalendarStatus').textContent, /至少 1 分钟/);
+  assert.equal(api.items.length, 0);
+  field('todoCalendarEnd', api.formatTime(start + 60));
+  assert.equal(api.addOrUpdate(), true);
+  api.edit(api.items[0].id);
+  field('todoCalendarEnd', api.formatTime(start + 59));
+  assert.equal(api.addOrUpdate(), false);
+  assert.equal(api.items[0].end, start + 60);
+  element('todoCalendarResident').checked = true;
+  assert.equal(api.addOrUpdate(), true);
+  assert.equal(api.items[0].resident, true);
+});
+
+test('preview warns when a higher-priority task occupies every slot through the active phase', () => {
+  const { api, element, field } = fixture({ dom: true });
+  field('todoCalendarPreviewTime', api.formatTime(start));
+  const warning = element('todoCalendarQueueWarning');
+  api.limit = 1;
+  api.items = [item(1, { resident: true, start: 0, end: 0 }), item(2)];
   api.changed();
-  assert.equal(warning.hidden, false);
-  assert.match(warning.textContent, /事项 1.*不足 10 秒/);
-  assert.equal(writes, 0);
-  assert.equal(await api.save(), true);
-  assert.equal(warning.hidden, false);
-  field('todoCalendarRetainMinutes', '1', 'change');
-  assert.equal(warning.hidden, true);
-  field('todoCalendarRetainMinutes', '0', 'change');
-  api.items[0].end = start + 10;
+  assert.match(warning.textContent, /事项 2.*整个触发至截止时段都会排队/);
+  api.items[0] = item(1, { start: start - 60, end: start, completed: false });
+  api.retainMinutes = 1;
+  api.items[1].end = start + 60;
   api.changed();
+  assert.equal(warning.hidden, false); // The last blocked second ends exactly at the deadline.
+  assert.match(warning.textContent, /事项 2/);
+  assert.doesNotMatch(warning.textContent, /事项 1/);
+  api.items[1].end++;
+  api.changed();
+  assert.equal(warning.hidden, true); // A slot opens while the second task is still active.
+});
+
+test('expired queue warnings leave room for upcoming reminders at the preview time', () => {
+  const { api, element, field } = fixture({ dom: true });
+  api.limit = 1;
+  api.items = [item(1, { resident: true }),
+    item(2, { start: start - 3600, end: start - 120 }),
+    item(3, { start: start - 7200, end: start }), item(4)];
+  field('todoCalendarPreviewTime', api.formatTime(start));
+  const warning = element('todoCalendarQueueWarning');
+  assert.match(warning.textContent, /事项 4.*排队/);
+  assert.doesNotMatch(warning.textContent, /事项 [23]/);
+  field('todoCalendarPreviewTime', api.formatTime(start + 3600));
   assert.equal(warning.hidden, true);
 });
 

@@ -87,12 +87,13 @@ typedef struct {
 
 /* Main context only; the caller mounts the resource store first. A missing
  * partition or package installs an empty list successfully. Invalid data or
- * I/O errors return false and hide the complete list until a successful init.
+ * I/O errors return false and leave a load pending for the display worker.
  * Only scheduling metadata is retained in RAM; item text is read on demand.
  */
 bool todo_items_init(void);
 void todo_items_reset(void);
 bool todo_items_ready(void);
+bool todo_items_load_pending(void); /* RAM-only, safe to query from the timer. */
 uint8_t todo_items_count(void);
 uint8_t todo_items_remaining_count(void);
 uint8_t todo_items_font_size(void);
@@ -119,7 +120,8 @@ todo_phase_t todo_items_phase(uint8_t index, uint32_t now);
  * the visible-item limit does not affect this total.
  */
 uint8_t todo_items_daily_count(uint32_t now);
-bool todo_items_select(uint32_t now, todo_selection_t *selection);
+/* Before sync, select and count only unfinished permanent items. */
+bool todo_items_select(uint32_t now, bool time_valid, todo_selection_t *selection);
 bool todo_items_selection_changed(uint32_t now);
 void todo_items_invalidate(void);
 /* Main context, after the screen refresh succeeds. Pass the same timestamp

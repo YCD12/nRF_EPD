@@ -7,6 +7,7 @@ static ui_component_t m_components[UI_MAX_COMPONENTS];
 static uint32_t m_revision;
 static uint8_t m_count;
 static bool m_attempted, m_ready;
+static uint8_t m_calendar_modes;
 bool ui_resource_params(const ui_component_t *c, int16_t *v) {
     return c && v &&
            resource_store_read(RS_PART_UI_RESOURCES, c->params_offset, v, c->params_count * 2U) ==
@@ -30,7 +31,20 @@ bool ui_resource_text(const ui_component_t *c, uint8_t index, char *text, uint16
         return false;
     return resource_text_terminated(text, n);
 }
-static bool valid_text(const ui_component_t *c) {
+uint16_t ui_resource_decode_utf8_bmp(const uint8_t *text, uint16_t size)
+{
+    if (size < 2U) return 0;
+    uint8_t first = text[0], second = text[1];
+    if (first < 0xC2U || first >= 0xF0U || (second & 0xC0U) != 0x80U) return 0;
+    if (first < 0xE0U) return (uint16_t)(((first & 0x1FU) << 6) | (second & 0x3FU));
+    if (size < 3U || (first == 0xE0U && second < 0xA0U) ||
+        (first == 0xEDU && second >= 0xA0U)) return 0;
+    uint8_t third = text[2];
+    if ((third & 0xC0U) != 0x80U) return 0;
+    return (uint16_t)(((first & 0x0FU) << 12) | ((second & 0x3FU) << 6) | (third & 0x3FU));
+}
+
+static bool valid_text(const ui_component_t *c, bool *uses_calendar) {
     uint16_t at = 0;
     for (uint8_t i = 0; i < c->text_count; i++) {
         uint8_t text[UI_TEXT_BYTES];
@@ -50,18 +64,14 @@ static bool valid_text(const ui_component_t *c) {
                 if ((op == 1U && (!n || n > UI_TOKEN_COUNT)) ||
                     (op == 2U && (n > 2U || (&c->font_primary)[n] == 255U)) || (op == 3U && n > 2U))
                     return false;
+                if (op == 1U && (n <= UI_TOKEN_WEEK || n == UI_TOKEN_JIEQI ||
+                                 n == UI_TOKEN_JIEQI_DAYS || n == UI_TOKEN_MONTH2 || n == UI_TOKEN_DAY2))
+                    *uses_calendar = true;
             } else if (op < 32U || op == 127U)
                 return false;
             else if (op >= 128U) {
-                uint8_t extra = op < 0xe0U ? 1U : 2U;
-                if (op < 0xc2U || op >= 0xf0U || pos + extra > size)
-                    return false;
-                if (extra == 2U &&
-                    ((op == 0xe0U && text[pos] < 0xa0U) || (op == 0xedU && text[pos] >= 0xa0U)))
-                    return false;
-                for (uint8_t j = 0; j < extra; j++)
-                    if ((text[pos++] & 0xc0U) != 0x80U)
-                        return false;
+                if (!ui_resource_decode_utf8_bmp(text + pos - 1U, size - pos + 1U)) return false;
+                pos += (op < 0xE0U) ? 1U : 2U;
             }
         }
         if (pos >= size)
@@ -155,13 +165,14 @@ bool ui_resources_init(void) {
         resource_decode_u16(raw + 12) != 32 || resource_decode_u16(raw + 14))
         return false;
     m_count = (uint8_t)resource_decode_u16(raw + 6);
+    m_calendar_modes = 0U;
     uint32_t tail = 16U + 32U * m_count;
     for (uint8_t i = 0; i < m_count; i++) {
         ui_component_t *c = &m_components[i];
         if (resource_store_read(RS_PART_UI_RESOURCES, 16U + 32U * i, c, 32) != RS_OK || !c->id ||
             !c->modes || c->modes > 31 || c->kind < 1 || c->kind > 6 || c->flags > 15 ||
             (c->flags & 12U) == 12U || c->align > 2 || (c->kind != UI_KIND_TEXT && c->align) ||
-            (c->kind != UI_KIND_CLOCK && (c->value0 || c->value1)) || c->reserved ||
+            (c->kind != UI_KIND_CLOCK && (c->value0 || c->value1)) || c->uses_calendar ||
             c->foreground > 2 || c->background > 2 || c->accent > 2 || c->x < 0 || c->y < 0 ||
             c->w < 1 || c->h < 1 || (int32_t)c->x + c->w > 800 || (int32_t)c->y + c->h > 480 ||
             c->params_offset != tail || c->params_count != ui_style_counts[c->kind] ||
@@ -192,8 +203,14 @@ bool ui_resources_init(void) {
             if (params[j] < ui_style_bounds[ui_style_bound_index[base + j]][0] ||
                 params[j] > ui_style_bounds[ui_style_bound_index[base + j]][1])
                 return false;
-        if (!valid_text(c))
+        /* The TODO record reserves value0 on disk. Reuse it in RAM for capacity checks. */
+        if (c->kind == UI_KIND_TODO) c->value0 = params[UI_TODO_ROW_PADDING];
+        bool uses_calendar = c->kind == UI_KIND_GRID || c->kind == UI_KIND_CLOCK ||
+                             (c->flags & (UI_FLAG_JIEQI_AHEAD | UI_FLAG_JIEQI_TODAY));
+        if (!valid_text(c, &uses_calendar))
             return false;
+        c->uses_calendar = uses_calendar;
+        if (uses_calendar && !(c->flags & (UI_FLAG_HIDDEN | UI_FLAG_SYNC_ONLY))) m_calendar_modes |= c->modes;
         if (c->kind == UI_KIND_CLOCK &&
             (c->value0 < 2 || c->value0 > 10 || (c->value0 & 1) || c->value1 != 2 || (c->x & 7) ||
              (c->w & 7) || c->h > 208 || !clock_geometry(c, params, NULL)))
@@ -207,6 +224,9 @@ bool ui_resources_init(void) {
     return true;
 }
 bool ui_resources_ready(void) { return ui_resources_init(); }
+bool ui_resources_use_calendar(uint8_t mode_mask) {
+    return !m_ready || (m_calendar_modes & mode_mask) != 0U;
+}
 bool ui_resources_retry_init(void) {
     m_attempted = m_ready;
     return ui_resources_init();
@@ -223,23 +243,22 @@ const ui_component_t *ui_resource_component(ui_component_id_t id) {
                 return &m_components[i];
     return NULL;
 }
-uint8_t ui_resources_todo_capacity(uint8_t height, bool extended) {
+uint8_t ui_resources_todo_capacity(uint8_t height) {
+    if (!m_ready) {
+        resource_store_render_begin();
+        if (!ui_resources_retry_init())
+            return resource_store_io_failed() ? UI_TODO_CAPACITY_RETRY : 0U;
+    }
     uint8_t maximum = 8;
-    bool found = false;
-    for (uint8_t i = 0; i < ui_resources_count(); i++) {
+    for (uint8_t i = 0; i < m_count; i++) {
         const ui_component_t *c = &m_components[i];
-        int16_t s[UI_MAX_PARAMS];
         if (c->kind != UI_KIND_TODO || (c->flags & UI_FLAG_HIDDEN))
             continue;
-        if (!ui_resource_params(c, s))
-            return 0;
-        uint16_t n = c->h / (height + s[UI_TODO_ROW_PADDING]);
-        (void)extended;
+        uint16_t n = c->h / (height + c->value0);
         if (n < maximum)
             maximum = (uint8_t)n;
-        found = true;
     }
-    return found ? maximum : 8;
+    return maximum;
 }
 const ui_component_t *ui_resources_clock_prepare(bool full, uint16_t w, uint16_t h,
                                                  clock_refresh_geom_t *g, int16_t *params) {

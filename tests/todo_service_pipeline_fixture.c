@@ -14,6 +14,7 @@
 #include "resource_transfer.h"
 #include "resource_layout.h"
 #include "todo_items.h"
+#include "ui_resources.h"
 #include "Lunar.h"
 #include "sdk_errors.h"
 
@@ -61,6 +62,10 @@ typedef struct { uint16_t voltage_mv; bool critical, skip; } battery_guard_resul
 
 static ble_epd_t *current;
 static unsigned refs, full_refreshes, resource_acks, mode_acks, resource_applies, draw_attempts;
+static unsigned gpio_inits, panel_inits, panel_sleeps, startup_failures;
+static unsigned voltage_reads, shutdowns;
+static uint16_t battery_mv = 3300U;
+static uint8_t m_result = RS_OK;
 static unsigned critical_depth, scheduled_steps;
 static uint32_t now = 1001U;
 static uint32_t uptime = 1001U;
@@ -68,12 +73,15 @@ static uint16_t changed;
 static bool entered, notifications_blocked, timer_active, render_valid, clock_valid;
 static bool fail_panel, panel_timeout;
 static bool fail_font_frame;
+static bool fail_open_once;
+static unsigned todo_read_failures;
+static bool time_valid = true;
 static todo_selection_t rendered_selection;
 static uint32_t rendered_timestamp;
 static bool custom_font_matches = true;
 static unsigned custom_font_checks;
 static uint8_t last_resource_result;
-static bool resources_ready = true, flash_erased;
+static bool flash_erased;
 static uint8_t payload[TODO_ITEMS_HEADER_SIZE + TODO_ITEMS_RECORD_SIZE + TODO_ITEMS_TEXT_MAX + 5U];
 static uint32_t payload_length = TODO_ITEMS_HEADER_SIZE + TODO_ITEMS_RECORD_SIZE;
 static app_sched_event_handler_t scheduled_worker;
@@ -82,6 +90,7 @@ static void epd_gui_update(void *, uint16_t);
 void ble_epd_on_timer(ble_epd_t *, uint32_t, bool);
 static rs_result_t epd_resource_event(void *, resource_event_t, uint16_t);
 static void test_log(const char *format, ...) { (void)format; }
+void ui_resources_stub_set_component(ui_component_id_t id, const ui_component_t *value);
 
 void test_critical_enter(void) { critical_depth++; }
 void test_critical_exit(void) { assert(critical_depth); critical_depth--; }
@@ -114,22 +123,31 @@ static void tick(void)
 }
 static void put32(uint8_t *p, uint32_t value)
 { for (unsigned i = 0U; i < 4U; i++) p[i] = (uint8_t)(value >> (8U * i)); }
+rs_result_t resource_store_ensure_mounted(void) { assert(!timer_active); return RS_OK; }
 rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 {
     assert(!timer_active && id == RS_PART_TODO_ITEMS);
     if (flash_erased) return RS_NOT_FOUND;
+    if (fail_open_once) {
+        fail_open_once = false;
+        return RS_IO;
+    }
     *length = payload_length;
     return RS_OK;
 }
 rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t length)
 {
     assert(!timer_active && id == RS_PART_TODO_ITEMS);
+    if (todo_read_failures) {
+        --todo_read_failures;
+        return RS_IO;
+    }
     assert(offset <= payload_length && length <= payload_length - offset);
     memcpy(data, payload + offset, length);
     return RS_OK;
 }
-static void panel_init(const epd_model_t *p) { (void)p; assert(refs); tick(); }
-static void panel_sleep(const epd_model_t *p) { (void)p; assert(refs); tick(); }
+static void panel_init(const epd_model_t *p) { (void)p; assert(refs); panel_inits++; tick(); }
+static void panel_sleep(const epd_model_t *p) { (void)p; assert(refs); panel_sleeps++; tick(); }
 static void panel_refresh(const epd_model_t *p)
 { (void)p; assert(refs); full_refreshes++; panel_timeout=fail_panel; for (unsigned i = 0; i < 15U; i++) tick(); }
 static void panel_write(void *ctx, uint8_t *black, uint8_t *color, uint16_t x,
@@ -139,7 +157,7 @@ static const driver_t driver = {.ic=EPD_DRIVER_IC_UC8179, .sleep=panel_sleep,
     .init=panel_init, .write_image=panel_write, .refresh=panel_refresh};
 static const epd_model_t panel = {&driver, 2U, 800U, 480U};
 static const epd_model_t *epd_get_model(epd_model_id_t id) { (void)id; tick(); return &panel; }
-static void EPD_GPIO_Init(void) { refs++; }
+static void EPD_GPIO_Init(void) { refs++; gpio_inits++; }
 static void EPD_GPIO_Uninit(void) { assert(refs); refs--; }
 static void EPD_GPIO_Load(epd_config_t *cfg) { (void)cfg; }
 static void EPD_ClearBusyAbort(void) {}
@@ -152,11 +170,13 @@ bool resource_protocol_entered(void) { return entered; }
 void resource_protocol_reset(void) { entered = false; }
 uint8_t resource_protocol_execute(const uint8_t *request, uint8_t length, uint8_t *reply)
 {
-    assert(length == 3U && request[1] == 7U);
+    assert(length == 3U && (request[1] == 7U || request[1] == 8U));
     entered = true;
     rs_result_t result = epd_resource_event(current, RESOURCE_ACTIVATE, changed);
+    if (request[1] == 8U && result == RS_OK)
+        result = epd_resource_event(current, RESOURCE_OFFLINE, 0U);
     entered = false;
-    memcpy(reply, (uint8_t[]){EPD_RSP_RESOURCE, 7U, request[2], result}, 4U);
+    memcpy(reply, (uint8_t[]){EPD_RSP_RESOURCE, request[1], request[2], result}, 4U);
     return 4U;
 }
 static uint32_t resource_notification_send(void *context, uint32_t generation,
@@ -169,9 +189,16 @@ static uint32_t resource_notification_send(void *context, uint32_t generation,
     else { assert(data[0] == EPD_RSP_MODE); mode_acks++; }
     return NRF_SUCCESS;
 }
-static bool epd_resources_ready(void) { return resources_ready; }
-static rs_result_t epd_resources_apply(void) { resource_applies++; resources_ready = !flash_erased; return flash_erased ? RS_NOT_FOUND : RS_OK; }
-static void epd_resources_invalidate_partitions(uint16_t mask) { (void)mask; resources_ready = false; }
+static bool epd_resources_ready(void);
+static rs_result_t load_required_resources(void)
+{
+    assert(!timer_active && refs == current->gpio_connection_ref && (entered || current->is_refreshing));
+    resource_applies++;
+    if (startup_failures) { startup_failures--; return RS_IO; }
+    return flash_erased ? RS_NOT_FOUND : RS_OK;
+}
+static void epd_resources_invalidate_partitions(uint16_t mask)
+{ (void)mask; if (m_result != RS_IO) m_result = RS_NOT_FOUND; }
 static bool epd_resource_idle(const ble_epd_t *p) { (void)p; return true; }
 static bool nrf_gpio_pin_present_check(unsigned pin) { return pin < 32U; }
 static void epd_clock_refresh_invalidate(void) { clock_valid = false; }
@@ -182,19 +209,34 @@ static bool epd_clock_refresh_try(const epd_model_t *epd, gui_data_t *data,
 { (void)epd;(void)data;(void)prepare_only;assert(!"TODO must never use clock partial refresh");return false; }
 static void app_feed_wdt(void) {}
 static void nrf_delay_ms(unsigned ms) { (void)ms; tick(); }
-static void sleep_mode_enter(void) { assert(!"unexpected system sleep"); }
+static void ble_epd_sleep_prepare(ble_epd_t *p);
+#define NRF_GPIO_PIN_NOPULL 0U
+#define NRF_GPIO_PIN_SENSE_HIGH 1U
+static void nrf_gpio_cfg_sense_input(uint8_t pin, unsigned pull, unsigned sense)
+{ (void)pin; (void)pull; (void)sense; }
+static void sleep_mode_enter(void)
+{
+    assert(battery_mv != 0U && epd_battery_is_critical(battery_mv));
+    ble_epd_sleep_prepare(current);
+    assert(!refs && !current->gpio_connection_ref && current->epd == NULL);
+    shutdowns++;
+}
 static uint32_t timestamp(void) { return now; }
-static void set_timestamp(uint32_t value) { now = value; }
+bool app_time_valid(void) { return time_valid; }
+static void set_timestamp(uint32_t value) { now = value; time_valid = true; }
+static void epd_send_time(ble_epd_t *e) { (void)e; }
+static void epd_send_mtu(ble_epd_t *e) { (void)e; }
 static uint32_t app_uptime_seconds(void) { return uptime; }
 static uint32_t app_timer_cnt_get(void) { return now; }
 static uint32_t epd_elapsed_ms(uint32_t start) { return (now - start) * 1000U; }
-static uint16_t EPD_ReadVoltageAndCache(void) { return 3300U; }
+static uint16_t EPD_ReadVoltageAndCache(void) { assert(!timer_active); voltage_reads++; return battery_mv; }
 static bool calendar_annotations_rx_active(void) { return false; }
 static void calendar_annotations_store_init(void) {}
 static bool calendar_annotations_store_valid(void) { return true; }
+bool calendar_annotations_reload_pending(void) { return false; }
 static bool GUI_TodoFontMatches(uint8_t size, uint32_t key)
 {
-    assert(!timer_active && size == 12U && key == 123U);
+    assert(!timer_active && (size == 12U || size == 32U) && key == 123U);
     custom_font_checks++;
     return custom_font_matches;
 }
@@ -210,10 +252,10 @@ void DrawGUI(gui_data_t *data, buffer_callback callback, void *ctx)
     draw_attempts++;
     rendered_timestamp = data->timestamp;
     assert(epd_is_todo_mode(data->mode) && callback == panel_write && ctx == &panel);
-    if (!resources_ready) { render_valid = true; tick(); return; } /* NO DATA */
+    if (!epd_resources_ready()) { render_valid = true; tick(); return; } /* NO DATA */
     todo_selection_t selection;
     todo_item_t item;
-    render_valid = todo_items_select(data->timestamp, &selection);
+    render_valid = todo_items_select(data->timestamp, !data->todo_time_pending, &selection);
     rendered_selection = selection;
     for (unsigned i = 0U; i < selection.count; i++) {
         if (!todo_items_read(selection.index[i], &item)) render_valid = false;
@@ -236,7 +278,7 @@ static void main_turn(void)
 static void activate(uint16_t mask, uint8_t token)
 {
     changed = mask;
-    uint8_t request[] = {EPD_CMD_RESOURCE, 7U, token};
+    uint8_t request[] = {EPD_CMD_RESOURCE, mask != 0U ? 7U : 8U, token};
     resource_transfer_receive(request, sizeof(request), current->connection_generation);
 }
 int main(int argc, char **argv)
@@ -471,6 +513,145 @@ int main(int argc, char **argv)
     assert(epd_resources_ready() && todo_items_ready() && full_refreshes == before_panel + 2U);
     for (unsigned i = 0U; i < 180U; ++i) { tick(); main_turn(); }
     assert(full_refreshes == before_panel + 2U && !p.display_queue.pending && !scheduled_worker && !refs);
+    /* Full cannot use the placeholder boot clock to run timed items. A first
+     * silent sync in TODO mode draws once and restores timed selection. */
+    memset(payload+30U, 0, TODO_ITEMS_TEXT_MAX);
+    memcpy(payload+30U, "pin", 3U);
+    payload[28] = 0U; payload[29] = 3U;
+    put32(payload+20U, now-1U); put32(payload+24U, now+60U);
+    time_valid = false;
+    fail_open_once = true;
+    assert(!todo_items_init() && todo_items_load_pending());
+    todo_read_failures = 2U;
+    before_panel = full_refreshes;
+    unsigned before_gpio = gpio_inits, before_init = panel_inits, before_sleep = panel_sleeps;
+    uint32_t before_start = p.last_refresh_start;
+    /* Required resources fail first, then the optional pack fails while the
+     * required resources recover. Both wait on the same backoff. */
+    todo_items_suspend_display();
+    m_result = RS_IO;
+    startup_failures = 2U;
+    ble_epd_on_timer(&p, now, true); main_turn();
+    assert(!epd_resources_ready() && epd_resources_load_pending() && startup_failures == 1U);
+    assert(!todo_items_ready() && !todo_items_load_pending() && s_display_retry_step == 1U);
+    p.config.display_mode = MODE_CALENDAR;
+    activate(0U, 51U); main_turn(); /* RUN_OFFLINE validates even with no partition changes. */
+    p.config.display_mode = mode;
+    assert(last_resource_result == RS_IO && !p.display_queue.pending);
+    assert(!epd_resources_ready() && epd_resources_load_pending() && !startup_failures);
+    tick(); main_turn();
+    assert(epd_resources_ready() && !epd_resources_load_pending());
+    assert(!todo_items_ready() && todo_items_load_pending() && s_display_retry_step == 2U);
+    assert(todo_read_failures == 1U);
+    uint32_t next_attempt = s_display_retry_at;
+    while (uptime < next_attempt) { tick(); main_turn(); }
+    assert(!todo_read_failures && s_display_retry_step == 3U && full_refreshes == before_panel);
+    assert(gpio_inits == before_gpio && panel_inits == before_init && panel_sleeps == before_sleep);
+    assert(p.last_refresh_start == before_start && !p.is_refreshing && !p.display_queue.pending);
+    while (uptime < s_display_retry_at) { tick(); main_turn(); }
+    assert(todo_items_ready() && !todo_items_load_pending() && full_refreshes == before_panel+1U);
+    assert(rendered_selection.count == 0U && rendered_selection.daily_count == 0U);
+    before_panel = full_refreshes;
+    tick(); main_turn();
+    assert(full_refreshes == before_panel);
+    uint8_t sync[] = {EPD_CMD_SYNC_TIME_SILENT, (uint8_t)(now >> 24), (uint8_t)(now >> 16),
+                      (uint8_t)(now >> 8), (uint8_t)now, 0U};
+    cmd_sync_time_silent(&p, sync, sizeof(sync)); main_turn();
+    assert(time_valid && full_refreshes == before_panel+1U);
+    assert(rendered_selection.count == 1U && rendered_selection.phase[0] == TODO_PHASE_ACTIVE);
+    cmd_sync_time_silent(&p, sync, sizeof(sync)); tick(); main_turn();
+    assert(full_refreshes == before_panel+1U);
+    /* Invalid contents must settle without automatic loading attempts. */
+    payload[4] = 0U;
+    assert(!todo_items_init() && !todo_items_load_pending());
+    before_panel = full_refreshes;
+    for (unsigned i = 0U; i < 120U; ++i) { tick(); main_turn(); }
+    assert(full_refreshes == before_panel && !todo_items_ready());
+
+    /* LEAVE fails before it reaches required-resource activation. The next
+     * timer tick must repair both readiness states without another BLE request. */
+    payload[4] = TODO_ITEMS_TIMING_VERSION;
+    epd_display_retry_reset();
+    assert(epd_resource_event(&p, RESOURCE_INVALIDATE, 1U << RS_PART_TODO_ITEMS) == RS_OK);
+    fail_open_once = true;
+    activate(1U << RS_PART_TODO_ITEMS, 60U); main_turn();
+    assert(last_resource_result == RS_IO && todo_items_load_pending());
+    assert(!epd_resources_ready() && epd_resources_load_pending() && full_refreshes == before_panel);
+    tick(); main_turn();
+    assert(epd_resources_ready() && todo_items_ready() && full_refreshes == before_panel + 1U);
+
+    /* RUN_OFFLINE completes boot recovery while the config's fallback mode
+     * is Calendar. The saved TODO mode can be restored before the queued draw. */
+    m_result = RS_IO;
+    todo_items_suspend_display();
+    p.config.display_mode = MODE_CALENDAR;
+    entered = true;
+    assert(epd_resource_event(&p, RESOURCE_ACTIVATE, 0U) == RS_OK);
+    entered = false;
+    assert(epd_resources_ready() && todo_items_ready() && todo_items_count() == 1U);
+    epd_config_t restored = p.config;
+    restored.display_mode = mode;
+    assert(epd_config_apply(&p, &restored));
+    main_turn();
+    assert(full_refreshes == before_panel + 2U);
+
+    /* A layout-only LEAVE must check a previously valid six-row list, even
+     * with Calendar active. Retrying with a six-row layout applies cleanly. */
+    payload[8] = 6U; payload[9] = 32U; payload[10] = 3U;
+    put32(payload + 12U, 123U);
+    assert(todo_items_init() && todo_items_display_limit() == 6U);
+    const ui_component_t *split = ui_resource_component(UI_COMP_TODO_SPLIT);
+    assert(split && split->h == 384);
+    ui_component_t old_layout = *split;
+    ui_component_t shorter_layout = old_layout;
+    shorter_layout.h = 320;
+    assert(epd_resource_event(&p, RESOURCE_INVALIDATE, 1U << RS_PART_UI_RESOURCES) == RS_OK);
+    assert(!todo_items_ready());
+    ui_resources_stub_set_component(UI_COMP_TODO_SPLIT, &shorter_layout);
+    p.config.display_mode = MODE_CALENDAR;
+    activate(1U << RS_PART_UI_RESOURCES, 61U); main_turn();
+    assert(last_resource_result == RS_INVALID && !todo_items_ready() && !todo_items_load_pending());
+    assert(full_refreshes == before_panel + 2U);
+    ui_resources_stub_set_component(UI_COMP_TODO_SPLIT, &old_layout);
+    p.config.display_mode = mode;
+    activate(1U << RS_PART_UI_RESOURCES, 62U); main_turn();
+    assert(last_resource_result == RS_OK && todo_items_ready() && todo_items_display_limit() == 6U);
+    assert(full_refreshes == before_panel + 3U);
+    puts("PASS: layout-only LEAVE revalidates TODO capacity and rejects the shorter layout");
+
+    /* Activation can fail before a display retry exists. The next tick runs
+     * the preflight and checks voltage without acquiring the panel GPIO. */
+    const uint16_t voltages[] = {0U, 2700U, 2600U};
+    before_gpio = gpio_inits; before_init = panel_inits; before_sleep = panel_sleeps;
+    before_start = p.last_refresh_start;
+    unsigned before_voltage = voltage_reads;
+    for (unsigned i = 0U; i < sizeof(voltages) / sizeof(voltages[0]); ++i) {
+        m_result = RS_NOT_FOUND;
+        epd_display_retry_reset();
+        startup_failures = 2U;
+        battery_mv = voltages[i];
+        p.config.display_mode = MODE_CALENDAR;
+        activate(0U, (uint8_t)(52U + i)); main_turn();
+        p.config.display_mode = mode;
+        assert(last_resource_result == RS_IO && epd_resources_load_pending() && s_display_retry_step == 0U);
+        tick(); main_turn();
+        assert(s_display_retry_step == 1U && !startup_failures && voltage_reads == before_voltage + i + 1U);
+        assert(shutdowns == (i == 2U ? 1U : 0U));
+    }
+    assert(gpio_inits == before_gpio && panel_inits == before_init && panel_sleeps == before_sleep);
+    assert(p.last_refresh_start == before_start && !p.is_refreshing && !p.display_queue.pending);
+    /* Simulate the connection's existing EN ownership. Preflight must
+     * release it at System OFF without accessing the panel over SPI. */
+    EPD_GPIO_Init();
+    p.gpio_connection_ref = true;
+    p.epd = &panel;
+    m_result = RS_IO;
+    startup_failures = 1U;
+    ble_epd_on_timer(&p, now, true); main_turn();
+    assert(shutdowns == 2U && !refs && !p.gpio_connection_ref && p.epd == NULL);
+    assert(gpio_inits == before_gpio + 1U && panel_inits == before_init && panel_sleeps == before_sleep);
+    puts("PASS: LEAVE restarts recovery, RUN_OFFLINE loads TODO before config restore, connected shutdown releases EN");
+    puts("PASS: failed activation preserves or starts retry, with critical battery shutdown and no panel commands");
     puts("PASS: erased Flash rejects activation, idles after fallback, and accepts reinstall ACK before the restored TODO frame");
     puts("PASS: TODO uptime backoff, resource/user/day/mode resets, wraparound and disconnected recovery");
     puts("PASS: delayed TODO worker uses current time; resident-only calendar updates across midnight exactly once");

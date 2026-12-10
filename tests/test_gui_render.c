@@ -39,6 +39,7 @@ static gui_font_metrics_t extended_todo_metrics;
 #define TODO_FIXTURE_FONT_KEY 0x12345678UL
 void ui_resources_stub_set_available(bool value);
 void ui_resources_stub_fail_read(unsigned nth);
+void ui_resources_stub_fail_at_offset(uint32_t offset);
 unsigned ui_resources_stub_read_count(void);
 unsigned ui_resources_stub_fault_count(void);
 void todo_resources_stub_load(const uint8_t *data, size_t length);
@@ -405,7 +406,7 @@ static void test_todo_header(void)
                           .timestamp=now, .week_start=1};
         install_todos(32U, 1U, 12U, now);
         todo_selection_t selected;
-        assert(todo_items_select(now, &selected) && selected.count == 1U && selected.daily_count == 32U);
+        assert(todo_items_select(now, true, &selected) && selected.count == 1U && selected.daily_count == 32U);
         for (unsigned color = 1; color <= 2; ++color) {
             data.color = color;
             for (unsigned t = 0; t < sizeof(temperatures); ++t) {
@@ -501,6 +502,41 @@ static void test_todo_font_io_failure_does_not_commit_frame(void)
     puts("PASS: TODO frame rejects early and persistent font I/O faults, recovers next frame, and accepts missing glyphs");
 }
 
+static void test_todo_layout_text_io_failure(void)
+{
+    gui_data_t data = {.mode=MODE_TODO, .color=2U, .width=800U, .height=480U,
+                       .timestamp=1789347600U, .week_start=1};
+    install_todos(2U, 5U, 12U, data.timestamp);
+    DrawGUI(&data, capture, NULL);
+    assert(GUI_RenderValid() && todo_items_ready());
+    const uint32_t before = hash();
+    ui_resources_stub_fail_at_offset(ui_resource_component(UI_COMP_TODO_FULL)->text_offset);
+    DrawGUI(&data, capture, NULL);
+    assert(!GUI_RenderValid() && todo_items_ready());
+    DrawGUI(&data, capture, NULL);
+    assert(GUI_RenderValid() && hash() == before);
+}
+
+static void test_todo_screen_before_sync(void)
+{
+    gui_data_t data = {.mode=MODE_TODO_CALENDAR, .color=2U, .width=800U, .height=480U,
+                       .timestamp=1735689600U, .week_start=1, .todo_time_pending=true};
+    install_todos(2U, 5U, 12U, data.timestamp);
+    todo_selection_t selection;
+    assert(todo_items_select(data.timestamp, false, &selection));
+    assert(selection.count == 1U && selection.daily_count == 1U &&
+           selection.phase[0] == TODO_PHASE_RESIDENT);
+    DrawGUI(&data, capture, NULL);
+    assert(GUI_RenderValid());
+    const uint32_t before = hash();
+    data.timestamp += 86400U;
+    DrawGUI(&data, capture, NULL);
+    assert(GUI_RenderValid() && hash() == before);
+    data.todo_time_pending = false;
+    DrawGUI(&data, capture, NULL);
+    assert(GUI_RenderValid() && hash() != before);
+}
+
 static int todo_default_row_height(unsigned font_size, unsigned limit)
 {
     int height = 384 / limit;
@@ -551,7 +587,7 @@ static void test_todo_calendar_render(void)
                     }
                     assert(marked_left > 20U && changed_left > 20U);
                     todo_selection_t selection;
-                    assert(todo_items_select(now, &selection));
+                    assert(todo_items_select(now, true, &selection));
                     assert(selection.count == (counts[variant] < limits[variant]
                         ? counts[variant] : limits[variant]));
                     assert(selection.queued_count == counts[variant] - selection.count);
@@ -693,7 +729,7 @@ static void test_fullscreen_todo_render(void)
                     memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
                     assert(GUI_TodoRenderValid());
                     todo_selection_t selection;
-                    assert(todo_items_select(now, &selection));
+                    assert(todo_items_select(now, true, &selection));
                     /* TODO owns both halves, with bold active boxes on the red plane. */
                     unsigned right_title = 0, empty_pixels = 0;
                     bool two_columns = selection.count >= 4U;
@@ -766,12 +802,12 @@ static void test_fullscreen_todo_render(void)
     memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
     memcpy(standard, frame, sizeof(frame));
     todo_selection_t selected;
-    assert(todo_items_select(now, &selected));
+    assert(todo_items_select(now, true, &selected));
     /* Mode switches use the same list and return to an identical full frame. */
     data.mode = MODE_TODO_CALENDAR;
     memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
     todo_selection_t split;
-    assert(todo_items_select(now, &split) && memcmp(&selected, &split, sizeof(split)) == 0);
+    assert(todo_items_select(now, true, &split) && memcmp(&selected, &split, sizeof(split)) == 0);
     data.mode = MODE_TODO;
     memset(frame, 255, sizeof(frame)); DrawGUI(&data, capture, NULL);
     assert(memcmp(standard, frame, sizeof(frame)) == 0);
@@ -1398,6 +1434,8 @@ int main(void) {
     test_todo_custom_pane_bounds();
     test_todo_header();
     test_todo_font_io_failure_does_not_commit_frame();
+    test_todo_layout_text_io_failure();
+    test_todo_screen_before_sync();
     test_fullscreen_todo_render();
     test_todo_custom_fonts();
     test_todo_extended_fonts();

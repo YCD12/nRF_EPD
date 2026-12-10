@@ -402,8 +402,7 @@ const gui_font_metrics_t* GUI_GetFontMetrics(gui_font_id_t font_id) {
 
 bool GUI_TodoFontMatches(uint8_t size, uint32_t key) {
 #if GUI_USE_EXTERNAL_FONTS
-    return GUI_GetExternalFont(GUI_FONT_TODO) != NULL &&
-        font_store_todo_font_size() == size && font_store_todo_font_key() == key;
+    return font_store_todo_font_matches(size, key);
 #else
     (void)size; (void)key;
     return true;

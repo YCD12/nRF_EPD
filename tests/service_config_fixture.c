@@ -74,10 +74,13 @@ static void ble_epd_on_timer(ble_epd_t *p, unsigned ts, bool force)
 static void epd_display_request(ble_epd_t *p, unsigned ts) { (void)p; assert(ts == timestamp()); requests++; }
 static void epd_resources_invalidate_partitions(uint16_t changed) { (void)changed; }
 static bool epd_resources_ready(void) { return true; }
+static rs_result_t epd_resources_defer_retry(void) { return RS_IO; }
 static rs_result_t epd_resources_apply(void) { reloads++; return RS_OK; }
 static void calendar_annotations_store_init(void) {}
 static bool calendar_annotations_store_valid(void) { return true; }
+bool calendar_annotations_reload_pending(void) { return false; }
 static bool todo_items_init(void) { return true; }
+static bool todo_items_load_pending(void) { return false; }
 static bool todo_items_ready(void) { return true; }
 static void todo_items_invalidate(void) {}
 static uint8_t todo_items_font_slot(void) { return 1U; }

@@ -120,8 +120,6 @@ static bool resource_font_pack_load(void)
         resource_store_read(RS_PART_FONTS, FONT_PACK_HEADER_SIZE, raw + FONT_PACK_HEADER_SIZE,
                             directory_size - FONT_PACK_HEADER_SIZE) != RS_OK) return false;
 
-    memset(m_records, 0, sizeof(m_records));
-    m_todo_key = 0U; m_todo_size = 0U; m_todo_metrics = NULL;
     for (uint8_t slot = 0U; slot < count; slot++) {
         uint32_t base = FONT_PACK_HEADER_SIZE + slot * FONT_PACK_RECORD_SIZE;
         font_record_t *record = &m_records[slot];
@@ -167,7 +165,7 @@ static uint16_t header_word(const font_header_t* header, unsigned offset)
 static bool read_font_header(uint32_t address, uint32_t length, font_header_t* header)
 {
     return header != NULL && length >= sizeof(header->bytes) &&
-           fm25q04b_read(address, header->bytes, sizeof(header->bytes)) == NRF_SUCCESS;
+           resource_store_read_flash(address, header->bytes, sizeof(header->bytes)) == RS_OK;
 }
 
 static bool font_header_matches_slot(font_store_slot_t slot, uint32_t length,
@@ -229,7 +227,7 @@ static bool font_reader_byte(font_flash_reader_t* reader, uint32_t offset,
         if (read_length > (size_t)(reader->length - base)) {
             read_length = (size_t)(reader->length - base);
         }
-        if (fm25q04b_read(reader->address + base, reader->cache, read_length) != NRF_SUCCESS) {
+        if (resource_store_read_flash(reader->address + base, reader->cache, read_length) != RS_OK) {
             reader->cache_valid = false;
             return false;
         }
@@ -323,7 +321,7 @@ ret_code_t font_store_init(void)
     if (resource_store_mount() != RS_OK) {
         return NRF_ERROR_NOT_FOUND;
     }
-    memset(m_records, 0, sizeof(m_records));
+    /* BSS initialization and font_store_invalidate clear the inactive slots. */
     (void)resource_font_pack_load();
     m_ready = 1U;
     font_store_update_sources();
@@ -354,6 +352,11 @@ const u8g2_font_source_t* font_store_get_source(font_store_slot_t slot)
         return NULL;
     }
     return &m_sources[slot];
+}
+
+bool font_store_todo_font_matches(uint8_t size, uint32_t key)
+{
+    return font_store_get_source(FONT_STORE_SLOT_TODO) != NULL && m_todo_size == size && m_todo_key == key;
 }
 
 uint8_t font_store_todo_font_size(void)

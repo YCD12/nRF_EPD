@@ -188,6 +188,7 @@ static rs_result_t reload_result = RS_OK;
 static bool epd_resource_idle(const ble_epd_t *p) { (void)p; return true; }
 static void epd_resources_invalidate_partitions(uint16_t changed) { (void)changed; resources_ready = false; }
 static bool epd_resources_ready(void) { return resources_ready; }
+static rs_result_t epd_resources_defer_retry(void) { return RS_IO; }
 static rs_result_t epd_resources_apply(void) {
     resource_reloads++;
     resources_ready = reload_result == RS_OK;
@@ -197,10 +198,12 @@ void epd_config_read(epd_config_t *cfg) { *cfg = current->config; }
 bool epd_config_read_pending(void) { return false; }
 static void calendar_annotations_store_init(void) {}
 static bool calendar_annotations_store_valid(void) { return true; }
+bool calendar_annotations_reload_pending(void) { return false; }
 static bool todo_items_available = true;
 static bool todo_items_loaded = true;
 static unsigned todo_reloads, todo_invalidations;
 static bool todo_items_init(void) { todo_reloads++; todo_items_loaded = todo_items_available; return todo_items_loaded; }
+static bool todo_items_load_pending(void) { return false; }
 static bool todo_items_ready(void) { return todo_items_loaded; }
 static void todo_items_invalidate(void) { todo_invalidations++; }
 static uint8_t todo_font_slot = 1U;
@@ -437,10 +440,12 @@ int main(void) {
     todo_font_matches = true;
     assert(epd_resource_event(current, RESOURCE_ACTIVATE, 1U << RS_PART_FONTS) == RS_OK);
     assert(todo_items_ready() && requests == before_requests + 1U && todo_font_checks == 2U);
-    /* Full-chip/table erasure invalidates the RAM list before activation can
-     * fail on the missing config. Layout-only edits keep its metadata cached. */
+    /* Layout changes also invalidate the capacity of the cached RAM list. */
     assert(epd_resource_event(current, RESOURCE_INVALIDATE, 1U << RS_PART_UI_RESOURCES) == RS_OK);
+    assert(!todo_items_ready());
+    assert(epd_resource_event(current, RESOURCE_ACTIVATE, 1U << RS_PART_UI_RESOURCES) == RS_OK);
     assert(todo_items_ready());
+    /* Invalidate before activation can fail on a missing config. */
     assert(epd_resource_event(current, RESOURCE_INVALIDATE, 1U << RS_PART_PARTITION_TABLE) == RS_OK);
     assert(!todo_items_ready() && !resources_ready);
     /* =====================================================================

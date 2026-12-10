@@ -73,6 +73,7 @@
     const check = options.assertCurrent || noop, progress = options.progress || noop;
     check();
     const config = options.validate?.(payload);
+    if (config && options.todo) options.todo.assertReminderDuration(config.items);
     await available(client, check);
     // Validate every known failure before the font's first sector erase. The
     // old packages are also the recovery snapshots for this one connection.

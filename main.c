@@ -130,6 +130,17 @@ static bool lite_shutdown_handler(nrf_pwr_mgmt_evt_t event) {
     return m_lite_shutdown_ready;
 }
 NRF_PWR_MGMT_HANDLER_REGISTER(lite_shutdown_handler, 0);
+#else
+static volatile bool m_reset_pending;
+
+void app_request_reset(void) { m_reset_pending = true; }
+
+static void app_process_reset(void)
+{
+    if (!m_reset_pending) return;
+    m_reset_pending = false;
+    nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_RESET);
+}
 #endif
 static ble_advertising_t m_advertising;
 #if !EPD_IS_LITE
@@ -199,6 +210,11 @@ static uint32_t m_clock_last_ticks;
 static uint32_t m_clock_subsecond_ticks;
 static uint32_t m_uptime_subsecond_ticks;
 static uint32_t m_clock_calibration_remainder;
+#if !EPD_IS_LITE
+static volatile bool m_time_valid;
+
+bool app_time_valid(void) { return m_time_valid; }
+#endif
 
 /* Called with application interrupts masked. RTC1 is 24 bit: the 1 Hz timer
  * keeps samples less than one wrap apart (1024 s at the default prescaler).
@@ -263,6 +279,8 @@ void set_timestamp(uint32_t timestamp) {
     m_timestamp = timestamp;
 #if EPD_IS_LITE
     lite_time_sync(timestamp, 1U, m_uptime_seconds);
+#else
+    m_time_valid = true;
 #endif
     m_clock_subsecond_ticks = 0U;
     CRITICAL_REGION_EXIT();
@@ -1220,6 +1238,10 @@ int main(void) {
             ble_epd_idle_process(&m_epd);
 #endif
         app_sched_execute();  // 执行调度队列中的事件
+#if !EPD_IS_LITE
+        /* A critical-battery display worker can claim System OFF first. */
+        app_process_reset();
+#endif
         if (ble_epd_take_offline_request(&m_epd)) disconnect_for_run();
         idle_state_handle();  // 处理空闲状态（喂狗、日志处理、进入低功耗）
     }

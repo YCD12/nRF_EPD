@@ -10,7 +10,7 @@ rs_result_t resource_crc32_flash(uint32_t address, uint32_t length, uint32_t exp
         return RS_INVALID;
     while (length) {
         size_t n = length > sizeof(bytes) ? sizeof(bytes) : length;
-        if (fm25q04b_read(address, bytes, n) != NRF_SUCCESS) return RS_IO;
+        if (resource_store_read_flash(address, bytes, n) != RS_OK) return RS_IO;
         crc = resource_crc32(crc, bytes, n);
         address += n;
         length -= n;

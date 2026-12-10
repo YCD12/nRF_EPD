@@ -49,7 +49,7 @@ typedef struct {
     uint8_t modes, id, kind, flags;
     uint8_t font_primary, font_secondary, font_tertiary, align;
     int16_t x, y, w, h, value0, value1;
-    uint8_t foreground, background, accent, reserved;
+    uint8_t foreground, background, accent, uses_calendar; /* Zero on wire, set in RAM. */
     uint16_t params_offset;
     uint8_t params_count, text_count;
     uint16_t text_offset, text_length;
@@ -72,7 +72,12 @@ const ui_component_t *ui_resource_at(uint8_t index);
 const ui_component_t *ui_resource_component(ui_component_id_t id);
 bool ui_resource_params(const ui_component_t *c, int16_t *values);
 bool ui_resource_text(const ui_component_t *c, uint8_t index, char *text, uint16_t size);
-uint8_t ui_resources_todo_capacity(uint8_t font_height, bool extended);
+/* Cached calendar dependencies for a display mode. */
+bool ui_resources_use_calendar(uint8_t mode_mask);
+uint16_t ui_resource_decode_utf8_bmp(const uint8_t *text, uint16_t size);
+/* Capacity is 0–8, or UI_TODO_CAPACITY_RETRY when the layout could not be read. */
+#define UI_TODO_CAPACITY_RETRY UINT8_MAX
+uint8_t ui_resources_todo_capacity(uint8_t font_height);
 /* Load a clock's geometry and UI_MAX_PARAMS-sized style buffer together.
  * The returned component is valid until the UI resources are invalidated. */
 const ui_component_t *ui_resources_clock_prepare(bool fullscreen, uint16_t screen_w,

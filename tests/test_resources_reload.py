@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 import shlex
+import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +17,9 @@ out = Path(os.environ.get('HOST_TEST_OUT', ROOT / '_build/host_tests'))
 out.mkdir(parents=True, exist_ok=True)
 layout = pack.load_layout()
 payloads = {1: pack.table_payload(layout), 5: pack.calendar_payload(ROOT / 'tools/dist')[0],
-            6: pack.ui_payload()[0], 7: pack.font_payload(ROOT / 'tools/dist')[0]}
+            6: pack.ui_payload()[0], 7: pack.font_payload(ROOT / 'tools/dist')[0],
+            9: struct.pack('<IBBHBB6x', 0x4F444F54, 1, 80, 1, 5, 9) +
+               struct.pack('<IIIBB64sH', 1, 0, 0, 1, 1, b'A', 0)}
 flash = bytearray(b'\xff' * 524288)
 for part in layout['partitions']:
     if part['id'] in payloads:
@@ -28,7 +31,7 @@ image.write_bytes(flash)
 exe = out / 'test_resources_reload'
 sources = ['EPD/storage/resource_store.c', 'EPD/storage/resource_crc.c', 'EPD/storage/resource_crc_flash.c', 'EPD/storage/font_store.c',
            'EPD/app/epd_resources.c', 'GUI/fonts.c', 'GUI/font_geometry.c', 'GUI/calendar_resources.c',
-           'GUI/ui_resources.c', 'tests/test_resources_reload.c']
+           'GUI/ui_resources.c', 'GUI/todo_items.c', 'tests/test_resources_reload.c']
 subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + [
     '-Wall', '-Werror', '-std=c11', '-I.', '-I.', '-IEPD/hal', '-IEPD/driver', '-IEPD/board', '-IEPD/storage', '-IEPD/app', '-IEPD/service', '-IGUI',
     '-ISDK/17.1.0_ddde560/components/libraries/util',

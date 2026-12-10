@@ -25,6 +25,8 @@ static void put32(uint8_t *p, uint32_t value)
     for (unsigned i = 0; i < 4U; i++) p[i] = (uint8_t)(value >> (i * 8U));
 }
 
+rs_result_t resource_store_ensure_mounted(void) { return RS_OK; }
+
 rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 {
     assert(id == 9U && id == RS_PART_TODO_ITEMS);
@@ -41,7 +43,7 @@ rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t
         todo_selection_t selection;
         assert(!todo_items_ready() && todo_items_count() == 0U);
         assert(todo_items_daily_count(150U) == 0U);
-        assert(!todo_items_select(150U, &selection) && selection.count == 0U);
+        assert(!todo_items_select(150U, true, &selection) && selection.count == 0U);
         assert(selection.daily_count == 0U);
     }
     if ((int)call == fail_read) return RS_IO;
@@ -90,7 +92,7 @@ static todo_selection_t select_at(uint32_t now)
 {
     todo_selection_t s;
     unsigned reads_before = read_calls, opens_before = open_calls;
-    assert(todo_items_select(now, &s));
+    assert(todo_items_select(now, true, &s));
     assert(todo_items_daily_count(now) == s.daily_count);
     for (unsigned i = 0U; i < s.count; ++i)
         assert(todo_items_phase(s.index[i], now) == (todo_phase_t)s.phase[i]);
@@ -117,14 +119,14 @@ static void test_missing_empty_and_errors(void)
         if (result == RS_NOT_FOUND) continue;
         open_result = (rs_result_t)result;
         assert(!todo_items_init() && !todo_items_ready() && todo_items_count() == 0U);
-        assert(!todo_items_select(42U, &s) && s.count == 0U);
+        assert(!todo_items_select(42U, true, &s) && s.count == 0U);
         assert(todo_items_daily_count(42U) == 0U && s.daily_count == 0U);
     }
     make_payload(0U, 8U);
     payload[9] = 9U;
     assert(todo_items_init() && todo_items_count() == 0U);
     assert(todo_items_font_size() == 9U && todo_items_display_limit() == 8U);
-    assert(!todo_items_select(0U, NULL));
+    assert(!todo_items_select(0U, true, NULL));
     assert(!todo_items_read(0U, NULL));
 }
 
@@ -328,7 +330,7 @@ static void assert_invalid(void)
 {
     todo_selection_t s;
     assert(!todo_items_init() && !todo_items_ready() && todo_items_count() == 0U);
-    assert(!todo_items_select(1U, &s) && s.count == 0U && s.active_count == 0U);
+    assert(!todo_items_select(1U, true, &s) && s.count == 0U && s.active_count == 0U);
 }
 
 static void test_corruption(void)
@@ -478,7 +480,7 @@ static void test_custom_font_configuration(void)
         assert(todo_items_init() && todo_items_ready());
         payload[10] = 2U; assert(!todo_items_init()); payload[10] = 3U;
         put32(payload + 12U, 0U); assert(!todo_items_init()); put32(payload + 12U, 1U);
-        payload[payload_length - 1U] = 0U; assert(!todo_items_init());
+        payload[payload_length - 1U] = 0U; assert(todo_items_init()); /* Web-only name bytes. */
     }
     make_payload(0U, 5U); payload[9] = 9U;
     assert(todo_items_init() && todo_items_font_slot() == 0U && todo_items_font_key() == 0U);
@@ -516,7 +518,7 @@ static void test_extended_typography_configuration(void)
     make_typography_payload(32U, 4U, ""); assert_invalid();
     make_typography_payload(10U, 0U, ""); assert_invalid();
     make_typography_payload(24U, 0U, "SimSun");
-    payload[payload_length - 1U] = 0U; assert_invalid();
+    payload[payload_length - 1U] = 0U; assert(todo_items_init());
     make_typography_payload(24U, 0U, "");
     payload_length--; assert_invalid();
     make_typography_payload(24U, 0U, "");
@@ -586,8 +588,10 @@ static void test_timing_format_and_compatibility(void)
     make_timing_payload(0U, 5U, 12U, 0U, "", 10U, 5U);
     payload[payload_length++] = 0U; assert_invalid();
     make_timing_payload(0U, 5U, 12U, 0U, "SimSun", 10U, 5U);
-    payload[payload_length - 1U] = 0U; assert_invalid();
-    for (unsigned fail = 0U; fail < 4U; ++fail) {
+    payload[payload_length - 1U] = 0U;
+    fail_read = 2; /* Header and timing tail only. The name is covered by package CRC. */
+    assert(todo_items_init() && read_calls == 2U);
+    for (unsigned fail = 0U; fail < 3U; ++fail) {
         make_timing_payload(1U, 5U, 12U, 0U, "SimSun", 10U, 5U);
         set_item(0U, 1U, 0U, 0U, TODO_ITEM_PERMANENT, "item");
         fail_read = (int)fail; assert_invalid();

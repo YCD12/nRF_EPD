@@ -82,7 +82,7 @@ handlers = retry_reset + '\n'.join(function(source, name) for name in (
     'on_connect', 'on_disconnect', 'cmd_init', 'epd_init_checked', 'epd_init_process',
     'epd_connection_process', 'cmd_reset_transfer', 'epd_config_pins_valid',
     'epd_config_validate', 'epd_config_apply', 'cmd_set_pins',
-    'epd_process_next_command', 'epd_todo_font_valid', 'epd_resource_event',
+    'epd_process_next_command', 'epd_todo_font_valid', 'epd_resource_event', 'epd_shutdown_critical_battery',
     # S-1/S-3: 图片模式主循环入口 + 0xA0/0xA1 单槽重发
     'epd_bulk_reply_send', 'crc16_compute', 'send_block_response',
     'send_transfer_status', 'epd_bulk_reply_process',
@@ -161,7 +161,7 @@ refresh_handlers = ('static volatile uint32_t s_display_retry_at;\n' + retry_res
                     '\n'.join(function(source, name) for name in (
     'epd_display_retry_failed',
     'epd_display_retry_scheduled', 'epd_display_retry_waiting',
-    'epd_parse_time_payload', 'epd_display_request', 'epd_display_complete',
+    'epd_parse_time_payload', 'epd_display_request', 'epd_display_complete', 'epd_shutdown_critical_battery',
     'epd_update_display_mode', 'epd_switch_from_clock_mode', 'epd_command_ack',
     'epd_todo_font_valid', 'cmd_set_mode', 'ble_epd_on_timer', 'epd_gui_update',
     'epd_battery_process')))

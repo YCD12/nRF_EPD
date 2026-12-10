@@ -9,6 +9,7 @@ const builder = require('../html/js/resource_builder.js');
 const glyphs = require('../html/js/font_builder.js');
 const sync = require('../html/js/font_sync.js');
 const packer = require('../html/js/ui_tools/resource_pack.js');
+const todo = require('../html/js/todo_calendar.js');
 const fonts = ['wqy9_t_lunar', 'wqy12_t_lunar', 'helvB18_tn'].map(name =>
   new Uint8Array(fs.readFileSync(`html/resources/fonts/u8g2_font_${name}.bin`)));
 const base = packer.create({ fonts }, { builtAt: 1 });
@@ -42,7 +43,7 @@ function fixture({ blank = false, verify = true, offline = false } = {}) {
     disconnect() {}
   }
   const context = { document: { getElementById: node }, Uint8Array, TextEncoder,
-    EPDResourceStore: { ...store, ResourceClient: Client }, EPDResourcePack: packer, EPDFontSync: sync };
+    EPDResourceStore: { ...store, ResourceClient: Client }, EPDResourcePack: packer, EPDFontSync: sync, TodoCalendar: todo };
   context.appVersion = firmwarePolicy.newWebMinVersion;
   context.EpdFirmwarePolicy = firmwarePolicy;
   const calendarChanges=[];
@@ -62,6 +63,21 @@ function fixture({ blank = false, verify = true, offline = false } = {}) {
   }
   return { installed, node, installer, context, uploads, backups, state, bind, archive, calendarChanges };
 }
+
+test('installing a resource bundle with a short reminder stops before the first Flash write', async () => {
+  const f = fixture({ blank: true });
+  const payload = todo.pack({ limit: 5, fontSize: 9, items: [
+    { id: 1, start: 1791187200, end: 1791187259, resident: false, completed: false, text: 'A' },
+  ] });
+  const bytes = builder.wrap(9, payload, 2);
+  const bundle = base.packages.map(item => item.pack.id === 9 ? { ...item, bytes } : item);
+  assert.ok(bundle.some(item => item.bytes === bytes));
+  await f.installer.loadBundle(bundle);
+  f.bind();
+  await f.installer.install();
+  assert.deepEqual(f.uploads, []);
+  assert.match(f.node('externalResourceStatus').textContent, /至少 1 分钟/);
+});
 
 test('resource installs invalidate holiday verification for calendar writes, but not unchanged resources or fonts',async()=>{
   const f=fixture();await f.installer.loadBundle(base.packages);f.bind();await f.installer.install();

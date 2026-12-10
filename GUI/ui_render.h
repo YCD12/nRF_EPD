@@ -63,21 +63,17 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
     uint8_t columns;
     uint8_t rows;
     bool two_lines;
-    if (!ui_resource_text(c, 2, m_todo_ellipsis, sizeof(m_todo_ellipsis)))
-        goto invalid;
+    if (!ui_resource_text(c, 2, m_todo_ellipsis, sizeof(m_todo_ellipsis))) {
+        s_render_valid = false;
+        return;
+    }
     if (font == GUI_FONT_TODO &&
         !GUI_TodoFontMatches(todo_items_font_size(), todo_items_font_key()))
         todo_items_suspend_display();
     gui_set_font(gfx, font);
     GFX_setTextColor(gfx, ui_color(s[UI_TODO_TEXT_COLOR]), ui_color(c->background));
-    if (!todo_items_select(data->timestamp, &selection)) {
-        gui_set_font(gfx, (gui_font_id_t)c->font_primary);
+    if (!todo_items_select(data->timestamp, !data->todo_time_pending, &selection)) {
         s_render_valid = false;
-        if (ui_resource_text(c, 1, message, sizeof(message))) {
-            const char *cursor = message;
-            GFX_setCursor(gfx, c->x, c->y + s[UI_TODO_EMPTY_BASELINE]);
-            DrawTodoText(gfx, &cursor, c->w, true, false, s);
-        }
         return;
     }
     if (!selection.count) {
@@ -315,7 +311,7 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
     case UI_TOKEN_TODO_COUNT:
     case UI_TOKEN_TODO_DAILY: {
         todo_selection_t selection;
-        if (!todo_items_select(data->timestamp, &selection)) {
+        if (!todo_items_select(data->timestamp, !data->todo_time_pending, &selection)) {
             s_render_valid = false;
             out[0] = 0;
             return;
@@ -527,8 +523,8 @@ static void DrawLiteSyncTip(Adafruit_GFX *gfx)
     static const char title[] = "SYNC TIME!";
     static const char url[] = BUILTIN_CALENDAR_SYNC_URL;
     const int16_t width = 260, height = 40;
-    const int16_t x = (gfx->_width - width) / 2;
     const int16_t y = (gfx->_height - height) / 2;
+    const int16_t x = (gfx->_width - width) / 2;
     if (!gui_page_hits(gfx, y, y + height)) return;
 
     gfx->clip_enabled = false;
@@ -565,6 +561,8 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
 #else
     if (data->mode < 1 || data->mode > 5)
         return;
+    const bool todo_mode = data->mode == MODE_TODO || data->mode == MODE_TODO_CALENDAR;
+    const bool sync_tip = todo_mode ? data->todo_time_pending : tm->tm_year + YEAR0 == 2025 && tm->tm_mon == 0;
 #endif
     for (uint8_t i = 0; i < ui_resources_count(); i++) {
         const ui_component_t *c = ui_resource_at(i);
@@ -576,7 +574,8 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
             continue;
 #else
         if (!(c->modes & (1U << (data->mode - 1U))) || (c->flags & UI_FLAG_HIDDEN) ||
-            ((c->flags & UI_FLAG_SYNC_ONLY) && !(tm->tm_year + YEAR0 == 2025 && tm->tm_mon == 0)) ||
+            ((c->flags & UI_FLAG_SYNC_ONLY) && !sync_tip) ||
+            (data->todo_time_pending && c->uses_calendar) ||
             !gui_page_hits(gfx, c->y, c->y + c->h))
             continue;
         if (c->flags & (UI_FLAG_JIEQI_AHEAD | UI_FLAG_JIEQI_TODAY)) {
@@ -632,6 +631,13 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
     }
 #if EPD_IS_LITE
     if (!synced) DrawLiteSyncTip(gfx);
+#elif EPD_FEATURE_TODO
+    if (data->todo_time_pending && gui_page_hits(gfx, gfx->_height - 22, gfx->_height - 5)) {
+        gui_set_font(gfx, GUI_FONT_WQY9);
+        GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
+        GFX_setCursor(gfx, gfx->_width / 2 - 35, gfx->_height - 8);
+        GFX_puts(gfx, "SYNC TIME!");
+    }
 #endif
 #endif
 }
