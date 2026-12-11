@@ -41,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_HEADER = ROOT / 'EPD/service/EPD_service.h'
 DFU_APPLICATION_VERSION_ENV = 'DFU_APPLICATION_VERSION'
 SSD1619_IDENTITY_TAG = b'EPD420ID'
+SSD1619_BW_IDENTITY_TAG = b'EPD420BW'
 UC8179_IDENTITY_TAG = b'EPD750ID'
 APP_IDENTITY_LENGTH = 4
 RESOURCE_ABI = 1
@@ -116,20 +117,32 @@ def resolve_application_version(args: argparse.Namespace | None = None) -> int:
 def application_version_for_binary(args: argparse.Namespace, binary: bytes, *,
                                    lite_panel: str | None = None) -> int:
     if lite_panel == '750':
-        tag, other_tag, panel = UC8179_IDENTITY_TAG, SSD1619_IDENTITY_TAG, '7.5 Lite'
+        tag, panel = UC8179_IDENTITY_TAG, '7.5 Lite'
+    elif lite_panel == '420-bw':
+        tag, panel = SSD1619_BW_IDENTITY_TAG, '4.2 BW'
     else:
-        tag, other_tag, panel = SSD1619_IDENTITY_TAG, UC8179_IDENTITY_TAG, '4.2'
+        tag, panel = SSD1619_IDENTITY_TAG, '4.2'
     offset = binary.find(tag)
+    identity_length = APP_IDENTITY_LENGTH + (tag == SSD1619_BW_IDENTITY_TAG)
     if offset < 0 and lite_panel is None:
+        if SSD1619_BW_IDENTITY_TAG in binary:
+            raise ReleaseError('use the 4.2 BW release target for this application')
         return resolve_application_version(args)
     start = offset + len(tag)
-    if (offset < 0 or start + APP_IDENTITY_LENGTH > len(binary) or
-            binary.find(tag, offset + 1) >= 0 or other_tag in binary):
+    if (offset < 0 or start + identity_length > len(binary) or
+            binary.find(tag, offset + 1) >= 0 or
+            any(other in binary for other in (SSD1619_IDENTITY_TAG, SSD1619_BW_IDENTITY_TAG, UC8179_IDENTITY_TAG)
+                if other != tag)):
         raise ReleaseError(f'{panel} firmware identity is missing or ambiguous; rebuild the matching application')
     reported, protocol, caps_lo, caps_hi = binary[start:start + APP_IDENTITY_LENGTH]
     if lite_panel == '750' and (protocol != 1 or caps_hi >> 6 != 1 or
                                (caps_hi & 1 and caps_lo & 8)):
         raise ReleaseError('firmware identity is not 7.5 Lite (UC8179); rebuild the matching application')
+    if lite_panel in ('420', '420-bw') and (
+            protocol != 1 or caps_hi >> 6 != 1 or not (caps_hi & 1 and caps_lo & 8)):
+        raise ReleaseError(f'firmware identity is not {panel} Lite (SSD1619); rebuild the matching application')
+    if lite_panel == '420-bw' and binary[start + APP_IDENTITY_LENGTH] != 0x04:
+        raise ReleaseError('4.2 BW firmware identity must report panel model 0x04')
     configured = default_application_version()
     if reported != configured:
         raise ReleaseError(f'firmware reports {reported:#x}, APP_VERSION is {configured:#x}; rebuild the application')

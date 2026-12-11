@@ -526,7 +526,7 @@
         image.data[at + 3] = 255;
     } ctx.putImageData(image, 0, 0); return pixels; }
     function drawLiteTodo(canvas, font, items, limit, bitmaps, width = 400, height = 300, large = false, calendarFont = null,
-                          uploadedGlyphs = null, title = 'TODO') {
+                          uploadedGlyphs = null, title = 'TODO', monochrome = false) {
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('浏览器无法绘制 Lite 预览');
         canvas.width = width;
@@ -613,7 +613,7 @@
             let baseline = (large ? 45 : 42) + index * rowHeight;
             const mark = baseline - (large ? 10 : 8);
             const active = item.phase === 'active', expired = item.phase === 'expired';
-            ctx.fillStyle = active ? '#f00' : '#000';
+            ctx.fillStyle = active && !monochrome ? '#f00' : '#000';
             ctx.fillRect(8, mark, markerSize, markerSize);
             if (active || expired || item.phase === 'upcoming') {
                 const border = active ? 2 : 1;

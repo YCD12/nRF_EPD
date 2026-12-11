@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261209c">
+	<link rel="stylesheet" href="css/main.css?v=20261211a">
 </head>
 
 <body class="workspace-shell">
@@ -502,13 +502,13 @@
 		</section>
 		<section id="calendarWorkspace" class="section" data-workspace-panel="calendarWorkspace" aria-labelledby="calendarHeading" tabindex="-1" hidden>
 			<div class="section-heading"><div><p class="section-kicker">04 / CALENDAR</p><h2 id="calendarHeading">日期标注</h2></div><span id="calendarAnnotationCount" class="device-badge">0 / 64</span></div>
-			<p class="section-note">用红点提醒重要日期，或加上简短的文字。先在这里编辑，再保存到设备日历。</p>
+			<p class="section-note">用圆点标记重要日期，也可加上简短的文字。编辑后保存到设备日历。</p>
 			<div class="annotation-workbench">
 				<div class="annotation-editor">
 					<div class="annotation-panel-heading"><h3 id="calendarAnnotationEditorTitle">新增标注</h3><p id="calendarAnnotationEditorNote">同一个日期只保留一条标注，再次添加会更新内容。</p></div>
 					<div class="annotation-form">
 						<div class="field"><label for="calendarAnnotationDate">标注日期</label><input id="calendarAnnotationDate" type="date" min="2000-01-01" max="2099-12-31"></div>
-						<div class="field label-field"><label for="calendarAnnotationLabel">短标签 <span class="label-optional">选填</span></label><input id="calendarAnnotationLabel" type="text" placeholder="留空仅显示红点" aria-describedby="calendarAnnotationLabelHint"><span id="calendarAnnotationLabelHint" class="field-hint" aria-live="polite">中文最多 3 字 · 已用 0 / 9 字节</span></div>
+						<div class="field label-field"><label for="calendarAnnotationLabel">短标签 <span class="label-optional">选填</span></label><input id="calendarAnnotationLabel" type="text" placeholder="留空仅显示圆点" aria-describedby="calendarAnnotationLabelHint"><span id="calendarAnnotationLabelHint" class="field-hint" aria-live="polite">中文最多 3 字 · 已用 0 / 9 字节</span></div>
 						<div class="field"><label for="calendarAnnotationPosition">显示位置</label><select id="calendarAnnotationPosition"><option value="0" selected>日期下方</option><option value="1">右上角（最多 1 字）</option></select></div>
 						<div class="field"><label for="calendarAnnotationFontSize">标签字号</label><select id="calendarAnnotationFontSize"><option value="0" selected>跟随日历</option><option value="9">小号</option><option value="12">大号</option></select></div>
 						<div class="field"><label for="calendarAnnotationColor">文字颜色</label><select id="calendarAnnotationColor" aria-describedby="calendarAnnotationColorHint"><option value="0" selected>黑色</option><option value="1">白色</option><option value="2">红色</option></select><span id="calendarAnnotationColorHint" class="field-hint annotation-color-hint" role="status" aria-live="polite" hidden></span></div>
@@ -520,9 +520,9 @@
 					<div class="annotation-day-card" aria-label="标注位置示意">
 						<div class="annotation-day-meta"><span id="calendarAnnotationPreviewMonth">选择日期</span><span id="calendarAnnotationPreviewWeekday"></span></div>
 						<div class="annotation-day-content"><strong id="calendarAnnotationPreviewDate" class="annotation-day-number">—</strong><div class="annotation-day-caption"><span id="calendarAnnotationPreviewLabel" class="annotation-preview-label" hidden></span><span id="calendarAnnotationPreviewLunar" class="annotation-preview-lunar">农历 / 节日</span></div></div>
-						<span id="calendarAnnotationPreviewDot" class="annotation-preview-dot" aria-label="红点标记"></span>
+						<span id="calendarAnnotationPreviewDot" class="annotation-preview-dot" aria-label="日期标记"></span>
 					</div>
-					<p id="calendarAnnotationPreviewNote" class="annotation-preview-note">标签留空时，只显示红点。</p>
+					<p id="calendarAnnotationPreviewNote" class="annotation-preview-note">标签留空时，只显示圆点。</p>
 					<p class="annotation-preview-caption">此处示意标注位置；实际排版以设备日历为准。</p>
 				</aside>
 			</div>
@@ -536,7 +536,7 @@
 				<table class="anno-table"><caption class="sr-only">已添加的日期标注</caption><thead><tr><th scope="col">日期</th><th scope="col">标注内容</th><th scope="col">显示设置</th><th scope="col">操作</th></tr></thead><tbody id="calendarAnnotationsList"></tbody></table>
 			</div>
 			<details class="help-details annotation-management"><summary>备份与管理</summary><p class="dfu-hint">升级旧设备前，可导出配置和日期标注作为迁移备份。</p><div class="annotation-management-actions"><button data-device-operation type="button" class="secondary" onclick="exportMigrationBundle()">导出迁移备份</button><button data-device-operation type="button" class="danger" data-device-capability="4" onclick="CalendarAnnotations.clearDevice()">清除设备标注</button></div></details>
-			<details class="help-details annotation-rules"><summary>标注显示规则</summary><ul><li>短标签最多 9 个字节，通常可输入 3 个汉字或 9 个英文字母；缺失字模会在保存时由网页生成并写入设备。</li><li>标签显示在日期下方时，会替换该日的节日或农历文字，并显示红点。带有「休／班」标记的日期，红点改到左上角。</li><li>右上角优先显示自定义文字，下方保留节日或农历。同日的「休／班」会隐藏，移除角标后恢复。Full 版空间不足时尝试小号字。标签留空或仍放不下时，显示红点并保留「休／班」。</li><li>当日日期下方为红色背景，请使用白色或黑色标签。红字会与背景重合。</li><li>英文字母使用小号字库。右上角文字与底色相同时会自动加对比底色。</li></ul><p class="dfu-hint">连接新版设备后自动读取标注，收到外置 Flash 写入确认后提示保存成功。</p></details>
+			<details class="help-details annotation-rules"><summary>标注显示规则</summary><ul><li>短标签最多 9 个字节，通常可输入 3 个汉字或 9 个英文字母；缺失字模会在保存时由网页生成并写入设备。</li><li>标签显示在日期下方时，会替换该日的节日或农历文字，并显示圆点。带有「休／班」标记的日期，圆点改到左上角。</li><li>右上角优先显示自定义文字，下方保留节日或农历。同日的「休／班」会隐藏，移除角标后恢复。Full 版空间不足时尝试小号字。标签留空或仍放不下时，显示圆点并保留「休／班」。</li><li>三色屏上的圆点为红色，当日红字可能与红色背景重合。黑白屏上的圆点和红色标签显示为黑色。</li><li>英文字母使用小号字库。右上角文字与底色相同时会自动加对比底色。</li></ul><p class="dfu-hint">连接新版设备后自动读取标注，收到设备的写入确认后提示保存成功。</p></details>
 		</section>
 		<section id="externalResources" class="section" data-workspace-panel="externalResources" aria-labelledby="resourcesHeading" tabindex="-1" hidden>
 			<div class="section-heading"><div><p class="section-kicker">05 / RESOURCES</p><h2 id="resourcesHeading">设备资源</h2></div><span class="device-badge">日历 · 布局 · 字体</span></div>
@@ -745,25 +745,25 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261209c"></script>
-	<script defer src="js/china_holidays.js?v=20261209c"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261209c"></script>
-	<script defer src="js/calendar_sync.js?v=20261209c"></script>
-	<script defer src="js/dithering.js?v=20261209c"></script>
-	<script defer src="js/paint.js?v=20261209c"></script>
-	<script defer src="js/paint_schedule.js?v=20261209c"></script>
-	<script defer src="js/crop.js?v=20261209c"></script>
-	<script defer src="js/rle.js?v=20261209c"></script>
-	<script defer src="js/ble_transfer.js?v=20261209c"></script>
-	<script defer src="js/calendar_annotations.js?v=20261209c"></script>
-	<script defer src="js/resource_store.js?v=20261209c"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261209c"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261209c"></script>
-	<script defer src="js/resource_builder.js?v=20261209c"></script>
-	<script defer src="js/todo_sync.js?v=20261209c"></script>
-	<script defer src="js/todo_calendar.js?v=20261209c"></script>
-	<script defer src="js/console_ui.js?v=20261209c"></script>
-	<script defer src="js/site_statistics.js?v=20261209c"></script>
+	<script defer src="js/main.js?v=20261211a"></script>
+	<script defer src="js/china_holidays.js?v=20261211a"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261211a"></script>
+	<script defer src="js/calendar_sync.js?v=20261211a"></script>
+	<script defer src="js/dithering.js?v=20261211a"></script>
+	<script defer src="js/paint.js?v=20261211a"></script>
+	<script defer src="js/paint_schedule.js?v=20261211a"></script>
+	<script defer src="js/crop.js?v=20261211a"></script>
+	<script defer src="js/rle.js?v=20261211a"></script>
+	<script defer src="js/ble_transfer.js?v=20261211a"></script>
+	<script defer src="js/calendar_annotations.js?v=20261211a"></script>
+	<script defer src="js/resource_store.js?v=20261211a"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261211a"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261211a"></script>
+	<script defer src="js/resource_builder.js?v=20261211a"></script>
+	<script defer src="js/todo_sync.js?v=20261211a"></script>
+	<script defer src="js/todo_calendar.js?v=20261211a"></script>
+	<script defer src="js/console_ui.js?v=20261211a"></script>
+	<script defer src="js/site_statistics.js?v=20261211a"></script>
 </body>
 
 </html>

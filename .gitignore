@@ -2,6 +2,7 @@
 _build/
 _build_lite/
 /_build_lite_420/
+/_build_lite_420_bw/
 
 # Keil 本地编译输出与界面状态（uVision 生成，勿入库）
 /Keil/_build_nRF52/

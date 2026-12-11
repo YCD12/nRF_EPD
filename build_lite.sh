@@ -23,6 +23,11 @@ if [[ "${1:-}" == "--420" ]]; then
   LITE_OUTPUT=_build_lite_420
   WRAPPER=build_lite_420.sh
   shift
+elif [[ "${1:-}" == "--420-bw" ]]; then
+  LITE_PROFILE=lite-420-ssd1619-bw
+  LITE_OUTPUT=_build_lite_420_bw
+  WRAPPER=build_lite_420_bw.sh
+  shift
 fi
 
 ACTION="${1:-build}"

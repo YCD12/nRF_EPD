@@ -52,7 +52,7 @@ class LiteProfileContracts(unittest.TestCase):
 
     def test_profile_source_paths_exist(self):
         # A misspelled exclusion otherwise silently leaves a full module in lite.
-        for profile in ('full', 'lite', 'lite-420-ssd1619'):
+        for profile in ('full', 'lite', 'lite-420-ssd1619', 'lite-420-ssd1619-bw'):
             content = read(ROOT / f'config/profiles/{profile}.mk')
             for relative in re.findall(r'\$\(PROJ_DIR\)/([^\s\\]+\.c)', content):
                 self.assertTrue((ROOT / relative).is_file(), f'{profile}: {relative}')
@@ -115,9 +115,13 @@ class LiteProfileContracts(unittest.TestCase):
             self.assertIn('LITE_OUTPUT=_build_lite', wrapper)
             self.assertIn('LITE_PROFILE=lite-420-ssd1619', wrapper)
             self.assertIn('LITE_OUTPUT=_build_lite_420', wrapper)
+            self.assertIn('LITE_PROFILE=lite-420-ssd1619-bw', wrapper)
+            self.assertIn('LITE_OUTPUT=_build_lite_420_bw', wrapper)
         for suffix in ('sh', 'bat'):
             entry = read(ROOT / f'build_lite_420.{suffix}')
             self.assertIn(f'build_lite.{suffix}" --420', entry)
+            bw_entry = read(ROOT / f'build_lite_420_bw.{suffix}')
+            self.assertIn(f'build_lite.{suffix}" --420-bw', bw_entry)
 
     def test_lite_build_packages_without_using_full_release_targets(self):
         # Exercise the actual Makefile, without compiling, cleaning or flashing.

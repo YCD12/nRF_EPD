@@ -13,6 +13,7 @@ const temporaryName = 'EPD-DFU-12345678';
 const full750 = [0x21, 1, 0xff, 0x10];
 const lite750 = [0x21, 1, 0x03, 0x7e];
 const lite420 = [0x21, 1, 0x1b, 0x7f];
+const lite420BW = [...lite420, 0x04];
 
 function characteristic(number, response, result = () => 1) {
   const target = new EventTarget();
@@ -210,6 +211,8 @@ for (const [tag, packageIdentity, identity] of [
   ['EPD420ID', lite420, full750],
   ['EPD750ID', full750, lite420],
   ['EPD750ID', lite750, full750],
+  ['EPD420ID', lite420, lite420BW],
+  ['EPD420BW', lite420BW, lite420],
 ]) {
   test(`blocks mismatched DFU package ${packageIdentity} for ${identity} before both switch paths`, async () => {
     const f = await fixture({ identity, firmware: packageFile(tag, packageIdentity), confirm: true });
@@ -235,6 +238,15 @@ test('4.2 package matches the 4.2 application and displays its product', async (
   assert.equal(f.window.getDfuPageState().canVerify, true);
 });
 
+test('4.2 BW recognizes the black/white application and updates it', async () => {
+  const f = await fixture({ identity: lite420BW, firmware: packageFile('EPD420BW', lite420BW) });
+  f.picks.push(f.app, f.boot);
+  await f.click('dfuSwitchModeButton');
+  await f.click('dfuStartButton');
+  assert.match(f.element('dfuPrecheck').textContent, /4\.2 寸 SSD1619 Lite 黑白/);
+  assert.deepEqual(f.transfers, ['init', 'firmware']);
+});
+
 test('legacy application identity requires separate confirmation before any switch write', async () => {
   const f = await fixture({ identity: [0x20] });
   f.picks.push(f.app);
@@ -248,6 +260,8 @@ for (const [tag, identity, message] of [
   ['', full750, /缺少产品标识/],
   ['EPD420ID', full750, /产品标识与能力位不一致/],
   ['EPD750IDEPD420ID', full750, /产品标识不完整或重复/],
+  ['EPD420BW', lite420, /产品标识不完整或重复/],
+  ['EPD420BW', [...lite420, 0x02], /产品标识与能力位不一致/],
 ]) {
   test(`rejects an application package with invalid target metadata ${JSON.stringify(tag)}`, async () => {
     const f = await fixture({ firmware: packageFile(tag, identity) });

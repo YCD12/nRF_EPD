@@ -1118,12 +1118,15 @@
       const liteWidth = internal ? this.litePreviewSize()[0] : 0;
       const liteFontMode = internal ? this.litePreviewFontMode() : null;
       const todoCounts = this.supportsTodoCounts();
+      const monochrome = root.deviceIsLite420BW?.() === true;
       const profileChanged = this._liteWorkspaceWidth !== liteWidth || this._timingWorkspace !== timing ||
-        this._liteWorkspaceFontMode !== liteFontMode || this._previewHasTodoCounts !== todoCounts;
+        this._liteWorkspaceFontMode !== liteFontMode || this._previewHasTodoCounts !== todoCounts ||
+        this._monochromePreview !== monochrome;
       this._liteWorkspaceWidth = liteWidth;
       this._timingWorkspace = timing;
       this._liteWorkspaceFontMode = liteFontMode;
       this._previewHasTodoCounts = todoCounts;
+      this._monochromePreview = monochrome;
       const layout = this.element('todoCalendarLayout');
       const split = layout?.querySelector?.('option[value="4"]');
       if (split) split.hidden = split.disabled = internal;
@@ -1317,7 +1320,7 @@
           const glyphs = uploaded ? null : litePersonalGlyphs(litePersonalCodepoints(items.map(item => item.text)));
           root.EPDUIRenderer.drawLiteTodo(canvas, font, items, this.limit, glyphs, ...this.litePreviewSize(),
             fontMode !== 'small', fontMode === 'calendar' ? calendarFont : null, uploaded,
-            counts ? `TODO ${counts.remaining}/${counts.total}` : undefined);
+            counts ? `TODO ${counts.remaining}/${counts.total}` : undefined, this._monochromePreview);
         } else {
           let model = root.ExternalResourceEditor.previewModel();
           if (!model) {

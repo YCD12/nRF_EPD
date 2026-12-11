@@ -161,6 +161,12 @@ run test_gui_render_fixed -DGFX_FIXED_BWR_PANEL=1 -DGFX_FIXED_FONT_DIRECTION_0=1
     GUI/GUI.c GUI/todo_items.c GUI/font_geometry.c tests/stubs/todo_resources_stub.c GUI/Adafruit_GFX.c GUI/u8g2_font.c GUI/Lunar.c GUI/calendar_annotations.c tests/stubs/calendar_resources_stub.c tests/stubs/ui_resources_stub.c \
     EPD/app/epd_clock_refresh.c tests/test_gui_render.c
 run test_uc8179  -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service -Itests/stubs -Itools/test/host/shim EPD/driver/UC8179.c tests/uc8179_command_sequence_test.c
+for variant in bwr bw; do
+    panel_flags=(-DEPD_PROFILE_LITE=1 -DEPD_PROFILE_SSD1619_420=1)
+    if [ "$variant" = bw ]; then panel_flags+=(-DEPD_PROFILE_SSD1619_420_BW=1); fi
+    run "test_ssd1619_$variant" "${panel_flags[@]}" -I. -IEPD/hal -IEPD/board -IEPD/app \
+        -Itests/stubs -Itools/test/host/shim EPD/driver/SSD1619.c EPD/driver/epd_models.c tests/test_ssd1619.c
+done
 run test_features_full -IEPD/app -IEPD/service tests/test_features.c
 run test_features_lite -DEPD_PROFILE_LITE=1 -IEPD/app -IEPD/service tests/test_features.c
 run test_rle -I. EPD/service/epd_rle.c tests/test_rle.c

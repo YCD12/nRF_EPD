@@ -403,6 +403,10 @@ canvas.text-placement-mode { border: 2px dashed var(--primary-color) !important;
 .annotation-preview[data-position=corner] .annotation-preview-label { position: absolute; top: 38%; right: 16px; }
 .annotation-preview[data-position=corner][data-color=white] .annotation-preview-label { padding: 1px 2px; background: #111; }
 .annotation-preview[data-position=corner][data-color=red][data-today=true] .annotation-preview-label { padding: 1px 2px; background: #fff; }
+.annotation-preview[data-monochrome=true][data-today=true] .annotation-day-content,
+.annotation-preview[data-monochrome=true] .annotation-preview-dot { background: #111; }
+.annotation-preview[data-monochrome=true][data-color=red] .annotation-preview-label { color: #111; }
+.annotation-preview[data-monochrome=true][data-today=true]:is([data-color=red], [data-color=black]) .annotation-preview-label { padding: 1px 2px; background: #fff; }
 .annotation-color-hint { padding: 7px 9px; border: 1px solid var(--warning-color); border-radius: 6px; background: var(--warning-bg); color: var(--warning-color); }
 .annotation-preview-note { margin: 12px 0 5px; color: var(--text-color); font-size: 12px; overflow-wrap: anywhere; }
 .annotation-preview-caption { margin: 0; color: var(--muted-color); font-size: 11px; }

@@ -29,8 +29,10 @@ ifeq ($(wildcard $(PROFILE_FILE)),)
 $(error unknown PROFILE '$(PROFILE)': $(PROFILE_FILE) does not exist)
 endif
 include $(PROFILE_FILE)
+LITE_420_PROFILES := lite-420-ssd1619 lite-420-ssd1619-bw
+LITE_PROFILES := lite $(LITE_420_PROFILES)
 # Lite variants cannot use the Full release/programming entry points.
-ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
+ifneq ($(filter $(LITE_PROFILES),$(PROFILE)),)
 LITE_UNSUPPORTED_GOALS := $(filter merge_full ota flash flash_full,$(MAKECMDGOALS))
 ifneq ($(strip $(LITE_UNSUPPORTED_GOALS)),)
 $(error PROFILE=$(PROFILE) does not support release/programming targets: $(LITE_UNSUPPORTED_GOALS); use the matching build_lite wrapper)
@@ -413,7 +415,7 @@ nrf52811_xxaa: flash_budget irq_handlers
 # Verify the ELF before generating either image, including on direct or
 # parallel builds. An incremental check does not force image regeneration.
 $(APPLICATION_PREFIX).hex $(APPLICATION_PREFIX).bin: | irq_handlers
-ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
+ifneq ($(filter $(LITE_PROFILES),$(PROFILE)),)
 .PHONY: lite_symbols
 nrf52811_xxaa: lite_symbols
 lite_symbols: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
@@ -437,7 +439,7 @@ KEIL_BOOTLOADER_HEX := $(PROJ_DIR)/Keil/_build_DFU52/bl_nrf52811_xxaa_s112.hex
 GCC_BOOTLOADER_HEX := $(PROJ_DIR)/output/bootloader-8k/bl_nrf52811_xxaa_s112_8k.hex
 TOOLS_BOOTLOADER_HEX := $(TOOLS_DIR)/bootloader/bl_nrf52811_xxaa_s112_8k.hex
 FIRMWARE_PREFIX := $(OUTPUT_DIRECTORY)/nrf52811_xxaa
-ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
+ifneq ($(filter $(LITE_PROFILES),$(PROFILE)),)
 ifeq ($(OS),Windows_NT)
 NRFUTIL ?= $(or $(wildcard tools/windows_tools/nrfutil.exe),nrfutil)
 MERGEHEX ?= $(or $(wildcard tools/windows_tools/mergehex.exe),mergehex)
@@ -467,14 +469,14 @@ firmware: host_test nrf52811_xxaa
 	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) size
 	@$(MAKE) -f Makefile.nRF52_linux --no-print-directory PROFILE=$(PROFILE) memory
 
-ifneq ($(filter lite lite-420-ssd1619,$(PROFILE)),)
+ifneq ($(filter $(LITE_PROFILES),$(PROFILE)),)
 ifeq ($(DEBUG_LAYOUT),0)
 LITE_DFU_PYTHON ?= $(BUILD_PYTHON)
 .PHONY: build_lite_release release_lite
 build_lite_release: firmware
 release_lite: nrf52811_xxaa
-ifeq ($(PROFILE),lite-420-ssd1619)
-LITE_DFU_ARGS = tools/dfu_420.py --release-dir "$(OUTPUT_DIRECTORY)"
+ifneq ($(filter $(LITE_420_PROFILES),$(PROFILE)),)
+LITE_DFU_ARGS = tools/dfu_420.py --release-dir "$(OUTPUT_DIRECTORY)" $(if $(filter lite-420-ssd1619-bw,$(PROFILE)),--bw)
 .PHONY: build_420 release_420
 build_420: build_lite_release
 release_420: release_lite

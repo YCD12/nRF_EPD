@@ -15,6 +15,11 @@ if /I "%~1"=="--420" (
     set "LITE_OUTPUT=_build_lite_420"
     set "WRAPPER=build_lite_420.bat"
     shift
+) else if /I "%~1"=="--420-bw" (
+    set "LITE_PROFILE=lite-420-ssd1619-bw"
+    set "LITE_OUTPUT=_build_lite_420_bw"
+    set "WRAPPER=build_lite_420_bw.bat"
+    shift
 )
 
 set "ACTION=%~1"

@@ -16,6 +16,7 @@ typedef struct {
 } frame_t;
 
 static frame_t actual, expected, unmarked;
+static bool monochrome;
 static bool has_date = true, synced = true, show_annotation, downloaded_calendar, native_annotation;
 static uint8_t annotation_position;
 static uint8_t annotation_color = CALENDAR_ANNOTATION_COLOR_BLACK;
@@ -89,9 +90,10 @@ static void capture(void *context, uint8_t *black, uint8_t *red,
                     uint16_t x, uint16_t y, uint16_t width, uint16_t height)
 {
     frame_t *frame = context;
-    assert(x == 0 && width == WIDTH && red && y == frame->rows && y + height <= HEIGHT);
+    assert(x == 0 && width == WIDTH && (red != NULL) == !monochrome &&
+           y == frame->rows && y + height <= HEIGHT);
     memcpy(frame->black[y], black, height * STRIDE);
-    memcpy(frame->red[y], red, height * STRIDE);
+    if (red) memcpy(frame->red[y], red, height * STRIDE);
     frame->rows += height;
 }
 
@@ -144,7 +146,7 @@ static void render(unsigned year, unsigned month, unsigned day, unsigned week_st
 {
     tm_t date = {.tm_year = year, .tm_mon = month, .tm_mday = day};
     gui_data_t data = {
-        .mode = MODE_CALENDAR, .color = 2, .width = WIDTH, .height = HEIGHT,
+        .mode = MODE_CALENDAR, .color = monochrome ? 1 : 2, .width = WIDTH, .height = HEIGHT,
         .timestamp = transformTimeStruct(&date), .week_start = week_start,
         .voltage_mv = 3200, .ssid = "EPD-042",
     };
@@ -206,7 +208,9 @@ static uint8_t *todo_record(unsigned index)
 
 static void render_todo(uint32_t now)
 {
-    gui_data_t data = {.mode = MODE_TODO, .color = 2, .width = WIDTH, .height = HEIGHT, .timestamp = now};
+    gui_data_t data = {
+        .mode = MODE_TODO, .color = monochrome ? 1 : 2, .width = WIDTH, .height = HEIGHT, .timestamp = now,
+    };
     actual.rows = 0;
     DrawGUI(&data, capture, &actual);
     assert(GUI_RenderValid() && actual.rows == HEIGHT);
@@ -318,6 +322,11 @@ static void test_todo_font(void)
     assert_todo_title("TODO 8/8");
     assert(count_ink(actual.black, 8, 35, 16, 43) == 64);
     assert(ink(actual.red, 8, 68) && ink(actual.red, 9, 69) && !ink(actual.red, 10, 70));
+    monochrome = true;
+    render_todo(210);
+    assert(ink(actual.black, 8, 68) && ink(actual.black, 9, 69) && !ink(actual.black, 10, 70));
+    monochrome = false;
+    render_todo(210);
     for (unsigned index = 0; index < 7; ++index) {
         unsigned top = 32U + index * 33U;
         assert(count_ink(actual.black, 22, top, 38, top + 16) == 256);
@@ -397,6 +406,15 @@ static void test_uploaded_todo_font(void)
 
 int main(void)
 {
+    render_date_text_reference(157, 170);
+    monochrome = true;
+    render(2026, 8, 15, 0);
+    assert(ink(actual.black, 341, 156) && !ink(actual.black, 340, 156));
+    for (unsigned y = 144; y < 157; ++y)
+        for (unsigned x = 351; x < 370; ++x)
+            assert(ink(actual.black, x, y) != ink(expected.black, x, y));
+    monochrome = false;
+
     render(2026, 8, 15, 0);
     assert(annotation_lookups < 185); /* Cull dates well outside the current page. */
     render_expected_frame();

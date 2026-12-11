@@ -532,6 +532,19 @@ class DfuReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, 'missing or ambiguous'):
                     release.application_version_for_binary(args, payload, lite_panel='420')
 
+    def test_420_bw_release_requires_bw_tag_and_panel_id(self):
+        version = DEFAULT_APPLICATION_VERSION
+        args = argparse.Namespace(application_version=version)
+        caps = bytes((version, 1, 0x1B, 0x7F))
+        bwr = b'EPD420ID' + caps
+        bw = b'EPD420BW' + caps + b'\x04'
+        self.assertEqual(release.application_version_for_binary(args, bw, lite_panel='420-bw'), version)
+        for wrong in (bwr, bw + bwr, bw[:-1], bw[:-1] + b'\x02'):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(release.ReleaseError, 'identity'):
+                release.application_version_for_binary(args, wrong, lite_panel='420-bw')
+        with self.assertRaisesRegex(release.ReleaseError, 'identity'):
+            release.application_version_for_binary(args, bw, lite_panel='420')
+
     def test_750_lite_requires_matching_product_and_dfu_version(self):
         version = DEFAULT_APPLICATION_VERSION
         args = argparse.Namespace(application_version=version)

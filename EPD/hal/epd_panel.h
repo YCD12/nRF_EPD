@@ -31,6 +31,7 @@ typedef enum {
 /* 型号 ID：对外/持久化/网页协议共享，不要修改已有编号 */
 typedef enum {
     EPD_SSD1619_420_BWR = 2,
+    EPD_SSD1619_420_BW = 4,
     EPD_UC8179_750_BWR = 7, /* 7.5 寸 800x480 黑白红（UC8179） */
 } epd_model_id_t;
 

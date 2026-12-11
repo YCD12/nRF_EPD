@@ -89,6 +89,19 @@ test('4.2 Lite allows only fullscreen TODO and internal personal records', () =>
   assert.equal(f.run('devicePacketSupported([0x27,2,5,1,1])'), false);
 });
 
+test('4.2 BW keeps the Lite 4.2 capabilities and applies the reported black/white model', () => {
+  const f = fixture();
+  f.identity([0x21, 1, 0x1b, 0x7f, 0x04]);
+  assert.equal(f.element('firmwareProfile').innerText, 'Lite · 4.2 寸 SSD1619 黑白');
+  assert.equal(f.run('deviceIsLite420() && deviceIsLite420BW()'), true);
+  assert.equal(f.run('deviceModeSupported(5) && deviceUsesLitePersonal(4)'), true);
+  f.element('epddriver').options = [{value: '02'}, {value: '04'}];
+  assert.equal(f.run('applyDriverCodeFromConfig([0, 0, 0, 0, 0, 0, 0, 0xff])'), true);
+  assert.equal(f.element('epddriver').value, '04');
+  f.identity([0x21, 1, 0x1b, 0x7f]);
+  assert.equal(f.run('deviceIsLite420BW()'), false);
+});
+
 test('Lite negotiates timed TODO without changing either panel identity', async () => {
   for (const [identity, compact] of [[[0x21, 1, 3, 0x7e], false], [[0x21, 1, 0x1b, 0x7f], true]]) {
     const f = fixture();

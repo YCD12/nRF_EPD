@@ -25,6 +25,7 @@
     { namePrefix: 'NRF_EPD' }
   ];
   const PROFILE_420 = '4.2 寸 SSD1619 Lite';
+  const PROFILE_420_BW = '4.2 寸 SSD1619 Lite 黑白';
   const PRODUCT_LITE = 1;
   const LITE_PERSONAL_TODO = (1 << 8) | (1 << 3);
 
@@ -230,29 +231,29 @@
     const product = capabilities >>> 14;
     if (product === 0) return '7.5 寸 UC8179 Full';
     if (product !== PRODUCT_LITE) return null;
-    return (capabilities & LITE_PERSONAL_TODO) === LITE_PERSONAL_TODO
-      ? PROFILE_420 : '7.5 寸 UC8179 Lite';
+    if ((capabilities & LITE_PERSONAL_TODO) !== LITE_PERSONAL_TODO) return '7.5 寸 UC8179 Lite';
+    return identity.byteLength >= 5 && identity.getUint8(4) === 0x04 ? PROFILE_420_BW : PROFILE_420;
   }
 
   function readPackageProfile(image) {
     // These ASCII tags precede the actual BLE identity in the signed BIN.
     const contents = new TextDecoder('latin1').decode(image.imageData);
-    const tag420 = 'EPD420ID';
-    const tag750 = 'EPD750ID';
-    const position420 = contents.indexOf(tag420);
-    const position750 = contents.indexOf(tag750);
-    if (position420 < 0 && position750 < 0) {
+    const tags = ['EPD420ID', 'EPD420BW', 'EPD750ID'].filter(tag => contents.includes(tag));
+    if (!tags.length) {
       throw new Error('应用镜像缺少产品标识，请选用当前工程重新构建的 OTA 包');
     }
-    const tag = position420 >= 0 ? tag420 : tag750;
-    const position = Math.max(position420, position750);
+    const [tag] = tags;
+    const position = contents.indexOf(tag);
     const offset = position + tag.length;
-    if ((position420 >= 0 && position750 >= 0) || contents.includes(tag, position + 1) ||
-        offset + 4 > image.imageData.byteLength) {
+    const identityLength = tag === 'EPD420BW' ? 5 : 4;
+    if (tags.length > 1 || contents.includes(tag, position + 1) ||
+        offset + identityLength > image.imageData.byteLength) {
       throw new Error('固件包的产品标识不完整或重复');
     }
-    const profile = applicationProfile(new DataView(image.imageData, offset, 4));
-    if (!profile || (profile === PROFILE_420) !== (tag === tag420)) {
+    const profile = applicationProfile(new DataView(image.imageData, offset, identityLength));
+    const profileMatches = tag === 'EPD420BW' ? profile === PROFILE_420_BW :
+      (profile === PROFILE_420) === (tag === 'EPD420ID');
+    if (!profile || !profileMatches) {
       throw new Error('固件包的产品标识与能力位不一致');
     }
     return profile;

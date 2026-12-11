@@ -24,6 +24,7 @@ const CalendarAnnotations = {
   _editingDate: null,
   _labelComposing: false,
   _compactPreview: false,
+  _monochromePreview: false,
 
   crc32(bytes) {
     let crc = 0xffffffff;
@@ -183,9 +184,10 @@ const CalendarAnnotations = {
     return this.formatDate(date.getFullYear(), date.getMonth() + 1, date.getDate());
   },
 
-  setCompactPreview(compact) {
-    if (compact === this._compactPreview) return;
+  setCompactPreview(compact, monochrome = false) {
+    if (compact === this._compactPreview && monochrome === this._monochromePreview) return;
     this._compactPreview = compact;
+    this._monochromePreview = monochrome;
     const font = document.getElementById('calendarAnnotationFontSize');
     if (font) font.disabled = compact;
     this.updatePreview();
@@ -209,13 +211,14 @@ const CalendarAnnotations = {
     const previewFont = this._compactPreview
       ? (/[^\x00-\x7f]/.test(text) ? this.FONT_LARGE : this.FONT_SMALL)
       : (hasLetters ? this.FONT_SMALL : font);
-    const onRedBackground = isToday && position === this.POS_BELOW;
-    const colorConflict = Boolean(text) && onRedBackground && color === this.COLOR_RED;
+    const onTodayBackground = isToday && position === this.POS_BELOW;
+    const colorConflict = !this._monochromePreview && Boolean(text) && onTodayBackground && color === this.COLOR_RED;
     const setText = (id, value) => {
       const element = document.getElementById(id);
       if (element) element.textContent = value;
     };
     preview.setAttribute('data-position', position === this.POS_CORNER ? 'corner' : 'below');
+    preview.setAttribute('data-monochrome', String(this._monochromePreview));
     preview.setAttribute('data-color', color === this.COLOR_WHITE ? 'white' : color === this.COLOR_RED ? 'red' : 'black');
     preview.setAttribute('data-font', previewFont === this.FONT_SMALL ? 'small' : previewFont === this.FONT_LARGE ? 'large' : 'follow');
     preview.setAttribute('data-today', String(isToday));
@@ -244,9 +247,9 @@ const CalendarAnnotations = {
     if (this._compactPreview) note += ' Lite 的中文标注使用大字号。';
     else if (hasLetters) note += ' 含英文字母时，设备使用小字号显示。';
     if (colorConflict) note += ' 当日红字会与红色背景重合，请改用白色或黑色。';
-    if (text && position === this.POS_BELOW && color === this.COLOR_WHITE && !onRedBackground)
+    if (text && position === this.POS_BELOW && color === this.COLOR_WHITE && !onTodayBackground)
       note += ' 白字在浅色背景上可能不易辨认。';
-    setText('calendarAnnotationPreviewNote', note);
+    setText('calendarAnnotationPreviewNote', this._monochromePreview ? note.replaceAll('红点', '黑点') : note);
     if (this._compactPreview) {
       this._resourcePreviewToken = (this._resourcePreviewToken || 0) + 1;
     } else {

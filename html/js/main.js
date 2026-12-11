@@ -122,6 +122,7 @@ let displayToken = 0;
 let lastDeviceConfig = null;
 let deviceCapabilities = 0;
 let deviceCapabilitiesKnown = false;
+let deviceModelId = null;
 let deviceTimeStatus = null;
 let legacyConfigDirty = false;
 let configReadWaiter = null;
@@ -358,6 +359,7 @@ function applyDeviceIdentity(data) {
   appVersion = data.getUint8(0);
   deviceCapabilitiesKnown = data.byteLength >= 4;
   deviceCapabilities = deviceCapabilitiesKnown ? data.getUint16(2, true) : 0;
+  deviceModelId = data.byteLength >= 5 ? data.getUint8(4) : null;
   liteTimedTodoSupported = false;
   liteTodo16px = false;
   liteTodoCalendarFont = false;
@@ -370,7 +372,7 @@ function applyDeviceIdentity(data) {
 
 function deviceProfileLabel() {
   if (!(deviceCapabilitiesKnown || deviceCapabilities)) return '旧版固件（类型未上报）';
-  if (deviceIsLite420()) return 'Lite · 4.2 寸 SSD1619';
+  if (deviceIsLite420()) return deviceIsLite420BW() ? 'Lite · 4.2 寸 SSD1619 黑白' : 'Lite · 4.2 寸 SSD1619';
   return ['Full 完整版', 'Lite 精简版', '未知产品类型', '类型 3'][deviceCapabilities >>> 14];
 }
 
@@ -398,6 +400,10 @@ function deviceIsLite420() {
   // The original identity bits distinguish panel families for existing DFU clients.
   return deviceCapabilitiesKnown && (deviceCapabilities >>> 14) === 1 &&
     (deviceCapabilities & 0x108) === 0x108;
+}
+
+function deviceIsLite420BW() {
+  return deviceIsLite420() && deviceModelId === 0x04;
 }
 
 function deviceUsesLiteTodo16px() {
@@ -1003,6 +1009,7 @@ function resetVariables() {
   appVersion = null;
   deviceCapabilities = 0;
   deviceCapabilitiesKnown = false;
+  deviceModelId = null;
   deviceTimeStatus = null;
   lastDeviceConfig = null;
   legacyConfigDirty = false;
@@ -1692,7 +1699,7 @@ function updateButtonStatus(forceDisabled = false) {
   for (const button of document.querySelectorAll('[data-device-capability]'))
     button.disabled = !!status || !deviceSupports(Number(button.dataset.deviceCapability));
   if (window.TodoCalendar?.controls) window.TodoCalendar.controls(forceDisabled);
-  window.CalendarAnnotations?.setCompactPreview?.(connected && deviceUsesLitePersonal(4));
+  window.CalendarAnnotations?.setCompactPreview?.(connected && deviceUsesLitePersonal(4), connected && deviceIsLite420BW());
   updateModeButtons(!!status);
   updateFirmwareVersionDisplay(appVersion);
   const lite = gattServer?.connected && (deviceCapabilities >>> 14) === 1;
@@ -2989,7 +2996,8 @@ function applyDriverCodeFromConfig(config) {
   if (!config || config.length < 8) return false;
   const epddriver = document.getElementById('epddriver');
   if (!epddriver) return false;
-  const driverCode = bytes2hex(Uint8Array.from([config[7]]));
+  const model = config[7] === 0xff && deviceIsLite420BW() ? deviceModelId : config[7];
+  const driverCode = bytes2hex(Uint8Array.of(model));
   const options = epddriver.options || [];
   const supported = Array.prototype.some.call(options, option => option && option.value === driverCode);
   if (!supported) {

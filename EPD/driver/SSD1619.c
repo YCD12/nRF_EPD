@@ -69,7 +69,8 @@ static int8_t read_temperature(const epd_model_t *epd)
 
 static void refresh(const epd_model_t *epd)
 {
-    EPD_Write(SSD_DISPLAY_CTRL, 0x80, 0x00);
+    /* BWR inverts red RAM. BW bypasses red RAM for the full refresh. */
+    EPD_Write(SSD_DISPLAY_CTRL, epd->color == EPD_COLOR_BW ? 0x40 : 0x80, 0x00);
     activate(0xf7);
     if (!wait_ready(30000U)) return;
     set_window(0, 0, epd->width, epd->height);
@@ -97,7 +98,7 @@ static void write_image(const epd_model_t *epd, uint8_t *black, uint8_t *red,
         x + width > epd->width || y + height > epd->height || EPD_BusyAbortRequested()) return;
     set_window(x, y, width, height);
     write_plane(SSD_BLACK, black, width / 8U, height);
-    if (EPD_BusyAbortRequested()) return;
+    if (epd->color == EPD_COLOR_BW || EPD_BusyAbortRequested()) return;
     set_cursor(x, y);
     write_plane(SSD_RED, red, width / 8U, height);
 }
@@ -110,9 +111,11 @@ static void clear(const epd_model_t *epd, bool update)
 
 static void write_ram(const epd_model_t *epd, uint8_t cfg, uint8_t *data, uint8_t len)
 {
+    bool black = (cfg & 0x0fU) == 0x0fU;
+    if (!black && epd->color == EPD_COLOR_BW) return;
     if ((cfg >> 4) == 0U) {
         set_window(0, 0, epd->width, epd->height);
-        EPD_WriteCmd((cfg & 0x0fU) == 0x0fU ? SSD_BLACK : SSD_RED);
+        EPD_WriteCmd(black ? SSD_BLACK : SSD_RED);
     }
     EPD_WriteData(data, len);
 }
@@ -136,3 +139,4 @@ static const epd_driver_t ssd1619 = {
 };
 
 const epd_model_t epd_ssd1619_420_bwr = {EPD_SSD1619_420_BWR, EPD_COLOR_BWR, &ssd1619, 400, 300};
+const epd_model_t epd_ssd1619_420_bw = {EPD_SSD1619_420_BW, EPD_COLOR_BW, &ssd1619, 400, 300};

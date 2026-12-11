@@ -947,13 +947,15 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
     ble_uuid_t ble_uuid = {0};
     ble_uuid128_t base_uuid = BLE_UUID_EPD_SVC_BASE;
     ble_add_char_params_t add_char_params;
-    /* The tag stays in the signed application image. Only the four identity
-     * bytes are exposed via BLE: [APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI]. */
+    /* The tag stays in the signed application image. BLE exposes the version,
+     * protocol and capability bits, plus the model ID for the 4.2 BW variant. */
     static const struct {
         uint8_t tag[8];
         uint8_t app_version[EPD_VERSION_CHAR_LEN];
     } identity __attribute__((used)) = {
-#if defined(EPD_PROFILE_SSD1619_420)
+#if defined(EPD_PROFILE_SSD1619_420_BW)
+        .tag = "EPD420BW",
+#elif defined(EPD_PROFILE_SSD1619_420)
         .tag = "EPD420ID",
 #else
         .tag = "EPD750ID",
@@ -963,6 +965,9 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
             (uint8_t)EPD_FW_PROTO_GEN,
             (uint8_t)EPD_CAPABILITY_LO,
             (uint8_t)EPD_CAPABILITY_HI,
+#if defined(EPD_PROFILE_SSD1619_420_BW)
+            EPD_SSD1619_420_BW,
+#endif
         },
     };
     /* Compile-time guard: profile capability bits must match the negotiated
@@ -998,7 +1003,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
 
     VERIFY_SUCCESS(characteristic_add(p_epd->service_handle, &add_char_params, &p_epd->char_handles));
 
-    // 添加应用版本特性(只读)：4 B [APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI]
+    // 添加应用版本特性（只读）
     memset(&add_char_params, 0, sizeof(add_char_params));
     add_char_params.uuid = BLE_UUID_APP_VER;
     add_char_params.uuid_type = ble_uuid.type;

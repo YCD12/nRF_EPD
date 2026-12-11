@@ -80,8 +80,12 @@
 /* ------------------------------------------------------------------------- */
 #define EPD_FW_PROTO_GEN 1U
 
-/* 版本特征 0x0003 的固定长度：[APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI]. */
+/* 版本特征 0x0003：[APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI]；黑白 4.2 版末尾追加型号 ID。 */
+#if defined(EPD_PROFILE_SSD1619_420_BW)
+#define EPD_VERSION_CHAR_LEN 5U
+#else
 #define EPD_VERSION_CHAR_LEN 4U
+#endif
 
 #define EPD_CAP_CALENDAR           (1U << 0)
 #define EPD_CAP_IMAGE              (1U << 1)

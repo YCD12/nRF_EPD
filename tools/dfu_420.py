@@ -17,12 +17,14 @@ def main():
     outputs = parser.add_mutually_exclusive_group(required=True)
     outputs.add_argument('--output', type=Path, help='application-only OTA ZIP path')
     outputs.add_argument('--release-dir', type=Path, help='directory for full HEX and OTA ZIP')
+    parser.add_argument('--bw', action='store_true', help='package the black/white panel variant')
     parser.add_argument('--nrfutil', default='nrfutil')
     parser.add_argument('--mergehex', default='mergehex')
     parser.add_argument('--key', type=Path, default=release.ROOT / 'tools/priv.pem')
     parser.add_argument('--application-version', type=release.parse_u32,
                         help='if specified, must match the compiled APP_VERSION')
     args = parser.parse_args()
+    lite_panel = '420-bw' if args.bw else '420'
     legacy = release.ROOT / 'tools/bootloader/bl_nrf52811_xxaa_s112.hex'
     softdevice = (release.ROOT / 'SDK/17.1.0_ddde560/components/softdevice'
                   / 's112/hex/s112_nrf52_7.3.0_softdevice.hex')
@@ -33,17 +35,17 @@ def main():
         production = release.ROOT / 'tools/bootloader/bl_nrf52811_xxaa_s112_8k.hex'
         if args.release_dir:
             args.output = args.release_dir
-            args.name = 'nrf52811_xxaa-ssd1619-420'
+            args.name = f'nrf52811_xxaa-ssd1619-{lite_panel}'
             args.bootloader = production
             args.bootloader_config = release.ROOT / 'SDK/17.1.0_ddde560/dfu/sdk_config.h'
             args.softdevice = softdevice
             args.resources_dir = None
-            result = release.build_release(args, lite_panel='420')
+            result = release.build_release(args, lite_panel=lite_panel)
             for kind in ('full_hex', 'package'):
                 print(args.output.resolve() / result[kind]['path'])
             return
         binary = release.application_binary(args.application)
-        application_version = release.application_version_for_binary(args, binary, lite_panel='420')
+        application_version = release.application_version_for_binary(args, binary, lite_panel=lite_panel)
         release.audit_softdevice(softdevice)
         release.require_inside('application', release.intel_hex_ranges(args.application),
                                release.APP_START, release.APP_END)
