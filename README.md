@@ -1,17 +1,8 @@
 # nRF_EPD
 
-面向 `nRF52811` 电子价签与墨水屏设备的开源项目，重点适配盒马 / 阿里系 `nRF52811` 价签，并围绕当前工程提供完整的固件、网页控制台、DFU 和调试工具链。
+面向盒马 / 阿里系 `nRF52811` 电子价签的开源墨水屏项目，基于 [tsl0922/EPD-nRF5](https://github.com/tsl0922/EPD-nRF5)。当前可构建 7.5 寸 UC8179 Full、7.5 寸 UC8179 Lite 和 4.2 寸 SSD1619 Lite，三个配置共用 Web Bluetooth 控制台和 Nordic Secure DFU 升级页。
 
-项目基于 [tsl0922/EPD-nRF5](https://github.com/tsl0922/EPD-nRF5) 持续扩展，当前仓库已经包含：
-
-- MCU 固件
-- Secure DFU Bootloader 工程
-- Web Bluetooth 控制台
-- 独立 Nordic Secure DFU 升级页
-- Windows GUI 模拟器
-- Keil 编译体积分析辅助工具
-- Nordic SDK 17.1.0
-- 设备资料、协议说明和开发文档
+从 [屏幕与驱动型号对照表](#屏幕与驱动型号对照表) 选定固件后，可在 [GitHub Releases](https://github.com/YCD12/nRF_EPD/releases) 查找对应产物，或按 [Full / Lite 构建入口](#full--lite-构建入口) 自行编译。
 
 ## 目录
 
@@ -50,7 +41,10 @@ nRF_EPD/
 ├─ EPD/        墨水屏分层代码（hal/driver/board/storage/app/service，见架构文档）
 ├─ GUI/        日历、时钟、字体和界面绘制逻辑
 ├─ html/       Web Bluetooth 控制台与独立 DFU 页面
-├─ Keil/       应用固件工程、DFU Bootloader 工程、分析输出
+├─ Keil/       应用工程和 DFU 工程文件
+├─ config/     GCC 固件构建配置
+├─ resources/  默认资源与界面布局
+├─ tests/      固件主机测试与网页回归测试
 ├─ SDK/        Nordic nRF5 SDK 17.1.0
 ├─ tools/      OTA 打包、SoftDevice 中转、密钥与工具
 ├─ docs/       设备资料、开发说明、协议说明、数据手册
@@ -63,106 +57,48 @@ nRF_EPD/
 
 ## 发布亮点
 
-如果你是第一次看到这个仓库，可以把它理解成一套围绕电子价签开发的“发布可用工具箱”：
-
-- 固件侧已经集成 BLE 控制、图像传输、时钟/日历界面、低电量保护与 Buttonless DFU
-- 网页主控台提供蓝牙控制与独立固件升级入口
-- 工程侧同时保留了应用固件工程和独立 DFU Bootloader 工程，方便完整交付
-- 调试侧提供 `emulator.exe`，可以在 Windows 本地快速预览 GUI 效果
-- 构建侧提供 `keil5_disp_size_bar.exe`，便于在 Keil 编译后快速观察程序体积占用
+- 两款 Lite 重新上电默认进入日历。校时前显示内置历法首月和校时提示，连接网页校时后显示实际月份并高亮当天。
+- 三款固件均支持日期标注和离线定时待办。Full 支持待办与日历分屏，两款 Lite 提供全屏待办。
+- Full 和 Lite 均可在网页调整蓝牙广播间隔及空闲断开时长。传图会按块选择原始数据或 RLE 压缩。
 
 ## 版本发布与下载
 
-如果你是使用者而不是开发者，建议优先从 Releases 获取现成产物：
+在 [GitHub Releases](https://github.com/YCD12/nRF_EPD/releases) 按屏幕尺寸、驱动 IC 和 Full / Lite 配置选择固件。三种文件的用途如下。
 
-- 发布页：https://github.com/YCD12/nRF_EPD/releases
-- 源码主页：https://github.com/YCD12/nRF_EPD
+| 文件 | 用途 |
+| --- | --- |
+| `nrf52811_xxaa.hex` | 用于 SWD 写入应用。设备需已有匹配的 SoftDevice。启用 Bootloader 的设备还需写入相应 DFU 设置。 |
+| `*-full.hex` | 用于 SWD 首刷或全量恢复，包含 S112 7.3.0、配套 Bootloader、应用和 DFU 设置。 |
+| `*-ota.zip` | 通过网页固件升级页更新应用。需匹配设备的屏型、Full / Lite 配置和 Bootloader 签名。 |
 
-发布产物建议关注这几类：
-
-- `application.hex`
-  适合已经完成 SoftDevice / Bootloader 基础环境的设备，仅更新应用固件
-- `ota.zip`
-  可在 `html/dfu.html` 或 Nordic Secure DFU 工具中使用
-- `full.hex`
-  适合产线、首刷或全量恢复场景，通常包含 SoftDevice、Bootloader、Application、settings
-- `bootloader.hex`
-  用于独立烧录或替换 DFU Bootloader
-
-如果你准备自己维护发布版本，推荐在 Release 说明里明确写清：
-
-- 适用硬件型号
-- 屏幕尺寸和驱动 IC
-- 是否包含 SoftDevice
-- 是否包含 Bootloader
-- 推荐刷机方式：直刷 / OTA / 全量恢复
-
-一个常见的发布包组合可以是：
-
-- `nrf_epd_app.hex`
-- `nrf_epd_ota.zip`
-- `nrf_epd_full.hex`
-- `release-notes.md`
+Full 首刷后，可在网页的「设备资源」工作区安装日历、UI 布局和字体。两款 Lite 的默认日历、固定布局和基础字库随固件提供。
 
 ## 功能概览
 
 ### 1. MCU 固件
 
-- 基于 Nordic BLE 外设模式广播，设备名为 `NRF_EPD`
-- 内置 `EPD` 自定义 BLE 服务，支持控制命令、状态通知和图像传输
-- 支持图片、日历、时钟、时钟+日历、待办事项+日历及全屏待办模式
-- 当前完整协议固件 `APP_VERSION = 0x21` 支持全屏待办和独立待办字体，字号 `9/12/16/20/24/32`，可加粗、斜体及组合：网页设置触发/截止、提前显示与过期保留时间、常驻/完成状态及显示数量，触发后红框、截止后删除线，支持排队补位、缺字生成和备份；模式 `4/5` 共用事项和调度，详见 [待办工作区说明](docs/todo-calendar.md)
-- 支持运行时设置屏幕驱动和引脚映射
-- 支持多种电子纸控制器与不同尺寸屏幕组合
-- 支持 `Buttonless DFU`，可从应用固件无按键切入 Bootloader
-- 支持看门狗、RTT 日志、BLE 参数协商
-- 支持电池电压采样、低电量页和临界关机保护
+- 三款固件均支持黑白红图片、月历、日期标注、节假日与调休、农历与节气同步、定时待办、低电量保护和 Buttonless DFU。
+- Full 另有全屏时钟、时钟 + 日历、待办 + 日历，支持时钟局刷和外置 Flash 资源管理。待办可保存 32 项，可配置字体、字号、粗体、斜体和屏上显示条数。
+- 两款 Lite 均使用全刷。全屏待办最多保存 8 项，事项保存在内部 Flash，断开蓝牙后继续定时显示。4.2 寸 Lite 可上传网页生成的待办字模。
+- 三款固件的待办均支持常驻、提前显示、触发、截止后删除线和保留期结束后隐藏。三款均可显示未完成项数与清单总数。操作与容量限制见 [待办工作区说明](docs/todo-calendar.md)。
 
-### 1.1 Secure DFU Bootloader 工程
+### 1.1 Secure DFU Bootloader
 
-- 独立工程文件：`Keil/DFU-nRF52.uvprojx`
-- 基于 Nordic Secure DFU Bootloader
-- 对应源码入口位于 `Bootloader/main.c`，GCC 构建入口为 `make -f Bootloader/Makefile`
-- 项目验签和布局定制集中在 `Bootloader/`，`SDK/` 保持仓库版本（仅有 2 处
-  ARM Compiler 6 内联汇编兼容补丁，见下方 Keil 应用 Target 说明）；应用的内部 FDS/fstorage 开关由项目编译参数提供，详见 [SDK 目录恢复说明](docs/sdk-cleanup-20261009.md)
-- 用于构建可与应用固件配套使用的 BLE DFU Bootloader
-- 与 `tools/bootloader/bl_nrf52811_xxaa_s112_8k.hex`、OTA 打包脚本及保留的网页 DFU 实现相互配合
+完整 HEX 和签名 OTA 打包使用仓库中的 [配套 8 KiB 布局 Bootloader HEX](tools/bootloader/bl_nrf52811_xxaa_s112_8k.hex)。独立工程 `Keil/DFU-nRF52.uvprojx` 所引用的 `Bootloader/` 源码目录当前缺失，重编该工程需要先恢复对应源码。详见 [Bootloader 源码复核](docs/current-code-review-20261010.md)。
 
 ### 2. 图片传输
 
-- 当前网页支持 `0x21` 及以上固件，统一使用完整新版协议；更旧固件优先使用旧版网页
-- 支持 `WRITE_BLOCK + CRC16` 分块校验传输
-- 支持断点续传、丢块补发、状态查询
-- 支持黑白层和彩色层分层发送
-- 适合移动端和浏览器场景下更稳定地传图
+- 网页按黑白层和彩色层传输图像，每块使用 `WRITE_BLOCK + CRC16` 校验，支持查询进度、补发和断点续传。
+- 设备通告 RLE 能力后，网页按当前 MTU 和压缩结果自适应分块，每块独立选择 RLE 或原始字节。设备直接将各层写入屏幕 RAM。
 
 ### 3. Web 控制台
 
-主页入口：`html/index.html`
+主页面为 [html/index.html](html/index.html)。连接后读取设备的固件版本、电压和能力，按固件配置开放图片、校时、显示模式、日历、标注、待办及资源入口。
 
-连接后在主页面直接操作设备；外置 Flash 分区资源也在主页面更新。
-
-新网页读取设备固件版本后，低于 `0x21` 时优先推荐“使用旧版网页”，也可取消；“升级设备”显示“开发中”并暂时禁用。选择旧版直接进入 `legacy/index.html`，不主动断开蓝牙，离开页面时由浏览器释放连接；进入旧版页后需重新连接设备。`0x21` 及以上统一按完整新版协议和能力处理。
-
-新版网页的协议兼容门槛是 `html/js/main.js` 中的 `NEW_WEB_MIN_FIRMWARE_VERSION = 0x21`，由 `EpdFirmwarePolicy` 共用。调试阶段的 MCU 固件统一使用 `EPD/service/EPD_service.h` 的 `APP_VERSION = 0x21`，网页按设备实际报告的能力启用各项功能。开发模式的原始十六进制命令仍按输入字节发送。
-
-旧版网页及全部运行依赖（JS、CSS、图标）完整保存在 `html/legacy/`，不引用新版网页资源或外部统计脚本。`D:\Code\html_back` 仅作为本机同步来源，不需要提交或部署。部署整个 `html` 目录（含 `legacy`）即可；`legacy` 本身也可作为独立静态目录运行。
-
-项目内旧版页另有连接兼容修复：先监听再开启通知，按消息内容读取配置和设备信息，初始化失败时回到未连接状态。后续同步旧网页后，可运行 `node --test tests/test_legacy_connection_flow.cjs` 验证连接与重连流程。
-
-需要升级旧固件时，可从新版主控台的兼容提示进入统一升级页。
-
-- 蓝牙连接、重连、设备过滤、日志查看
-- 屏幕驱动选择与引脚配置下发
-- 日历、时钟、待办事项+日历及全屏待办模式切换
-- 连接后自动读取固件版本、时间、MTU、电池电压
-- 图片上传、抖动处理、旋转、镜像、翻转、裁剪
-- 图片效果保留原始底图，抖动强度与对比度可反复调整；撤销、刷新恢复参数，文字、画笔与课表保持可编辑
-- 旧版缓存可能仅有处理后的点阵；若调节效果不再变化，重新导入一次原图即可
-- 手绘、文字工具、课表生成；独立待办工作区提供定时清单、全屏预览和字体选择
-- 图片工作台不再提供重复待办入口，旧待办草稿保留，可在待办工作区手动导入
-- 支持多种画布尺寸、双色 / 三色 / 四色 / 六色模式
-- 六色模式目前用于预览和数组导出，当前固件不支持六色传图
+- 新版网页最低支持 `0x21`，当前源码的 MCU `APP_VERSION` 也是 `0x21`。网页按设备上报的能力启用功能，因此同为 `0x21` 的 Full 和 Lite 会显示各自支持的操作。
+- 低于 `0x21` 时，兼容提示提供「使用旧版网页」「升级设备」和取消。选择旧版后在 `legacy/index.html` 重新连接。持有匹配的签名 OTA 包时，可选择「升级设备」进入独立 DFU 页。
+- 图片工作台支持裁剪、旋转、镜像、抖动、手绘、文字和课表。当前三款固件可接收黑白和黑白红图片，四色、六色用于网页预览及导出。
+- 在「待办事项」工作区添加、预览和保存清单。旧待办草稿可以手动导入。Full 的日历、布局和字库可在「设备资源」工作区生成、发送、备份和导出。
 
 ### 4. 独立 DFU 页
 
@@ -182,148 +118,62 @@ nRF_EPD/
 
 ## 支持设备
 
-当前 README 以 `nRF52811` 工程为准，当前支持定位为：
-
-- `nrf52811`
-
-- 盒马 / 阿里 `nRF52811`
-
-当前建议按以下状态理解：
-
-- 已支持：`nRF52811`
-- 主线验证中：`nRF52811 + 7.5寸 UC8179 三色屏`
-- 预留适配项：网页工具里保留的其他屏幕尺寸、颜色模式和驱动选项
-
-如果后续重新扩展到其他 MCU 或历史驱动板，建议单独在文档中拆分“历史适配”章节，避免和当前主线工程混淆。
+当前固件面向盒马 / 阿里系 `nRF52811` 电子价签。选包时先核对面板驱动 IC，再确认分辨率、引脚映射和 Full / Lite 配置。
 
 ## 屏幕与驱动型号对照表
 
-### 已支持 / 主线验证中
-
-根据当前固件主线代码：
-
-- 默认配置来自 `EPD_BOARD_DEFAULT_CONFIG`（`EPD/board/epd_board.h`）
-- 默认 `model_id = 0x07`
-- 当前底层驱动 IC 枚举仅包含 `UC8179`（`EPD/driver/`）
-- 当前模型表仅包含 `7.5 寸黑白红三色屏（UC8179）`（`EPD/driver/epd_models.c`）
-
-因此，当前主线工程应以这组配置为准：
-
-| 项目 | 当前主线值 |
-| --- | --- |
-| MCU | `nRF52811` |
-| 默认模型 ID | `0x07` |
-| 默认驱动 IC | `UC8179` |
-| 主线屏幕规格 | `7.5 寸` |
-| 主线颜色类型 | 黑白红三色 |
-| 主线分辨率 | `800x480` |
-| 说明 | 当前固件主线和时钟/局刷逻辑围绕该配置维护 |
-
-建议按状态理解：
-
-- 已支持：`nRF52811` 平台
-- 主线验证中：`UC8179 / 7.5寸 / 800x480 / 三色`
-- 预留适配项：网页端下拉框中保留的其他尺寸与驱动组合
-
-### 预留适配项（网页工具内置预置）
-
-下面这张表按当前 `html/index.html` 里的驱动选择器整理，表示网页工具内置的屏幕/驱动预置项。
-
-注意：
-
-- 这些选项首先是网页端的图像处理和尺寸预置入口
-- 不应直接理解为“当前 nRF52811 固件主线已经完整验证这些组合”
-- 如果固件侧没有对应模型/驱动实现，仅切换网页选项并不能自动获得完整支持
-
-| 驱动值 | 屏幕规格 | 颜色 | 驱动 IC | 画布尺寸 |
+| 固件配置 | 面板 | 型号 ID | 显示模式 | 资源存储 |
 | --- | --- | --- | --- | --- |
-| `01` | 4.2 寸 | 黑白 | `UC8176` | `400x300` |
-| `03` | 4.2 寸 | 三色 | `UC8176` | `400x300` |
-| `04` | 4.2 寸 | 黑白 | `SSD1619` | `400x300` |
-| `02` | 4.2 寸 | 三色 | `SSD1619` | `400x300` |
-| `05` | 4.2 寸 | 四色 | `JD79668` | `400x300` |
-| `06` | 7.5 寸 | 黑白 | `UC8179` | `800x480` |
-| `07` | 7.5 寸 | 三色 | `UC8179` | `800x480` |
-| `0c` | 7.5 寸 | 四色 | `JD79668` | `800x480` |
-| `08` | 7.5 寸低分 | 黑白 | `UC8159` | `640x384` |
-| `09` | 7.5 寸低分 | 三色 | `UC8159` | `640x384` |
-| `0a` | 7.5 寸 HD | 黑白 | `SSD1677` | `880x528` |
-| `0b` | 7.5 寸 HD | 三色 | `SSD1677` | `880x528` |
+| Full | 7.5 寸 UC8179，800×480，黑白红 | `0x07` | 图片、日历、时钟、时钟 + 日历、待办 + 日历、全屏待办，支持时钟局刷 | 外置 Flash 保存 UI、字库、日历和用户数据 |
+| Lite | 7.5 寸 UC8179，800×480，黑白红 | `0x07` | 图片、日历、全屏待办，全刷 | 固定布局及基础资源内置，用户数据存内部 Flash |
+| Lite 4.2 | 4.2 寸 SSD1619，400×300，黑白红 | `0x02` | 图片、日历、全屏待办，全刷 | 固定布局及基础资源内置，用户数据存内部 Flash，可上传待办字模 |
 
-补充说明：
-
-- 网页端画布尺寸与驱动选择会联动，建议先选驱动，再确认传图尺寸
-- 同尺寸屏幕不代表驱动 IC 一定相同，接错驱动类型会导致刷新异常或显示错乱
-- 当前 `nRF52811` 主线建议优先按 `UC8179 / 7.5寸 / 800x480 / 三色` 这一组合理解和使用
-- 真实硬件适配除了尺寸和驱动 IC，还需要确认引脚映射、唤醒脚和 LED 配置
+网页选择器还列出其他画布和驱动预设。实际可用的硬件组合由上表所列固件决定。4.2 寸的标注容量、字模和 OTA 说明见 [4.2 寸 SSD1619 Lite](docs/lite-420-ssd1619.md)。
 
 ## 快速开始
 
-如果你是第一次接手这个项目，推荐按下面顺序上手：
+1. 按屏型和配置选择 `*-full.hex` 或 `*-ota.zip`。首次安装或更新 Bootloader 时，通过 SWD 写入完整 HEX。设备已安装匹配的 Bootloader 时，可用签名 OTA ZIP 更新应用。
+2. 用支持 Web Bluetooth 的浏览器通过 HTTPS 或 `http://localhost` 打开控制台，连接 `NRF_EPD` 设备并校时。若页面提示使用旧版网页，可在旧版页重新连接。
+3. Full 首次使用日历、时钟或待办前，在「设备资源」安装默认资源。Lite 连接校时后即可使用内置日历。
+4. 在控制台发送图片、切换模式，或先保存待办清单再启用待办布局。编译入口和输出路径见 [固件编译与刷机](#固件编译与刷机)。
 
-1. 先读 [docs/develop.md](docs/develop.md) 了解整体开发方式。
-2. 用 Keil 打开 `Keil/EPD-nRF52.uvprojx`，先编译应用固件。
-3. 如需完整 OTA 链路，再打开 `Keil/DFU-nRF52.uvprojx` 了解 Bootloader 工程。
-4. 需要看界面时，用 `Makefile.win32` 编译 `emulator.exe`。
-5. 需要日常控制设备时，打开 `html/index.html` 对应网页。
-6. 需要 OTA 时，在新版主控台打开固件升级页，选择设备匹配的已签名 ZIP。
-7. 需要查命令和通知格式时，查看 [docs/ble-protocol.md](docs/ble-protocol.md)。
+### 日历、标注与待办
 
-### 网页同步农历与节气
+- 「农历与节气」提供 2026–2032 年的网页数据，也可导入 JSON。Full 将所选年份合并到外置日历资源。Lite 的内置历法覆盖 2026–2029 年，可在内部 Flash 保存一份最多 16 个连续年份的覆盖表。 导入数据需包含 `year_min`、`year_max`、`lunar_month_days`、`solar_new_year` 和 `jieqi_year_bits`，并带上起始年份前一年的农历计算数据。
+- 「节假日与调休」用于获取、预览并同步中国年度休班表。「日期标注」可保存自定义短标签，每条最多 9 个 UTF-8 字节。三款固件的右上角自定义角标均显示一个字符，成功显示时占用「休／班」位置并在左上方加红点。下方位置的标签会替换当天的节日或农历文字。详见 [节假日同步](docs/china-holidays-web.md)。
+- 待办事项使用校准后的设备时间离线调度。Lite 断电再上电会进入日历，校时后可重新启用全屏待办。普通复位恢复已保存的模式，待办模式在校时前先显示常驻项和校时提示。详见 [待办工作区](docs/todo-calendar.md)。
 
-连接设备后，在「农历与节气」选择起始年和结束年，再点击「同步农历与节气」。7.5 寸 UC8179 Full 和 Lite、4.2 寸 SSD1619 Lite 共用这一入口。网页可选 2026–2032 年，也可导入 JSON，文件需包含 `year_min`、`year_max`、`lunar_month_days`、`solar_new_year` 和 `jieqi_year_bits`。计算表需携带起始年的前一年数据，用于计算春节前的农历日期。[香港天文台公历与农历对照表](https://www.weather.gov.hk/en/gts/time/conversion.htm)
+### 广播间隔与空闲断开
 
-两个 Lite 目标当前固件版本为 `0x21`，网页通过设备能力识别含历法同步的构建。Lite 内部 Flash 保存一份覆盖表，最多 16 个连续年份（123 B 载荷）。同步全部 2026–2032 年需 60 B 载荷。再次同步会替换覆盖表，内置的 2026–2029 年仍可作为后备。Full 使用 16 KiB 外置日历分区，更新所选年份并保留已有年份。若两段年份之间有空缺，网页从所载入的数据补齐中间年份。「休 / 班」标记使用「节假日与调休」入口。
+在「设备连接」调整广播间隔，然后点击「保存广播设置」。Full 默认为 `250 ms`，每轮广播 `120 秒` 后继续广播。Lite 默认为 `1000 ms`。保存的间隔在下一次开始广播时生效。
 
-### 空闲断开设置
-
-连接支持此设置的 Full 或 Lite 后，在「设备连接」的「空闲断开」选择常用时长、自定义 1–65,535 秒，或「一直连接」，再点击「保存连接设置」。Full 默认一直连接，Lite 默认空闲 120 秒后断开。空闲从设备业务结束后计算。保存成功后对当前连接生效，重启后保留。
+「空闲断开」可选 `1–65535 秒` 或「一直连接」。Full 默认一直连接，Lite 默认空闲 `120 秒` 后断开。设备完成传输、Flash 写入及待发通知后开始计算空闲时间。点击「保存连接设置」后设置对当前连接生效，并在重启后保留。
 
 ## 固件编译与刷机
 
 Full / Lite 共用 56 KiB 应用区（`0x19000–0x27000`）和 8 KiB 内置应用数据区域（`0x27000–0x29000`），均停用 SDK FDS。Full 的配置、日期标注、待办及字体使用外置 Flash。Lite 的配置、时间锚点、广播设置、年度节假日和历法覆盖表使用内部 Flash，出厂历法、固定布局和字库随应用编译。需要更新修复后的 Bootloader 时，通过 SWD 安装配套完整 HEX。应用 OTA 仅更新应用。布局背景见 [8 KiB 保留区说明](docs/internal-flash-8k-20261008.md)，Lite 范围与验收状态见 [实施计划](docs/lite-implementation-plan-20261111.md) 和 [最新进度](docs/lite-p1-progress-20261111.md)。
 
-当前待办日期刷新修正、验证结果及 Bootloader 源码目录缺失问题见 [2026-10-10 代码复核](docs/current-code-review-20261010.md)。
-
 ### Full / Lite 构建入口
 
-4.2 寸 SSD1619 三色屏使用独立的 GCC 目标 `lite-420-ssd1619`；与 7.5 寸共用控制台。编译、内置存储限制及旧设备 OTA 验收见 [4.2 寸 Lite](docs/lite-420-ssd1619.md)。
+在仓库根目录按目标表执行命令。
 
-7.5 寸和 4.2 寸 Lite 均支持[全屏定时待办](docs/todo-calendar.md#lite)。已保存的事项可在蓝牙断开后按时显示和隐藏。
+| 固件 | Windows | Bash | GCC 输出目录 |
+| --- | --- | --- | --- |
+| 7.5 寸 UC8179 Full | `.\build.bat build` | `bash build.sh build` | `_build/` |
+| 7.5 寸 UC8179 Lite | `.\build_lite.bat build` | `bash build_lite.sh build` | `_build_lite/` |
+| 4.2 寸 SSD1619 Lite | `.\build_lite_420.bat build` | `bash build_lite_420.sh build` | `_build_lite_420/` |
 
-两个 Lite 版本断电后重新上电默认进入日历。没有可用日期时，显示内置历法的首月和网页校时提示，校时后切到实际月份并高亮当天。普通复位恢复已保存的模式。日历和待办共用校时提示层，校时后自动消失。
+Full 的 `build` 执行主机测试、编译、合并完整 HEX 并生成外置 Flash 资源包。需要签名 OTA ZIP 时用 `build.bat ota` 或 `bash build.sh ota`。开发时可用 `incremental` 增量编译。
 
-三版日历的右上角标注均显示一个字，占用「班／休」的位置，并在左上角显示红点。7.5 寸 Lite 在内部 Flash 为日期标注和字模共保留 260 字节。
+两款 Lite 的 `build` 执行主机测试、编译及打包。`compile` 跳过主机测试并打包，`test` 只跑主机测试，`clean` 清理对应配置的构建产物。这些动作只在本机生成文件。
 
-两种固件共用源码，通过独立脚本选择 profile，无需切换分支或手工改宏。在项目根目录的 PowerShell 中运行：
+| 配置 | 完整 HEX 与 OTA ZIP 的文件名前缀（默认 DFU 版本） |
+| --- | --- |
+| Full | `nrf52811_xxaa-v0x21` |
+| 7.5 寸 Lite | `nrf52811_xxaa-uc8179-750-lite-v0x21` |
+| 4.2 寸 Lite | `nrf52811_xxaa-ssd1619-420-v0x21` |
 
-Full（产品类型 0）和 Lite（1）均保持常驻可发现，可通过网页调整广播间隔。Full 默认 250 毫秒，每轮广播 120 秒到期后续播。Lite 默认 1000 毫秒。按需唤醒仅为产品类型 3 开放网页入口，当前没有类型 3 固件构建。已有 Lite 按需配置在新固件启动时恢复常驻。
-
-```powershell
-# Full：清理、主机测试、编译、外置资源打包及生成合并完整 HEX
-.\build.bat build
-
-# 7.5 寸 Lite：主机测试、编译、完整 HEX 及 OTA 打包
-.\build_lite.bat build
-
-# 两个 Lite 版本也可跳过主机测试，直接编译并打包
-.\build_lite.bat compile
-.\build_lite_420.bat compile
-```
-
-| 项目 | Full | Lite |
-| --- | --- | --- |
-| profile | `config/profiles/full.mk` | `config/profiles/lite.mk` |
-| GCC 输出目录 | `_build/` | `_build_lite/` |
-| 应用文件 | `nrf52811_xxaa.hex` / `.bin` / `.map` | `nrf52811_xxaa.hex` / `.bin` / `.map` |
-| 其他产物 | 合并完整 HEX、外置 Flash 资源包 | 带版本号的完整 HEX 和应用 OTA ZIP |
-| Keil 独立工程 | `Keil/EPD-nRF52.uvprojx` | `Keil/EPD-nRF52-lite.uvprojx` |
-
-日常增量编译使用 `build.bat incremental` 或 `build_lite.bat build`；需要清理时分别运行 `build.bat clean` / `build_lite.bat clean`，然后重新编译。仅运行主机测试使用 `build.bat test` 或 `build_lite.bat test`。以上编译 / 测试命令不会自动烧录。
-
-7.5 寸 Lite 产物位于 `_build_lite/`，文件名为 `nrf52811_xxaa-uc8179-750-lite-v0x21-full.hex`（SWD）和 `nrf52811_xxaa-uc8179-750-lite-v0x21-ota.zip`（蓝牙）。4.2 寸 Lite 产物位于 `_build_lite_420/`。两版在打包时核对镜像中的屏型和 `APP_VERSION`，并把同一个版本写入文件名、DFU 设置和 OTA 包。打包需使用与配套 Bootloader 公钥匹配的签名私钥 `tools/priv.pem`。
-
-Linux / macOS / Bash 环境下使用 `./build.sh build` 或 `./build_lite.sh build`，对应的 `clean` / `test` 动作相同。`build.bat` / `build.sh` 是 Full 入口，Lite 使用独立脚本；两者输出目录互相隔离。当前已验证 GCC 双 profile 构建；Lite Keil 工程已通过生成及配置一致性检查，尚待实际编译验收。
+完整 HEX 以 `-full.hex` 结尾，应用 OTA 包以 `-ota.zip` 结尾。签名打包需要与配套 Bootloader 公钥匹配的私钥、Legacy `nrfutil` 和 `mergehex`。Windows 脚本会优先探测随仓库提供的工具，Linux/macOS 需要能在 `PATH` 中找到对应工具。构建设置位于 [config/profiles](config/profiles)。
 
 ### 方式一：Keil 编译（推荐）
 
@@ -336,33 +186,18 @@ Linux / macOS / Bash 环境下使用 `./build.sh build` 或 `./build_lite.sh bui
 工程文件：
 
 - `Keil/EPD-nRF52.uvprojx`：Full 应用固件（**单 Target** `nRF52811_xxAA`）
-- `Keil/EPD-nRF52-lite.uvprojx`：Lite 应用固件（**单 Target** `nRF52811_xxAA_lite`），输出至 `Keil/_build_nRF52/lite/`，不运行 Full 的打包后处理
-- `Keil/flash_softdevice.uvprojx`：SoftDevice 中转/烧录（**单 Target** `flash_softdevice`，
-  可选；没有该工程时用 `build.bat flash_softdevice` 刷写）
-- `Keil/DFU-nRF52.uvprojx`：Secure DFU Bootloader
-
-当前常用 Target：
-
-- `Keil/EPD-nRF52.uvprojx` → `nRF52811_xxAA`：应用固件
-- `Keil/flash_softdevice.uvprojx` → `flash_softdevice`：安全中转并烧录 SoftDevice
-
-> **为什么拆成两个工程文件？** 之前两个 Target 放在同一个 `.uvprojx` 里，旧 Keil
-> 会话保存工程时会把两个 Target 的文件列表合并回写，导致应用 Target 重复编译
-> `nrf_sdh*/startup`（L6235E、`_1.o`）并误用 `app_error_handler_keil.c`。
-> 现在应用工程只有一个 Target，双击打开后直接 Build/Rebuild 即可。
+- `Keil/EPD-nRF52-lite.uvprojx`：7.5 寸 Lite 应用工程（**单 Target** `nRF52811_xxAA_lite`），输出至 `Keil/_build_nRF52/lite/`。4.2 寸 Lite 使用独立的 GCC 构建脚本。
+- `Keil/DFU-nRF52.uvprojx`：独立 Bootloader 工程文件，重编需要恢复 `Bootloader/` 源码。
 
 Keil 工程配套说明：
 
 - `build.bat` 默认编译应用并生成完整 HEX；正式发布 OTA 前必须显式指定新旧 DFU 版本，避免开发构建重复产生同版本升级包
 - 同时会自动调用 `keil5_disp_size_bar.exe`，辅助查看当前构建结果的 Flash / RAM 占用
-- `Keil/DFU-nRF52.uvprojx` 用于单独编译 BLE Secure DFU Bootloader，适合需要完整升级链路的场景
 - `nRF52811_xxAA` Target 已与 GCC 发布配置对齐：关闭 RTT/日志/SystemView 与
   `DEVELOP_IN_NRF52840`，并移除 `nrfx_gpiote.c`。`USE_SYSVIEW` 会让空闲循环跳过低功耗
   休眠，不要用于发布固件；需要 RTT/SystemView 分析时请临时恢复该 Target 的宏与源文件组，
   或使用 GCC `DEBUG_LAYOUT=1`。
-- `nRF52811_xxAA` 使用 **ARM Compiler 6.11 + LTO** 编译：Code 52,704 B、
-  RO-data 1,400 B、RW-data 112 B（合计 54,216 B，56 KiB 应用区剩余约 3.1 KiB），
-  0 errors / 0 warnings。配套文件：
+- `nRF52811_xxAA` 使用 **ARM Compiler 6.11 + LTO**，应用区为 56 KiB。配套文件如下。
   - `Keil/EPD-nRF52-ac6.sct`：显式放置 BLE/SDH observer section 的 scatter 文件；
   - `Keil/ac6_gnu_symbols.c`：把 SDK 需要的 `__start_*`/`__stop_*` 等 GNU 符号
     别名到链接器 `Image$$<region>$$Base/Limit`，保证 section 迭代边界精确。
@@ -378,42 +213,15 @@ Keil 工程配套说明：
     `DFU_APPLICATION_VERSION` 覆盖，文件名会同步变化
   - 该步骤使用仓库自带的 `tools/windows_tools/nrfutil.exe` 与
     `mergehex.exe`，并需要系统 `PATH` 中有 Python（仓库其他构建/OTA 脚本同样需要）。
-- `Keil/flash_softdevice.uvprojx` 是独立单 Target 工程（ARM Compiler 5）：
-  只链接一个占位镜像，然后在 After Make 中由
-  `tools/stage-softdevice-nrf52.bat` 把官方 SoftDevice HEX 复制到
-  `Keil/_build_softdevice_nRF52/`，用于后续 Download；不参与应用镜像链接。
-- **请不要把 `flash_softdevice` Target 再合并回 `EPD-nRF52.uvprojx`**；两个
-  工程分开可以避免 uVision 合并 Target 文件列表导致的应用编译失败。
 - `SDK/17.1.0_ddde560/components/libraries/svc/nrf_svci.h` 与
   `.../util/app_error_handler_gcc.c` 各有一处内联汇编改用 `%c` 修饰符，
-  以兼容 ARM Compiler 6 的内联汇编语法；GCC 构建产物大小不变（55,916 B）。
+  以兼容 ARM Compiler 6 的内联汇编语法。
 - GCC 应用启动文件要求六个中断处理函数使用强定义，允许 SDK 驱动参与 LTO。发布构建
   会在链接后自动运行 `tools/check_irq_handlers.py`，核对中断符号、实际向量表和主循环。
 
-推荐刷机流程（保留 `Keil/flash_softdevice.uvprojx` 时）：
+使用 Keil 安装 Full 时，先 Build 生成完整 HEX，再用 SWD 烧录该文件。单独烧录 SoftDevice 时可运行 `build.bat flash_softdevice`，它从 SDK 读取 S112 7.3.0 HEX。
 
-1. 全片擦除目标板。
-2. 用 Keil 打开 `Keil/flash_softdevice.uvprojx`。
-3. 执行一次 `Build`（会生成占位镜像并把官方 SoftDevice HEX 复制到
-   `Keil/_build_softdevice_nRF52/s112_nrf52_7.3.hex`）。
-4. 执行 `Download`，刷入 `s112_nrf52_7.3.0` SoftDevice。
-5. 关闭该工程，打开 `Keil/EPD-nRF52.uvprojx`，直接 `Build` 并 `Download`
-   应用固件。
-
-> 如果已删除 `Keil/flash_softdevice.uvprojx`，SoftDevice 改用
-> `build.bat flash_softdevice` 刷写，应用工程仍可正常双击 Build。
-
-注意事项：
-
-- 当前仓库的安全流程会把 SoftDevice 中转到 `Keil/_build_softdevice_nRF52/`，避免误删 SDK 原始文件。
-- 如果 SoftDevice 中转失败，请检查
-  `SDK/17.1.0_ddde560/components/softdevice/s112/hex/s112_nrf52_7.3.0_softdevice.hex`
-  是否存在。
-- 如果 Keil Build 输出出现 `object file renamed ... _1.o` 或
-  `app_error_handler_keil.c` 被 ARM Compiler 6 编译，说明打开了旧的两 Target
-  工程或旧 Keil 会话把合并结构写回了 `EPD-nRF52.uvprojx`。请关闭 Keil（不保存
-  工程），用 `make_final_single_target_projects.py` 重新生成工程文件后重开。
-- 这部分背景可参考 [docs/flash_softdevice_safe_refactor_summary.md](docs/flash_softdevice_safe_refactor_summary.md)。
+如果 Keil 提示重复对象文件（如 `_1.o`）或在应用工程中调入旧版 `app_error_handler_keil.c`，请检查打开的是仓库当前的单 Target 工程。旧版 SoftDevice 中转工程的背景见 [SoftDevice 安全刷写说明](docs/flash_softdevice_safe_refactor_summary.md)。
 
 ### 方式二：命令行 GCC 编译
 
@@ -447,14 +255,13 @@ Windows 下 `build.bat build` 会先清理，再执行完整测试和编译；�
 说明：
 
 - 默认编译目标是 `nrf52811_xxaa`
-- `flash` 会烧录应用固件
+- `flash` 烧录应用固件和对应的 DFU 设置
 - `flash_softdevice` 会烧录 `s112_nrf52_7.3.0` SoftDevice
-- `erase` 会执行全片擦除
-- 如果你主要使用 Keil，仍然建议优先走 `Keil/flash_softdevice.uvprojx` 的安全中转流程
+- `flash_full` 全片擦除后写入配套完整 HEX，`erase` 只执行全片擦除
 
 ### 方式三：生成 DFU/OTA 包
 
-工具脚本：`tools/dfu_release.py`，或其封装 `tools/make-ota-nrf52.bat`
+以下版本覆盖示例适用于 Full。打包工具为 `tools/dfu_release.py`，也可使用 `tools/make-ota-nrf52.bat`。
 
 Nordic DFU 的应用版本默认取 `EPD/service/EPD_service.h` 的 `APP_VERSION`
 （当前 `0x21`），必须大于/等于设备 bootloader 中保存的版本；否则 bootloader 会以
@@ -479,7 +286,7 @@ Keil After Make 也读取该环境变量。
 
 - 私钥：`tools/priv.pem`
 - 当前 8 KiB 保留区 Bootloader：`tools/bootloader/bl_nrf52811_xxaa_s112_8k.hex`
-- `nrfutil`、`mergehex`：`tools/bin/`
+- Windows 打包工具由脚本在 `tools/windows_tools/` 等位置探测。非 Windows 环境从 `PATH` 调用。
 
 `build.bat` 的默认动作会生成完整 HEX；需要 OTA 包时显式运行 `build.bat ota`。
 Keil 应用工程 `EPD-nRF52.uvprojx` 的 Build/Rebuild 也会通过 After Make 自动生成
@@ -495,7 +302,7 @@ Keil 应用工程 Build（After Make 会自动生成 `_build/nrf52811_xxaa-v<版
 
 ### 方式四：生成全部外置 Flash 资源包
 
-在项目根目录执行以下命令，生成分区表、日历、UI、字体、默认 EPD 配置、空用户标注及空待办包：
+此节适用于 Full。在项目根目录执行以下命令，生成分区表、日历、UI、字体、默认 EPD 配置、空用户标注及空待办包：
 
 ```bat
 build-external-resources.bat
@@ -530,9 +337,9 @@ BIN 为原始备份，不能直接作为 ERS 上传；列表的包头校验不�
 
 保存日期标注时，网页会检查设备实际字库，为缺字生成对应字模并写入外置 Flash，字体应用成功后继续保存标注。该能力提供通用的字模生成和设备安装接口；当前支持 Unicode BMP，标注标签仍最多 9 个 UTF-8 字节。使用与接口说明见[网页按需补充外置字库](docs/web-font-generation.md)。待办的字体和事项在同一资源会话内提交，最后一次性应用，避免中途刷新。新保存统一使用 TODO v4，兼容回读 v1/v2/v3；自定义字体、更大字号、加粗和斜体使用 `FPK1` 可选第四槽，不替换日历及时钟基础字体。时间及字形格式见[待办说明](docs/todo-calendar.md)。
 
-固件 `0x35` 起，写入完成后直接校验并应用资源，保留设备时间。网页切换日历、分屏时钟、全屏时钟后，设备保持蓝牙连接也会刷新；资源维护会话、传图及屏幕初始化期间保留显示互斥。资源更新页面可选择完成后自动断连，也可单独点击“应用并断开连接”，断连不是刷新的前提。断开后设备继续运行，蓝牙按原策略间歇广播。广播间隔、超时和唤醒配置沿用原逻辑，资源应用不关闭蓝牙广播。单张图片继续直传屏幕 RAM；这里没有加入图片轮播存储。
+Full 资源写入后可在蓝牙连接期间校验并应用，保留设备时间。资源维护、传图和屏幕初始化期间会暂缓自动刷新，操作结束后重新检查显示状态。设备断开后继续按已保存的模式、时间和清单运行，按设置的广播间隔继续可发现。
 
-应用固件刷新后，日历和时钟模式会请求一次屏幕更新，即使外置资源未全部安装也不会丢弃请求。已有有效 UI 布局时尽量显示当前模式；缺少 UI 布局时屏幕显示 `NO DATA`，提示通过网页安装外置资源包。仅刷新 MCU 固件不会写入外置 Flash 中的日历、UI 和字体数据。单张图片只直传屏幕 RAM，固件重启后没有图片数据可重绘，因此图片模式保留电子纸原有画面，需重新传图才会更新。
+Full 启动或绘制时遇到暂时的外置 Flash 读取故障，会保留屏上画面并重试加载资源。屏幕显示 `NO DATA` 时，可在「设备资源」检查分区与布局并安装资源。图片模式重启后保留墨水屏原有画面，更新画面需要重新传图。
 
 本轮实现和实测占用见[资源生命周期与内存优化记录](docs/project-optimization-20260928.md)。
 
@@ -542,12 +349,12 @@ BIN 为原始备份，不能直接作为 ERS 上传；列表的包头校验不�
 
 ```mermaid
 flowchart TD
-    A[打开 Keil/flash_softdevice.uvprojx] --> B[Build 一次]
-    B --> C[Download SoftDevice]
-    C --> D[打开 Keil/EPD-nRF52.uvprojx]
-    D --> E[Build 应用固件]
-    E --> F[Download 应用固件]
-    F --> G[打开 html/index.html 连接测试]
+    A[确认屏型和 Full 或 Lite 配置] --> B[构建对应的完整 HEX]
+    B --> C[通过 SWD 烧录并重启]
+    C --> D[打开网页并连接校时]
+    D --> E{固件配置}
+    E -->|Full| F[在设备资源中安装默认资源]
+    E -->|Lite| G[使用内置日历或传图]
 ```
 
 ### 2. 生成 OTA 包与网页升级
@@ -603,26 +410,13 @@ make -f Makefile.win32
 
 ## 网页端使用说明
 
-### 主页面
+发布网页时保留完整的 `html/` 目录，包括 `legacy/` 和 DFU 页依赖。Web Bluetooth 需要支持该功能的浏览器和安全上下文。可通过 HTTPS 部署，也可从仓库根目录启动本地服务。
 
-入口：`html/index.html`
+```bash
+python -m http.server 8000 --directory html
+```
 
-主页负责：
-
-- 连接设备并打开通知
-- 下发驱动与引脚配置
-- 执行时钟 / 日历模式控制
-- 查看电池电压与低电量提示
-- 图片处理后通过 BLE 发送到设备
-
-### 运行建议
-
-网页端使用 Web Bluetooth，建议通过安全上下文访问页面：
-
-- `https://`
-- `http://localhost`
-
-主控台遇到低于 `0x21` 的应用协议版本时，会提供旧版网页和固件升级入口。
+在浏览器访问 `http://localhost:8000/`。主控台进入 `dfu.html` 后按升级页提示重新授权蓝牙。低于新版兼容门槛的设备可在 `legacy/index.html` 中连接和操作。
 
 ## DFU 升级说明
 
@@ -641,10 +435,10 @@ BLE 协议详情见 [docs/ble-protocol.md](docs/ble-protocol.md)。
 
 当前值得关注的几点：
 
-- `EPD_CMD_INIT (0x01)`：初始化驱动，并上报 `mtu`、时间、电压
+- `EPD_CMD_INIT (0x01)` 初始化驱动，完成确认之后再上报 MTU、设备时间和电压。
 - `EPD_CMD_SET_TIME (0x20)`：设置时间并立即刷新
 - `EPD_CMD_SET_WEEK_START (0x21)`：设置周起始日
-- `EPD_CMD_SET_MODE (0x22)`：切换图片 / 日历 / 时钟 / 时钟+日历 / 待办事项+日历 / 全屏待办模式（`0–5`）
+- `EPD_CMD_SET_MODE (0x22)` 切换显示模式。Full 提供 `0–5`，Lite 提供图片 `0`、日历 `1` 和全屏待办 `5`。
 - `EPD_CMD_SYNC_TIME_SILENT (0x23)`：静默校时，不立即刷新，随统一新版固件门槛启用
 - `EPD_CMD_REFRESH (0x03)` / `EPD_CMD_SLEEP (0x04)`：刷新与休眠
 - `EPD_CMD_WRITE_BLOCK (0x30)`：带 CRC16 的分块传图
@@ -667,14 +461,12 @@ BLE 协议详情见 [docs/ble-protocol.md](docs/ble-protocol.md)。
 ### 2. `EPD-nRF52.uvprojx` 和 `DFU-nRF52.uvprojx` 分别是干什么的？
 
 - `Keil/EPD-nRF52.uvprojx`：应用固件工程（单 Target `nRF52811_xxAA`），负责屏幕驱动、BLE 服务、图片传输、界面模式等主功能
-- `Keil/flash_softdevice.uvprojx`：SoftDevice 中转/烧录工程（单 Target，ARMCC5），Build 后复制官方 SoftDevice HEX
-- `Keil/DFU-nRF52.uvprojx`：Secure DFU Bootloader 工程，负责 OTA 升级链路
+- `Keil/EPD-nRF52-lite.uvprojx`：7.5 寸 Lite 应用固件工程。
+- `Keil/DFU-nRF52.uvprojx`：独立 Bootloader 工程文件。打包所需的预编译 HEX 位于 `tools/bootloader/`。
 
-### 2.1 当前哪些内容是“已经支持”，哪些是“后续预留”？
+### 2.1 同为 7.5 寸 UC8179，怎么选 Full 和 Lite？
 
-- 已支持：`nRF52811` 主线工程、应用固件、DFU Bootloader、网页控制台与独立 DFU 升级页
-- 主线验证中：`UC8179 / 7.5寸 / 800x480 / 三色` 这一组当前默认配置
-- 预留适配项：网页工具里仍保留的其他屏幕尺寸、驱动和颜色模式，后续可逐步接入固件主线
+需要全屏或分屏时钟、时钟局刷、待办分屏或外置资源编辑时，选择 Full。主要使用传图、日历及全屏待办时，可选用自带基础资源的 Lite。两者使用相同屏型，签名 OTA 包仍需与设备上的固件配置对应。
 
 ### 3. `keil5_disp_size_bar.exe` 是必须的吗？
 
@@ -723,6 +515,10 @@ BLE 连接、真实墨水屏刷新、电源与低电量行为，仍然需要在�
 
 - 开发说明：[docs/develop.md](docs/develop.md)
 - BLE 协议：[docs/ble-protocol.md](docs/ble-protocol.md)
+- 4.2 寸 SSD1619 Lite：[构建、显示与容量](docs/lite-420-ssd1619.md)
+- 定时待办：[待办工作区](docs/todo-calendar.md)
+- 年度调休同步：[中国节假日同步](docs/china-holidays-web.md)
+- Full 屏幕关断和待机：[低功耗优化记录](docs/power-idle-optimization-20261203.md)
 - 内置 Flash / RAM 优化、构建配置与缺陷修复（2026-11-04）：[docs/flash-ram-optimization-20261104.md](docs/flash-ram-optimization-20261104.md)
 - 参考上游 EPD-nRF5 的对比分析与优化（2026-11-04）：[docs/upstream-reference-optimization-20261104.md](docs/upstream-reference-optimization-20261104.md)
 - EPD 分层架构、模块划分与屏幕扩展指南（2026-11-04）：[docs/epd-architecture-20261104.md](docs/epd-architecture-20261104.md)
