@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261213c">
+	<link rel="stylesheet" href="css/main.css?v=20261213d">
 </head>
 
 <body class="workspace-shell">
@@ -591,6 +591,20 @@
 				</div>
 			</div>
 			<div id="resourceStep-status" class="resource-step" role="tabpanel" aria-labelledby="resourceStepTab-status" data-resource-step="status" hidden>
+				<div class="resource-erase">
+					<details>
+						<summary>删除设备资源</summary>
+						<p id="externalResourceEraseHint" class="dfu-hint">删除无法撤销。建议先在“发送到设备”中回读资源并保存到本地。删除分区表或清空外置 Flash 后需重新安装完整资源。</p>
+						<div class="external-resource-actions">
+							<select id="externalResourceErasePartition" aria-label="要删除的分区" onchange="ExternalResourceInstaller.controls()" disabled><option value="">选择要删除的分区</option></select>
+							<button id="externalResourceErase" type="button" class="danger" onclick="ExternalResourceInstaller.erase()" disabled>删除所选分区</button>
+							<button id="externalResourceEraseAll" type="button" class="danger" onclick="ExternalResourceInstaller.erase(true)" disabled>清空全部外置 Flash</button>
+						</div>
+					</details>
+					<button id="externalResourceEraseRefresh" type="button" class="secondary" onclick="ExternalResourceInstaller.refresh()" disabled>读取分区</button>
+					<p id="externalResourceEraseStatus" class="dfu-hint" role="status">连接设备后可读取分区。</p>
+					<progress id="externalResourceEraseProgress" max="1" value="0" aria-label="删除设备资源进度" hidden></progress>
+				</div>
 				<div id="externalResourceBundle" class="resource-panel resource-bundle-panel">
 					<div class="resource-panel-heading"><h3>待烧录资源包</h3><span class="resource-state">尚未选择</span></div>
 					<p class="resource-panel-note">选择资源目录，或在编辑器中生成资源包，即可查看包内版本与容量。</p>
@@ -610,15 +624,6 @@
 						<p class="resource-panel-note">连接后显示各模块版本和校验状态，并与待烧录资源包比较。</p>
 					</div>
 				</div>
-				<details class="help-details">
-	                <summary>删除设备资源</summary>
-	                <p id="externalResourceEraseHint" class="dfu-hint">连接设备并读取分区后，可删除指定分区或清空全部外置 Flash。</p>
-	                <div class="external-resource-actions">
-	                    <select id="externalResourceErasePartition" aria-label="要删除的分区" onchange="ExternalResourceInstaller.controls()" disabled><option value="">选择要删除的分区</option></select>
-	                    <button id="externalResourceErase" type="button" class="danger" onclick="ExternalResourceInstaller.erase()" disabled>删除所选分区</button>
-	                    <button id="externalResourceEraseAll" type="button" class="danger" onclick="ExternalResourceInstaller.erase(true)" disabled>清空全部外置 Flash</button>
-	                </div>
-	            </details>
 				<div class="resource-step-footer">
 					<button type="button" class="secondary" data-resource-goto="send">上一步：发送与校验</button>
 					<button type="button" class="secondary" data-resource-goto="edit">下一步：高级编辑</button>
@@ -745,25 +750,25 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261213c"></script>
-	<script defer src="js/china_holidays.js?v=20261213c"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261213c"></script>
-	<script defer src="js/calendar_sync.js?v=20261213c"></script>
-	<script defer src="js/dithering.js?v=20261213c"></script>
-	<script defer src="js/paint.js?v=20261213c"></script>
-	<script defer src="js/paint_schedule.js?v=20261213c"></script>
-	<script defer src="js/crop.js?v=20261213c"></script>
-	<script defer src="js/rle.js?v=20261213c"></script>
-	<script defer src="js/ble_transfer.js?v=20261213c"></script>
-	<script defer src="js/calendar_annotations.js?v=20261213c"></script>
-	<script defer src="js/resource_store.js?v=20261213c"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261213c"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261213c"></script>
-	<script defer src="js/resource_builder.js?v=20261213c"></script>
-	<script defer src="js/todo_sync.js?v=20261213c"></script>
-	<script defer src="js/todo_calendar.js?v=20261213c"></script>
-	<script defer src="js/console_ui.js?v=20261213c"></script>
-	<script defer src="js/site_statistics.js?v=20261213c"></script>
+	<script defer src="js/main.js?v=20261213d"></script>
+	<script defer src="js/china_holidays.js?v=20261213d"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261213d"></script>
+	<script defer src="js/calendar_sync.js?v=20261213d"></script>
+	<script defer src="js/dithering.js?v=20261213d"></script>
+	<script defer src="js/paint.js?v=20261213d"></script>
+	<script defer src="js/paint_schedule.js?v=20261213d"></script>
+	<script defer src="js/crop.js?v=20261213d"></script>
+	<script defer src="js/rle.js?v=20261213d"></script>
+	<script defer src="js/ble_transfer.js?v=20261213d"></script>
+	<script defer src="js/calendar_annotations.js?v=20261213d"></script>
+	<script defer src="js/resource_store.js?v=20261213d"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261213d"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261213d"></script>
+	<script defer src="js/resource_builder.js?v=20261213d"></script>
+	<script defer src="js/todo_sync.js?v=20261213d"></script>
+	<script defer src="js/todo_calendar.js?v=20261213d"></script>
+	<script defer src="js/console_ui.js?v=20261213d"></script>
+	<script defer src="js/site_statistics.js?v=20261213d"></script>
 </body>
 
 </html>

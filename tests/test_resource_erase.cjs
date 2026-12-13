@@ -24,12 +24,17 @@ function fixture(options={}) {
   class Client {
     status() {
       const b=new Uint8Array(16); b.set([0xa7,0,0,0,options.legacy?0x3f:0x7f,1,0,this.entered?1:0]);
+      if(options.noActivation) b[4]&=~2;
       new DataView(b.buffer).setUint32(12,524288,true);
       try { pack(1); } catch(_) { b[3]=4; }
+      if(options.mountCode!==undefined)b[3]=options.mountCode;
       if(options.active)b[6]=7;
       this.capabilities=api.parseStatus(b);return b;
     }
-    partitions() { return api.parseTable(pack(1)); }
+    partitions() {
+      if(options.readFail) throw new Error('分区表读取超时');
+      return api.parseTable(pack(1));
+    }
     inspect(id) { try { const p=pack(id);return {code:0,revision:p.revision,length:p.payload.length,crc:p.crc}; }
       catch(error) { return {code:/CRC/.test(error.message)?3:4}; } }
     readPackage(p) { const info=pack(p.id);return memory.slice(p.offset,p.offset+32+info.payload.length); }
@@ -43,6 +48,7 @@ function fixture(options={}) {
     }
     async leave() {
       calls.push({op:7});this.entered=false;
+      await options.beforeLeave?.();
       if(options.leaveFail)throw new Error('应用响应超时');
       for(const id of [1,2,3,5,6,7]) if(this.inspect(id).code)
         throw Object.assign(new Error('资源未安装'),{code:id===1?4:1});
@@ -74,14 +80,92 @@ test('erase client negotiates support and sends bounded 16-bit IDs with sector o
   assert.equal(new DataView(packets[1].buffer).getUint32(5,true),520192);
 });
 
+test('the status tab refresh shares the read-only operation and disables deletion after a failed reread', async()=>{
+  const options={}, f=fixture(options);
+  const refresh=f.node('externalResourceEraseRefresh'), status=f.node('externalResourceEraseStatus');
+  assert.equal(refresh.disabled,false);
+  assert.match(status.textContent,/点击.*读取分区/);
+  assert.equal(f.node('externalResourceEraseAll').disabled,true);
+  const reading=f.installer.refresh();
+  assert.match(status.textContent,/正在读取分区/);
+  assert.equal(refresh.disabled,true);
+  assert.equal(f.node('externalResourceRefresh').disabled,true);
+  await reading;
+  assert.match(status.textContent,/已读取 9 个分区/);
+  assert.equal(refresh.disabled,false);
+  assert.equal(f.node('externalResourceErase').disabled,true);
+  assert.equal(f.node('externalResourceEraseAll').disabled,false);
+  f.node('externalResourceErasePartition').value='6';
+  f.installer.controls();
+  assert.equal(f.node('externalResourceErase').disabled,false);
+  options.readFail=true;
+  await f.installer.refresh();
+  assert.match(status.textContent,/读取分区失败.*超时/);
+  assert.equal(refresh.disabled,false);
+  for(const id of ['externalResourceErasePartition','externalResourceErase','externalResourceEraseAll'])
+    assert.equal(f.node(id).disabled,true);
+  options.readFail=false;
+  await f.installer.refresh();
+  assert.match(status.textContent,/已读取 9 个分区/);
+  assert.equal(f.calls.length,0);
+  assert.equal(f.prompts.length,0);
+  f.installer.disconnect();
+  assert.equal(refresh.disabled,true);
+  assert.match(status.textContent,/连接设备/);
+});
+
+test('only a missing, invalid or incompatible table permits recovery without a mounted table',async()=>{
+  for(const mountCode of [1,3,4,6]){
+    const f=fixture({mountCode,confirm:false});
+    await f.installer.refresh();
+    assert.equal(f.node('externalResourceEraseAll').disabled,false);
+    assert.match(f.node('externalResourceEraseStatus').textContent,/仅可删除分区表或清空/);
+    await f.installer.erase(true);
+    assert.equal(f.prompts.length,1);
+    assert.equal(f.calls.length,0);
+  }
+  for(const mountCode of [2,5,7,255]){
+    const f=fixture({mountCode});
+    await f.installer.refresh();
+    assert.equal(f.node('externalResourceEraseRefresh').disabled,false);
+    assert.equal(f.node('externalResourceEraseAll').disabled,true);
+    assert.equal(f.node('externalResourceErasePartition').disabled,true);
+    assert.doesNotMatch(f.node('externalResourceEraseStatus').textContent,/仅可删除/);
+    await f.installer.erase(true);
+    assert.equal(f.prompts.length,0);
+    assert.equal(f.calls.length,0);
+  }
+});
+
+test('failed preflight invalidates the last successful read before asking to erase',async()=>{
+  const options={}, f=fixture(options);
+  await f.installer.refresh();
+  assert.equal(f.node('externalResourceEraseAll').disabled,false);
+  options.mountCode=5;
+  await f.installer.erase(true);
+  assert.equal(f.prompts.length,0);
+  assert.equal(f.calls.length,0);
+  assert.match(f.node('externalResourceEraseStatus').textContent,/读写失败/);
+  assert.equal(f.node('externalResourceEraseAll').disabled,true);
+  options.mountCode=0;
+  await f.installer.refresh();
+  assert.equal(f.node('externalResourceEraseAll').disabled,false);
+});
+
 test('deletion requires the reported capability and cancelled confirmation never sends erase or enter',async()=>{
-  for(const options of [{legacy:true},{confirm:false},{active:true}]){
+  for(const options of [{legacy:true},{noActivation:true},{confirm:false},{active:true}]){
     const f=fixture(options), before=f.memory.slice();
     await f.installer.refresh();f.node('externalResourceErasePartition').value='6';
-    if(options.legacy) assert.equal(f.node('externalResourceEraseAll').disabled,true);
+    const unsupported=options.legacy || options.noActivation;
+    if(unsupported || options.active) {
+      assert.equal(f.node('externalResourceEraseAll').disabled,true);
+      assert.match(f.node('externalResourceEraseStatus').textContent,unsupported?/资源删除或即时应用能力/:/未完成资源事务/);
+    }
     await f.installer.erase();
     assert.deepEqual(f.memory,before);assert.equal(f.calls.length,0);
-    assert.match(f.node('externalResourceStatus').textContent,options.legacy?/资源删除或即时应用能力/:options.active?/未完成资源事务/:/取消/);
+    assert.match(f.node('externalResourceStatus').textContent,unsupported?/资源删除或即时应用能力/:options.active?/未完成资源事务/:/取消/);
+    assert.equal(f.node('externalResourceEraseStatus').textContent,f.node('externalResourceStatus').textContent);
+    assert.equal(f.node('externalResourceEraseProgress').hidden,true);
   }
 });
 
@@ -97,6 +181,8 @@ test('every data/system/reserved partition is erased completely while adjacent b
     assert.equal(erases.length,p.size/4096);assert.ok(erases.every(c=>c.id===id));
     assert.equal(f.prompts.length,1);assert.match(f.prompts[0],/无法撤销/);
     assert.match(f.node('externalResourceStatus').textContent,/已擦除并校验/);
+    assert.equal(f.node('externalResourceEraseStatus').textContent,f.node('externalResourceStatus').textContent);
+    assert.equal(f.node('externalResourceEraseProgress').value,1);
     assert.equal(f.node('externalResourceProgress').value,1);
     assert.equal(f.installer.busy(),false);
   }
@@ -105,6 +191,9 @@ test('every data/system/reserved partition is erased completely while adjacent b
 test('table deletion and full-chip removal work even without a valid table, followed by full reinstall',async()=>{
   const f=fixture();f.node('externalResourceErasePartition').value='1';
   await f.installer.erase();assert.throws(()=>f.pack(1));assert.doesNotThrow(()=>f.pack(7));
+  await f.installer.refresh();
+  assert.match(f.node('externalResourceEraseStatus').textContent,/仅可删除分区表或清空/);
+  assert.equal(f.node('externalResourceEraseProgress').hidden,true);
   assert.equal(f.node('externalResourceEraseAll').disabled,false);
   await f.installer.erase(true);
   assert.equal(f.calls.filter(c=>c.op===11&&c.id===0).length,128);
@@ -147,6 +236,8 @@ test('partial erase failure reports uncertainty and stops subsequent sectors',as
   await f.installer.erase();
   assert.equal(f.calls.filter(c=>c.op===11).length,2);
   assert.match(f.node('externalResourceStatus').textContent,/删除未完成.*部分数据可能已删除.*校验失败/);
+  assert.equal(f.node('externalResourceEraseStatus').textContent,f.node('externalResourceStatus').textContent);
+  assert.equal(f.node('externalResourceEraseProgress').value,4096/f.partition(8).size);
   assert.equal(f.installer.busy(),false);
 });
 
@@ -155,10 +246,16 @@ test('a late erase ACK cannot continue deleting or change the state of a new con
   const f=fixture({beforeErase:async()=>{started.resolve();await ack.promise;}});
   const work=f.installer.erase(true);await started.promise;
   f.installer.disconnect();assert.match(f.node('externalResourceStatus').textContent,/部分数据可能已删除/);
+  assert.match(f.node('externalResourceEraseStatus').textContent,/部分数据可能已删除/);
+  assert.equal(f.node('externalResourceEraseRefresh').disabled,true);
+  f.installer.disconnect(); // Reconnect resets variables again before the next bind.
+  assert.match(f.node('externalResourceEraseStatus').textContent,/部分数据可能已删除/);
   f.installer.bind({});f.node('externalResourceStatus').textContent='new connection';
   ack.resolve();await work;
   assert.equal(f.calls.filter(c=>c.op===11).length,1);
   assert.equal(f.node('externalResourceStatus').textContent,'new connection');
+  assert.match(f.node('externalResourceEraseStatus').textContent,/点击.*读取分区/);
+  assert.equal(f.node('externalResourceEraseProgress').hidden,true);
   assert.equal(f.installer.busy(),false);
 });
 
@@ -168,11 +265,27 @@ test('erase holds the device lock and disables overlapping actions until complet
   f.context.DeviceOperations={current:null,begin(){assert.equal(this.current,null);return this.current={};},
     assert(owner){assert.equal(owner,this.current);},end(owner){assert.equal(owner,this.current);this.current=null;}};
   const work=f.installer.erase(true);await started.promise;
-  for(const id of ['externalResourceInstall','externalResourceErase','externalResourceEraseAll','externalResourceErasePartition','externalResourceReadback'])
+  for(const id of ['externalResourceInstall','externalResourceEraseRefresh','externalResourceErase','externalResourceEraseAll','externalResourceErasePartition','externalResourceReadback'])
     assert.equal(f.node(id).disabled,true);
+  assert.match(f.node('externalResourceEraseStatus').textContent,/正在删除.*0%/);
+  assert.equal(f.node('externalResourceEraseProgress').hidden,false);
+  assert.equal(f.node('externalResourceEraseProgress').value,0);
   const count=f.calls.length;await f.installer.refresh();assert.equal(f.calls.length,count);
   ack.resolve();await work;assert.equal(f.context.DeviceOperations.current,null);
   assert.equal(f.installer.busy(),false);
+});
+
+test('disconnect after the last verified sector reports completion while waiting for activation',async()=>{
+  const applying=deferred(),ack=deferred();
+  const f=fixture({beforeLeave:async()=>{applying.resolve();await ack.promise;}});
+  f.node('externalResourceErasePartition').value='6';
+  const work=f.installer.erase();
+  await applying.promise;
+  assert.equal(f.node('externalResourceEraseProgress').value,1);
+  f.installer.disconnect();
+  ack.resolve();await work;
+  assert.match(f.node('externalResourceEraseStatus').textContent,/擦除已完成并通过校验.*重连/);
+  assert.equal(f.node('externalResourceEraseStatus').textContent,f.node('externalResourceStatus').textContent);
 });
 
 test('failed activation after verified deletion reports the actual erased result',async()=>{
@@ -181,4 +294,15 @@ test('failed activation after verified deletion reports the actual erased result
   assert.match(f.node('externalResourceStatus').textContent,/已擦除并校验.*应用.*失败/);
   assert.ok(f.memory.subarray(f.partition(6).offset,f.partition(6).offset+65536).every(n=>n===255));
   assert.equal(f.installer.busy(),false);
+});
+
+test('I/O failure on the post-erase read preserves the verified result and requires a fresh read',async()=>{
+  const options={beforeLeave(){options.mountCode=5;}}, f=fixture(options);
+  await f.installer.refresh();
+  f.node('externalResourceErasePartition').value='6';
+  await f.installer.erase();
+  assert.match(f.node('externalResourceEraseStatus').textContent,/已擦除并校验.*读写失败.*重新读取分区/);
+  assert.equal(f.node('externalResourceEraseProgress').value,1);
+  assert.equal(f.node('externalResourceEraseAll').disabled,true);
+  assert.equal(f.node('externalResourceEraseRefresh').disabled,false);
 });

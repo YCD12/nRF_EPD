@@ -169,7 +169,8 @@
   }
   const $ = id => document.getElementById(id);
   let client = null, characteristic = null, binding = 0, bundle = null, running = false, installationCompleted = false;
-  let offlineSupported = false, eraseSupported = false, completionMessage = '';
+  let offlineSupported = false, completionMessage = '';
+  let eraseFeedback = null, eraseDisconnectMessage = '';
   let bundleGeneration = 0;
   let bundleLabel = '', deviceSnapshot = null, readbackData = null;
   // Retained across BLE reconnects until the next installation, so an erased
@@ -236,11 +237,47 @@
     else if (status) status.classList.remove('error');
   }
 
+  function partitionReadError(status) {
+    if (status.active || status.code === 2) return '设备存在未完成资源事务，请先完成更新后重新读取分区';
+    // A missing, invalid, CRC-failed or incompatible table can be repaired at
+    // its fixed address. An I/O error does not establish that the table is bad.
+    if (![0, 1, 3, 4, 6].includes(status.code)) return `分区表${api.statusName(status.code)}`;
+    return '';
+  }
+
+  function eraseBlockReason(status) {
+    if (!status) return '点击“读取分区”查看可删除的资源。';
+    if (!status.erase || !status.hotReload) return '设备未报告资源删除或即时应用能力，请检查固件版本。';
+    return partitionReadError(status);
+  }
+
+  function renderEraseFeedback({ message, error = false, progress = null }) {
+    const status = $('externalResourceEraseStatus');
+    if (status) {
+      if (status.textContent !== message) status.textContent = message;
+      if (error) status.classList.add('error');
+      else status.classList.remove('error');
+    }
+    const bar = $('externalResourceEraseProgress');
+    if (bar) {
+      bar.hidden = progress == null;
+      bar.value = progress ?? 0;
+    }
+  }
+
+  function reportErase(message, error = false, progress = null) {
+    eraseFeedback = { message, error, progress };
+    renderEraseFeedback(eraseFeedback);
+    if (progress != null) $('externalResourceProgress').value = progress;
+    report(message, error);
+  }
+
   function controls() {
     const connected = !!client && (typeof root.deviceSupports !== 'function' || root.deviceSupports(5));
     const busy = running || !!root.DeviceOperations?.current || !!root.ExternalResourceEditor?.busy();
     $('externalResourceInstall').disabled = busy || !connected || !bundle;
     $('externalResourceRefresh').disabled = busy || !connected;
+    if ($('externalResourceEraseRefresh')) $('externalResourceEraseRefresh').disabled = busy || !connected;
     $('externalResourceFolder').disabled = busy;
     if ($('externalResourceReadback')) $('externalResourceReadback').disabled = busy || !connected;
     if ($('externalResourceSave')) $('externalResourceSave').disabled = running || !readbackData;
@@ -248,15 +285,16 @@
     if ($('externalResourceSaveRecovery')) $('externalResourceSaveRecovery').disabled = running || !recoveryData;
     if ($('externalResourceRetry')) $('externalResourceRetry').disabled = busy || !canRetry();
     renderErasePartitions();
-    const deletionReady = !busy && connected && eraseSupported;
+    const blocked = !connected ? '连接设备后可读取分区。' : busy ? '请等待当前操作完成。'
+      : eraseBlockReason(deviceSnapshot?.status);
     const eraseSelect = $('externalResourceErasePartition');
-    if (eraseSelect) eraseSelect.disabled = !deletionReady;
-    if ($('externalResourceErase')) $('externalResourceErase').disabled = !deletionReady || !Number(eraseSelect?.value);
-    if ($('externalResourceEraseAll')) $('externalResourceEraseAll').disabled = !deletionReady;
-    if ($('externalResourceEraseHint')) $('externalResourceEraseHint').textContent = connected
-      ? eraseSupported ? '删除不可撤销。建议先回读资源并保存到本地；删除分区表或清空外置 Flash 后需重新安装完整资源。'
-        : '读取分区后可查看设备是否支持资源删除。'
-      : '连接设备并读取分区后，可删除指定分区或清空全部外置 Flash。';
+    if (eraseSelect) eraseSelect.disabled = !!blocked;
+    if ($('externalResourceErase')) $('externalResourceErase').disabled = !!blocked || !Number(eraseSelect?.value);
+    if ($('externalResourceEraseAll')) $('externalResourceEraseAll').disabled = !!blocked;
+    const message = blocked || (deviceSnapshot.partitions.length
+      ? `已读取 ${deviceSnapshot.partitions.length} 个分区。`
+      : `分区表${api.statusName(deviceSnapshot.status.code)}，仅可删除分区表或清空全部外置 Flash。`);
+    renderEraseFeedback(eraseFeedback || { message });
     const offline = $('externalResourceOffline');
     if (offline) offline.disabled = busy || !connected || !offlineSupported;
     root.ExternalResourceEditor?.controls();
@@ -292,7 +330,8 @@
     characteristic = nextCharacteristic;
     running = false;
     installationCompleted = false;
-    offlineSupported = eraseSupported = false; completionMessage = '';
+    offlineSupported = false; completionMessage = '';
+    eraseFeedback = null; eraseDisconnectMessage = '';
     const token = ++binding;
     const session = new api.ResourceClient(bytes => {
       if (token !== binding || characteristic !== nextCharacteristic)
@@ -310,10 +349,12 @@
   function disconnect() {
     ++binding;
     if (client) client.disconnect();
+    // Reconnect can reset the connection more than once before the next bind.
+    eraseFeedback = eraseDisconnectMessage ? { message: eraseDisconnectMessage, error: true } : null;
     client = null; characteristic = null; running = false;
     deviceSnapshot = null;
     const status = $('externalResourceStatus');
-    if (status) status.textContent = completionMessage || (installationCompleted ? '资源已写入，设备已重启，请重新连接。' : '设备未连接');
+    if (status) status.textContent = eraseDisconnectMessage || completionMessage || (installationCompleted ? '资源已写入，设备已重启，请重新连接。' : '设备未连接');
     renderUsage(); renderVersions(); renderReadback();
     renderRecovery();
     controls();
@@ -326,6 +367,7 @@
   }
 
   function markResourcesChanged() {
+    eraseFeedback = null;
     if (readbackData) { readbackData.stale = true; renderReadback(); }
     if (deviceSnapshot) { deviceSnapshot.stale = true; renderUsage(); renderVersions(); }
   }
@@ -422,7 +464,11 @@
     ensureCurrent(session);
     const status = api.parseStatus(await session.status());
     ensureCurrent(session);
-    offlineSupported = status.offline; eraseSupported = status.erase;
+    offlineSupported = status.offline;
+    if (!silent) {
+      const error = partitionReadError(status);
+      if (error) throw new Error(error);
+    }
     let message = `外置 Flash：可读写 · ${status.capacity / 1024} KiB · 分区表：${api.statusName(status.code)}`;
     if (status.code === 0) {
       const partitions = await session.partitions();
@@ -458,7 +504,7 @@
           }
         }
         ensureCurrent(session);
-        deviceSnapshot = { source: 'device', partitions, modules, capacity: status.capacity };
+        deviceSnapshot = { source: 'device', partitions, modules, capacity: status.capacity, status };
         renderUsage(); renderVersions();
         report(message);
         moduleLines.forEach(line => {
@@ -471,7 +517,7 @@
       const note = status.code === 4
         ? '分区表未安装或未提交，显示资源尚未就绪。连接不会自动重装资源；请先“重新生成并载入”或载入备份，再点击“发送资源到设备”。'
         : `分区表${api.statusName(status.code)}，资源占用与版本未确认。`;
-      deviceSnapshot = { source: 'device', partitions: [], modules: new Map(), capacity: status.capacity,
+      deviceSnapshot = { source: 'device', partitions: [], modules: new Map(), capacity: status.capacity, status,
         message: note };
       renderUsage(); renderVersions();
       report(`${message}。${note}`);
@@ -493,94 +539,107 @@
     if (running) return;
     const session = client;
     deviceSnapshot = null;
+    eraseFeedback = { message: '正在读取分区并检查设备资源…' };
     renderUsage(); renderVersions();
     running = true; controls();
-    try { await readStatus(false, session); }
-    catch (error) {
+    try {
+      await readStatus(false, session);
+      if (client === session) eraseFeedback = null;
+    } catch (error) {
       if (client === session) {
         deviceSnapshot = { source: 'device', partitions: [], modules: new Map(), message: `读取失败：${error.message}，资源占用与版本未确认。` };
         renderUsage(); renderVersions();
-        report(error.message, true);
+        reportErase(`读取分区失败：${error.message}。请重试。`, true);
       }
-    }
-    finally { if (client === session) { running = false; controls(); } }
+    } finally { if (client === session) { running = false; controls(); } }
   }
 
+  // Each completed read supplies a fresh status. Preserve the selection on
+  // control updates, but never carry a deletion target into a new snapshot.
+  let renderedEraseStatus = null;
   function renderErasePartitions() {
     const select = $('externalResourceErasePartition');
-    if (!select?.replaceChildren || !canRenderDom()) return;
-    const previous = select.value;
-    const partitions = deviceSnapshot?.partitions.length ? deviceSnapshot.partitions : [{ id: 1, size: 4096 }];
+    const status = deviceSnapshot?.status;
+    if (!select?.replaceChildren || !canRenderDom() || renderedEraseStatus === status) return;
+    renderedEraseStatus = status;
     const placeholder = element('option', '', '选择要删除的分区'); placeholder.value = '';
     select.replaceChildren(placeholder);
+    if (!status) return;
+    const partitions = status.code === 0 ? deviceSnapshot.partitions : [{ id: 1, size: 4096 }];
     for (const p of partitions) {
       const option = element('option', '', `${names[p.id] || '分区 ' + p.id} · ${formatSize(p.size)}`);
       option.value = String(p.id); select.appendChild(option);
     }
-    select.value = partitions.some(p => String(p.id) === previous) ? previous : '';
   }
 
   async function erase(all = false) {
     const id = all ? 0 : Number($('externalResourceErasePartition')?.value);
-    if (!all && (!Number.isInteger(id) || id < 1)) return report('请先选择要删除的分区', true);
+    if (!all && (!Number.isInteger(id) || id < 1)) return reportErase('请先选择要删除的分区', true);
     return task(() => eraseOperation(id));
   }
   async function eraseOperation(id) {
-    const session = client, progress = $('externalResourceProgress');
+    const session = client;
     let entered = false, started = false, completed = 0, targetSize = 0;
+    eraseFeedback = { message: '正在核对设备状态和删除范围…' };
     running = true; controls();
     try {
       const current = await readStatus(true, session);
       ensureCurrent(session);
-      if (!current.status.erase || !current.status.hotReload) throw new Error('设备未报告资源删除或即时应用能力');
-      if (current.status.active) throw new Error('设备存在未完成资源事务，请先完成更新后重试');
+      const blocked = eraseBlockReason(current.status);
+      if (blocked) throw new Error(blocked);
       const target = id === 0 ? {size:current.status.capacity} : id === 1 ? {size:4096}
         : current.partitions?.find(p => p.id === id);
       if (!target) throw new Error('分区表中不存在该分区，请重新读取分区');
       targetSize = target.size;
       const title = id === 0 ? '全部外置 Flash 数据（含分区表、配置、标注、待办、字库与保留区）' : names[id] || `分区 ${id}`;
       if (typeof root.confirm !== 'function') throw new Error('浏览器无法确认删除操作');
-      if (!root.confirm(`确定删除${title}（${formatSize(target.size)}）？
+      if (!root.confirm(`确定删除“${title}”（${formatSize(target.size)}）？
 删除后无法撤销。请先保存所需备份；恢复显示需重新发送对应资源。`)) {
-        report('已取消删除'); return;
+        reportErase('已取消删除'); return;
       }
       ensureCurrent(session);
       entered = true;
       await session.request(6, Uint8Array.of(77,73,71,49));
       ensureCurrent(session);
       if (recoveryData) { recoveryData.state = 'cancelled'; renderRecovery(); }
-      progress.value = 0;
+      eraseDisconnectMessage = '删除过程中连接已断开，部分数据可能已删除。请重连后读取分区。';
+      markCalendarChanged(id);
+      markResourcesChanged();
+      reportErase(`正在删除“${title}”：0%`, false, 0);
       for (let offset = 0; offset < target.size; offset += 4096) {
         ensureCurrent(session);
         started = true;
-        completionMessage = '删除过程中连接已断开，部分数据可能已删除；请重新读取分区，或再次执行删除。';
-        markCalendarChanged(id);
-        markResourcesChanged();
         await session.eraseSector(id, offset);
         ensureCurrent(session);
-        completed = offset + 4096; progress.value = completed / target.size;
-        report(`正在删除${title}：${Math.round(progress.value * 100)}%（${formatSize(completed)} / ${formatSize(target.size)}）`);
+        completed = offset + 4096;
+        const progress = completed / target.size;
+        reportErase(`正在删除“${title}”：${Math.round(progress * 100)}%（${formatSize(completed)} / ${formatSize(target.size)}）`, false, progress);
       }
+      eraseDisconnectMessage = '擦除已完成并通过校验，连接已断开。请重连后读取分区。';
+      reportErase('擦除校验完成，正在应用并重新读取分区…', false, 1);
       let incomplete = false;
       try { await session.leave(); }
       catch (error) { if (![1,4,6].includes(error.code)) throw error; incomplete = true; }
       ensureCurrent(session); entered = false;
       await readStatus(false, session);
       ensureCurrent(session);
-      completionMessage = '';
-      report(`已删除${title}，${formatSize(completed)} 已擦除并校验。${incomplete || id <= 1 ? '请重新发送资源以恢复设备显示。' : ''}`);
+      reportErase(`已删除“${title}”，${formatSize(completed)} 已擦除并校验。${incomplete || id <= 1 ? '请重新发送资源以恢复设备显示。' : ''}`, false, 1);
     } catch (error) {
       if (client === session) {
         if (entered) { try { await session.leave(); } catch (_) {} }
         if (client !== session) return;
-        completionMessage = '';
-        if (started && deviceSnapshot) deviceSnapshot.stale = true;
-        report(completed && completed === targetSize
+        if (deviceSnapshot) {
+          deviceSnapshot.stale = true;
+          deviceSnapshot.status = null;
+        }
+        reportErase(completed && completed === targetSize
           ? `目标范围已擦除并校验，但应用或读取设备状态失败：${error.message}。请重新读取分区。`
-          : `${started ? '删除未完成，部分数据可能已删除；请重新读取分区。' : ''}${error.message}`, true);
+          : `${started ? '删除未完成，部分数据可能已删除；请重新读取分区。' : ''}${error.message}`, true, started ? completed / targetSize : null);
         renderUsage(); renderVersions();
       }
-    } finally { if (client === session) { running = false; controls(); } }
+    } finally {
+      if (client === session) { eraseDisconnectMessage = ''; running = false; controls(); }
+    }
   }
 
   async function readback() { return task(readbackOperation); }
@@ -658,7 +717,8 @@
       const stamp = createdAt.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
       readbackData = { entries, partitions, capacity: status.capacity, createdAt: createdAt.toISOString(),
         filename: `epd-resources-readback-${stamp}.zip`, total: entries.reduce((sum, item) => sum + item.bytes.length, 0) };
-      deviceSnapshot = { source: 'device', partitions, modules, capacity: status.capacity };
+      deviceSnapshot = { source: 'device', partitions, modules, capacity: status.capacity, status };
+      eraseFeedback = null;
       renderUsage(); renderVersions(); renderReadback();
       report(`资源回读完成！${entries.length} 个资源包 · ${formatSize(readbackData.total)}，可保存到本地。`);
     } catch (error) {
@@ -781,6 +841,7 @@
     if (running) return;
     if (!client) return report('请先连接设备', true);
     if (!bundle) return report('请先选择资源目录', true);
+    eraseFeedback = null;
     running = true; controls();
     const session = client, connection = characteristic, selected = bundle;
     const progress = $('externalResourceProgress');
