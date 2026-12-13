@@ -4,15 +4,28 @@
   const CONTROL_UUID = '8ec90001-f315-4f60-9fb8-838830daea50';
   const PACKET_UUID = '8ec90002-f315-4f60-9fb8-838830daea50';
   const BUTTON_UUID = '8ec90003-f315-4f60-9fb8-838830daea50';
+  const EPD_NOTIFY_UUID = '62750002-d828-918d-fb46-b6c11c675aec';
   const EPD_VERSION_UUID = '62750003-d828-918d-fb46-b6c11c675aec';
   const EPD_APP_SERVICE_UUID = '62750001-d828-918d-fb46-b6c11c675aec';
   const DFU_SERVICE_UUID = 0xFE59;
   const LITTLE_ENDIAN = true;
-  const DEFAULT_PACKET_SIZE = 20;
+  const COMPAT_PACKET_SIZE = 20;
+  const DEFAULT_PRN = 16;
+  const COMPAT_PRN = 12;
+  const PRN_TIMEOUT_MS = 4000;
+  const SLOW_PRN_MS = 100;
+  const MAX_OBJECT_RETRIES = 2;
+  const MAX_CONSECUTIVE_PRN_FAILURES = 3;
+  const PROGRESS_INTERVAL_MS = 100;
   const DFU_RESPONSE_TIMEOUT_MS = 10000;
   const CONNECT_TIMEOUT_MS = 5000;
+  const FIRST_APP_CONNECT_TIMEOUT_MS = 8000;
+  const GATT_SETTLE_MS = 300;
   const SERVICE_TIMEOUT_MS = 6000;
   const CHARS_TIMEOUT_MS = 5000;
+  const PACKET_WRITE_TIMEOUT_MS = 5000;
+  const BATTERY_REPORT_TIMEOUT_MS = 1500;
+  const LOW_BATTERY_THRESHOLD_MV = 2800;
   const DFU_OBJECT_EXECUTE_SETTLE_MS = 180;
   const APP_FLASH_START_ADDR = 0x19000;
   const APP_FLASH_SIZE_BYTES = 0xE000;
@@ -98,7 +111,8 @@
 
   function getDfuOptions() {
     const prn = document.getElementById('dfuPrnValue');
-    return { prn: prn ? Number(prn.value) : 12 };
+    const size = document.getElementById('dfuPacketSize');
+    return { prn: prn ? Number(prn.value) : DEFAULT_PRN, packetSize: Number(size?.value) };
   }
 
   function notifyDfuPageStateChange() {
@@ -264,21 +278,55 @@
     const characteristic = await withTimeout(service.getCharacteristic(EPD_VERSION_UUID), CHARS_TIMEOUT_MS, '未发现应用版本特征');
     const value = await withTimeout(characteristic.readValue(), CHARS_TIMEOUT_MS, '读取应用版本超时');
     if (!value.byteLength) throw new Error('设备返回的应用版本为空');
-    return value;
+    return { service, identity: value };
   }
 
-  function confirmApplicationTarget(device, identity) {
+  async function readBatteryVoltage(device, service) {
+    const characteristic = await withTimeout(service.getCharacteristic(EPD_NOTIFY_UUID),
+      CHARS_TIMEOUT_MS, '获取电压通知特征超时', device);
+    if (!characteristic.properties.notify && !characteristic.properties.indicate) return null;
+
+    // Enabling notifications queues config, MTU and v=<mV>. Listen first, without sending INIT.
+    let onValue;
+    const report = new Promise(resolve => {
+      const decoder = new TextDecoder();
+      onValue = event => {
+        const match = /^v=(\d{1,4})$/.exec(decoder.decode(event.target.value));
+        if (!match) return;
+        const mv = Number(match[1]);
+        // EPD_ReadVoltage returns zero on ADC timeout and uses a 3600 mV full scale.
+        resolve(mv > 0 && mv <= 3600 ? mv : null);
+      };
+    });
+    characteristic.addEventListener('characteristicvaluechanged', onValue);
+    try {
+      await withTimeout(characteristic.startNotifications(), CHARS_TIMEOUT_MS, '开启电压通知超时', device);
+      return await withTimeout(report, BATTERY_REPORT_TIMEOUT_MS, '未收到电压上报', device);
+    } finally {
+      characteristic.removeEventListener('characteristicvaluechanged', onValue);
+    }
+  }
+
+  async function confirmApplicationTarget(device, { service, identity }) {
     const packageProfile = dfuPackage.profile;
     const deviceProfile = applicationProfile(identity);
-    if (packageProfile && deviceProfile) {
-      if (packageProfile !== deviceProfile) {
-        throw new Error(`固件包与设备型号不匹配。固件包为 ${packageProfile}，设备为 ${deviceProfile}`);
-      }
-      return true;
+    if (packageProfile && deviceProfile && packageProfile !== deviceProfile) {
+      throw new Error(`固件包与设备型号不匹配。固件包为 ${packageProfile}，设备为 ${deviceProfile}`);
     }
     const name = device.name || '已选墨水屏';
-    const packageDescription = packageProfile || '基础固件包（没有应用型号）';
-    return window.confirm(`设备 ${name}（${deviceProfile || '型号未上报'}），固件包 ${packageDescription}。网页无法自动核对型号，请确认这台设备与固件包匹配再继续。`);
+    setDfuStatus(`已选择 ${name}，正在检查电池电量…`);
+    const mv = await readBatteryVoltage(device, service).catch(() => null);
+    if (!device.gatt.connected) throw new Error('检查电池电量时设备已断开，请重新选择设备');
+    const low = mv !== null && mv <= LOW_BATTERY_THRESHOLD_MV;
+    const voltage = mv === null ? '未读取到设备电压' : `设备电压 ${(mv / 1000).toFixed(2)} V（${mv} mV）`;
+    emitLog(low ? `${voltage}，电量偏低，建议先充电或更换电池` : voltage);
+    const target = packageProfile && deviceProfile
+      ? `已选择 ${name}（${deviceProfile}）。`
+      : `设备 ${name}（${deviceProfile || '型号未上报'}），固件包 ${packageProfile || '基础固件包（没有应用型号）'}。请手动确认型号匹配。`;
+    const reminder = low
+      ? '电池电量偏低，升级时可能断电。建议取消升级，先充电或更换电池。'
+      : mv === null ? '请手动检查电池电量，确保升级期间供电稳定。' : '请确认电池电量充足，升级期间不要断电。';
+    return window.confirm(`${target}\n${voltage}。\n\n${reminder}\n${low ? '仍要' : '现在'}进入升级模式吗？`);
   }
 
   function updateVersionPrecheck(baseImage, appImage, profile) {
@@ -325,20 +373,39 @@
     wrapEl.style.display = 'block';
     const totalBytes = Math.max(1, Number(state.totalBytes || 0));
     const currentBytes = Math.max(0, Number(state.currentBytes || 0));
-    const percent = Math.min(100, (currentBytes / totalBytes) * 100);
+    const percent = currentBytes >= totalBytes ? 100 : Math.min(99.9, (currentBytes / totalBytes) * 100);
     barEl.style.width = `${percent.toFixed(1)}%`;
-    textEl.textContent = `${state.object || 'dfu'}: ${percent.toFixed(1)}% (${currentBytes}/${totalBytes} bytes)`;
+    const label = state.object === 'firmware' ? '固件' : '初始化';
+    const speed = state.speed ? ` · ${state.speed.toFixed(2)} KiB/s` : '';
+    textEl.textContent = `${label} ${percent.toFixed(1)}% · ${currentBytes}/${totalBytes} B${speed}`;
   }
 
-  async function withTimeout(promise, timeoutMs, message) {
+  function nowMs() {
+    return globalThis.performance?.now() ?? Date.now();
+  }
+
+  function speedKiB(bytes, elapsedMs) {
+    return elapsedMs > 0 ? bytes * 1000 / (1024 * elapsedMs) : 0;
+  }
+
+  class DfuTimeoutError extends Error {}
+
+  async function withTimeout(promise, timeoutMs, message, device = null) {
     let timer = null;
-    const timeoutPromise = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    let onDisconnect;
+    const guard = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new DfuTimeoutError(message)), timeoutMs);
+      if (device) {
+        onDisconnect = () => reject(new Error('Device disconnected'));
+        device.addEventListener('gattserverdisconnected', onDisconnect);
+        if (!device.gatt.connected) onDisconnect();
+      }
     });
     try {
-      return await Promise.race([promise, timeoutPromise]);
+      return await Promise.race([promise, guard]);
     } finally {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
+      if (onDisconnect) device.removeEventListener('gattserverdisconnected', onDisconnect);
     }
   }
 
@@ -351,8 +418,8 @@
       }
       table[i] = c | 0;
     }
-    return function crc32Buf(u8) {
-      let crc = -1;
+    return function crc32Buf(u8, previous = 0) {
+      let crc = ~previous;
       for (let i = 0; i < u8.length; i++) {
         crc = (crc >>> 8) ^ table[(crc ^ u8[i]) & 0xFF];
       }
@@ -484,7 +551,8 @@
     constructor(crc32Fn, bluetooth, delayMs = 0, options = {}) {
       this.crc32 = crc32Fn;
       this.bluetooth = bluetooth || (navigator && navigator.bluetooth);
-      this.packetSize = DEFAULT_PACKET_SIZE;
+      this.preferredPacketSize = [40, 60].includes(options.packetSize) ? options.packetSize : COMPAT_PACKET_SIZE;
+      this.packetSize = COMPAT_PACKET_SIZE;
       this.forceWriteWithResponse = false;
       this.notifyFns = {};
       this.controlChar = null;
@@ -496,11 +564,16 @@
       this.connectionGeneration = 0;
       this.connectedControlChar = null;
       this.connectedButtonChar = null;
-      this.prn = options.prn !== undefined ? options.prn : 12;
+      this.prn = options.prn ?? DEFAULT_PRN;
+      // Control writes keep their settling time while data writes adapt independently.
       this.delay = delayMs > 0 ? delayMs : (this.prn > 0 ? 10 : 15);
-      this.prnPacketCount = 0;
+      this.adaptive = delayMs <= 0 && this.prn > 0;
+      this.initialPacketDelay = this.adaptive && this.prn > COMPAT_PRN ? 8 : this.delay;
+      this.packetDelay = this.initialPacketDelay;
+      this.goodReceipts = 0;
+      this.writeRetries = 0;
       this.prnResolver = null;
-      this.prnQueue = [];
+      this.earlyPrn = null;
     }
 
     addEventListener(type, fn) {
@@ -517,15 +590,57 @@
       this.dispatchEvent('log', { message });
     }
 
-    progress(object, totalBytes, currentBytes) {
-      this.dispatchEvent('progress', { object, totalBytes, currentBytes });
+    progress(transfer, currentBytes, force = false) {
+      const now = nowMs();
+      if (!force && now - transfer.lastProgress < PROGRESS_INTERVAL_MS) return;
+      transfer.lastProgress = now;
+      if (currentBytes < transfer.sampleOffset || now - transfer.sampleTime >= 500) {
+        transfer.speed = speedKiB(Math.max(0, currentBytes - transfer.sampleOffset), now - transfer.sampleTime);
+        transfer.sampleOffset = currentBytes;
+        transfer.sampleTime = now;
+      }
+      this.dispatchEvent('progress', {
+        object: transfer.objectName, totalBytes: transfer.buffer.byteLength, currentBytes, speed: transfer.speed
+      });
     }
 
     async delayPromise(ms) {
       await new Promise(resolve => setTimeout(resolve, ms));
     }
 
-    async gattConnect(device, serviceUUID = DFU_SERVICE_UUID, maxAttempts = 3) {
+    async discoverDfuCharacteristics(device, server) {
+      // The transfer's disconnect handler is not bound until discovery succeeds.
+      // Race each operation separately so a late service cannot start another read.
+      let onDisconnect;
+      const disconnected = new Promise((_, reject) => {
+        onDisconnect = () => reject(new Error('发现 DFU 服务或特征期间连接已断开'));
+      });
+      const waitConnected = async (operation, timeout, message) => {
+        const pending = Promise.race([operation, disconnected]);
+        const result = await (timeout ? withTimeout(pending, timeout, message) : pending);
+        if (!server.connected) throw new Error('发现 DFU 服务或特征期间连接已断开');
+        return result;
+      };
+      device.addEventListener('gattserverdisconnected', onDisconnect);
+      try {
+        await waitConnected(this.delayPromise(GATT_SETTLE_MS));
+        const service = await waitConnected(
+          server.getPrimaryService(DFU_SERVICE_UUID),
+          SERVICE_TIMEOUT_MS,
+          `获取DFU服务超时(${SERVICE_TIMEOUT_MS}ms)`
+        );
+        return await waitConnected(
+          service.getCharacteristics(),
+          CHARS_TIMEOUT_MS,
+          `获取DFU特征超时(${CHARS_TIMEOUT_MS}ms)`
+        );
+      } finally {
+        device.removeEventListener('gattserverdisconnected', onDisconnect);
+      }
+    }
+
+    async gattConnect(device, { application = false, maxAttempts = application ? 3 : 4 } = {}) {
+      const role = application ? '应用' : 'Bootloader';
       const safeDisconnect = () => {
         try {
           device.gatt.disconnect();
@@ -534,34 +649,33 @@
 
       let lastErr = null;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const started = nowMs();
+        const timeout = application && attempt === 1 ? FIRST_APP_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
         try {
-          const server = device.gatt.connected
+          // A timed-out connect can finish during backoff. Never reuse it on a retry.
+          if (attempt > 1 && device.gatt.connected) {
+            this.log(`${role}重试前仍有旧连接，先断开`);
+            safeDisconnect();
+            await this.delayPromise(GATT_SETTLE_MS);
+            if (device.gatt.connected) throw new Error('旧 GATT 连接尚未释放');
+          }
+          const reuse = device.gatt.connected;
+          const server = reuse
             ? device.gatt
-            : await withTimeout(device.gatt.connect(), CONNECT_TIMEOUT_MS, `GATT连接超时(${CONNECT_TIMEOUT_MS}ms)`);
-          this.log('connected to gatt server');
-          
-          // 增加 300ms 延迟，给浏览器和设备一些时间稳定 GATT 服务列表并避免竞争
-          await this.delayPromise(300);
-
-          const service = await withTimeout(
-            server.getPrimaryService(serviceUUID),
-            SERVICE_TIMEOUT_MS,
-            `获取DFU服务超时(${SERVICE_TIMEOUT_MS}ms)`
-          ).catch(() => {
-            throw new Error('Unable to find DFU service');
-          });
-          this.log('found DFU service');
-          return await withTimeout(
-            service.getCharacteristics(),
-            CHARS_TIMEOUT_MS,
-            `获取DFU特征超时(${CHARS_TIMEOUT_MS}ms)`
-          );
+            : await withTimeout(device.gatt.connect(), timeout, `GATT连接超时(${timeout}ms)`);
+          if (!server.connected) throw new Error('GATT 连接已断开');
+          const connected = nowMs();
+          this.log(`${role} GATT ${reuse ? '复用已有连接' : '连接请求已返回'}（第 ${attempt}/${maxAttempts} 次，耗时 ${Math.round(connected - started)} ms）`);
+          const chars = await this.discoverDfuCharacteristics(device, server);
+          this.log(`${role} DFU 服务和特征已就绪，连接后等待 ${Math.round(nowMs() - connected)} ms`);
+          return chars;
         } catch (err) {
-          lastErr = err;
+          // The picker has already returned. Missing services must not look like a cancelled picker.
+          lastErr = err?.name === 'NotFoundError' ? new Error(`${role}未找到 DFU 服务或特征`) : err;
           safeDisconnect();
           if (attempt < maxAttempts) {
             const retryDelay = 1000 + (attempt - 1) * 1000;
-            this.log(`连接或服务发现尚未稳定，等待后重试（第 ${attempt}/${maxAttempts} 次）: ${getErrorMessage(err)}`);
+            this.log(`${role}连接或服务发现失败（第 ${attempt}/${maxAttempts} 次，耗时 ${Math.round(nowMs() - started)} ms），${retryDelay} ms 后重试，${getErrorMessage(lastErr)}`);
             await this.delayPromise(retryDelay);
             continue;
           }
@@ -572,7 +686,7 @@
 
     handleNotification = (event) => {
       const view = event.target.value;
-      if (view.byteLength < 3) return;
+      if (view.byteLength < 2) return;
       const response = view.getUint8(0);
       if (response !== OP.RESPONSE && response !== OP.BUTTON_RESPONSE) return;
       const operation = view.getUint8(1);
@@ -580,24 +694,13 @@
       // CRC_GET notifications are PRNs. Object verification uses SELECT, whose
       // distinct opcode cannot be confused with a delayed packet notification.
       if (response === OP.RESPONSE && operation === OP.CALCULATE_CHECKSUM[0]) {
-        if (this.prnResolver) {
-          const resolver = this.prnResolver;
-          this.prnResolver = null;
-          const result = view.getUint8(2);
-          if (result === 0x01) {
-            resolver.resolve(view);
-          } else {
-            const err = (result === 0x0B)
-              ? `PRN Error: ${EXTENDED_ERROR_MSG[view.getUint8(3)] || 'Unknown extended error'}`
-              : `PRN Error: ${RESPONSE_MSG[result] || 'Unknown response error'}`;
-            resolver.reject(new Error(err));
-          }
-        } else if (this.prn > 0) {
-          this.prnQueue.push(view);
-        }
+        // Only one window is in flight. A notification may precede the write promise.
+        if (this.prnResolver) this.prnResolver.resolve(view);
+        else if (this.prn > 0) this.earlyPrn = view;
         return;
       }
 
+      if (view.byteLength < 3) return;
       const target = this.notifyFns[operation];
       if (!target || (target.response != null && target.response !== response)) return;
       const result = view.getUint8(2);
@@ -621,6 +724,8 @@
 
     bindDisconnectHandler(device) {
       if (!device) return;
+      this.prnResolver?.reject(new Error('DFU connection changed'));
+      this.earlyPrn = null;
       if (this.disconnectDevice && this.disconnectHandler) {
         try {
           this.disconnectDevice.removeEventListener('gattserverdisconnected', this.disconnectHandler);
@@ -630,6 +735,8 @@
       const handler = () => {
         if (this.disconnectHandler !== handler) return;
         this.connectionGeneration++;
+        this.prnResolver?.reject(new Error('Device disconnected'));
+        this.earlyPrn = null;
         const pending = this.notifyFns;
         this.notifyFns = {};
         for (const key of Object.keys(pending)) {
@@ -641,7 +748,7 @@
         }
         this.controlChar = null;
         this.packetChar = null;
-        this.packetSize = DEFAULT_PACKET_SIZE;
+        this.packetSize = COMPAT_PACKET_SIZE;
         this.forceWriteWithResponse = false;
         this.connectedDevice = null;
         this.connectedControlChar?.removeEventListener('characteristicvaluechanged', this.handleNotification);
@@ -700,21 +807,31 @@
       if (!this.controlChar.properties.notify && !this.controlChar.properties.indicate) {
         throw new Error('Control characteristic does not allow notifications');
       }
-      await this.controlChar.startNotifications();
+      const generation = this.connectionGeneration;
+      await withTimeout(this.controlChar.startNotifications(), CHARS_TIMEOUT_MS, '开启 DFU 控制通知超时', device);
+      this.assertConnection(generation);
       this.bindNotificationHandler(this.controlChar, 'control');
       this.log('enabled control notifications');
       await this.configureTransport();
       return device;
     }
 
-    async configureTransport() {
+    async setPrn(value) {
       const prnView = new DataView(new ArrayBuffer(2));
-      prnView.setUint16(0, this.prn, LITTLE_ENDIAN);
+      prnView.setUint16(0, value, LITTLE_ENDIAN);
       await this.sendControl(OP.SET_PRN, prnView.buffer);
-      this.log(`configured PRN=${this.prn}`);
+      this.prn = value;
+      this.earlyPrn = null;
+      this.goodReceipts = 0;
+      this.log(`已设置 PRN=${value}，分片间隔 ${this.packetDelay} ms`);
+    }
 
-      this.packetSize = DEFAULT_PACKET_SIZE;
-      this.log(`使用 ${DEFAULT_PACKET_SIZE} 字节兼容分片进行传输`);
+    async configureTransport() {
+      // Reconnecting at full speed can repeat the failure that interrupted the last page.
+      this.packetDelay = Math.max(this.initialPacketDelay, this.packetDelay);
+      await this.setPrn(this.prn);
+      this.packetSize = COMPAT_PACKET_SIZE;
+      this.log(`初始化分片 ${COMPAT_PACKET_SIZE} B，固件分片 ${this.preferredPacketSize} B`);
     }
 
     sendOperation(characteristic, operation, buffer, response = OP.RESPONSE) {
@@ -765,49 +882,81 @@
     }
 
     async sendControl(operation, buffer) {
+      if (!this.controlChar) throw new Error('Device disconnected');
       const resp = await this.sendOperation(this.controlChar, operation, buffer);
       if (this.delay > 0) await this.delayPromise(this.delay);
       return resp;
     }
 
-    checkCrc(buffer, crcValue) {
+    checkCrc(buffer, length, crcValue) {
       if (!this.crc32) return true;
-      return this.crc32(new Uint8Array(buffer)) === crcValue;
+      return this.crc32(new Uint8Array(buffer, 0, length)) === crcValue;
+    }
+
+    slowDown() {
+      this.goodReceipts = 0;
+      if (this.adaptive) this.packetDelay = Math.min(15, Math.max(10, this.packetDelay + 4));
+    }
+
+    useCompatiblePackets() {
+      this.packetSize = COMPAT_PACKET_SIZE;
+      this.preferredPacketSize = COMPAT_PACKET_SIZE;
+      this.log(`回退到 ${COMPAT_PACKET_SIZE} B 兼容分片`);
+    }
+
+    assertConnection(generation) {
+      if (generation !== this.connectionGeneration || (this.connectedDevice && !this.connectedDevice.gatt.connected)) {
+        throw new Error('Device disconnected');
+      }
     }
 
     async writePacket(packet) {
       let attempts = 0;
       const maxAttempts = 3;
+      const generation = this.connectionGeneration;
+      const device = this.connectedDevice;
 
       while (attempts < maxAttempts) {
+        this.assertConnection(generation);
+        if (!this.packetChar) throw new Error('Device disconnected');
         const canWriteWithoutResponse = !this.forceWriteWithResponse &&
           this.packetChar.properties.writeWithoutResponse &&
           typeof this.packetChar.writeValueWithoutResponse === 'function';
 
         try {
+          let write;
           if (canWriteWithoutResponse) {
-            await this.packetChar.writeValueWithoutResponse(packet);
+            write = this.packetChar.writeValueWithoutResponse(packet);
+          } else if (this.packetChar.properties.write && typeof this.packetChar.writeValueWithResponse === 'function') {
+            write = this.packetChar.writeValueWithResponse(packet);
           } else {
-            await this.packetChar.writeValue(packet);
+            write = this.packetChar.writeValue(packet);
           }
+          await withTimeout(write, PACKET_WRITE_TIMEOUT_MS, 'DFU 分片写入超时，请重连后继续写入', device);
+          this.assertConnection(generation);
           return;
         } catch (err) {
+          this.assertConnection(generation);
           attempts++;
           const msg = getErrorMessage(err);
-          
+
           if (msg.includes('already in progress') && attempts < maxAttempts) {
+            this.slowDown();
+            this.writeRetries++;
             this.log(`GATT 操作进行中，等待 50ms 并重试（第 ${attempts}/${maxAttempts} 次）...`);
             await this.delayPromise(50);
             continue;
           }
 
-          if (canWriteWithoutResponse) {
+          if (canWriteWithoutResponse && this.packetSize === COMPAT_PACKET_SIZE) {
             const canFallbackToWriteWithResponse = this.packetChar.properties.write &&
-              typeof this.packetChar.writeValue === 'function' &&
+              (typeof this.packetChar.writeValueWithResponse === 'function' || typeof this.packetChar.writeValue === 'function') &&
               /NotSupportedError|GATT operation failed|unknown reason/i.test(msg);
             if (canFallbackToWriteWithResponse) {
               this.forceWriteWithResponse = true;
-              this.delay = Math.max(this.delay, 12);
+              this.slowDown();
+              this.writeRetries++;
+              this.packetDelay = Math.max(this.packetDelay, 12);
               this.log(`writeWithoutResponse 不稳定，切换到 writeValue 模式: ${msg}`);
               attempts = Math.max(0, attempts - 1);
               continue;
@@ -819,123 +968,193 @@
     }
 
     waitForPrn() {
-      const PRN_TIMEOUT_MS = 4000;
-      if (this.prnQueue && this.prnQueue.length > 0) {
-        const view = this.prnQueue.shift();
-        const offset = view.getUint32(3, LITTLE_ENDIAN);
-        const crc = view.getUint32(7, LITTLE_ENDIAN);
-        this.log(`PRN received (from queue): offset=${offset}, crc=0x${(crc >>> 0).toString(16).toUpperCase()}`);
-        return Promise.resolve();
+      if (this.earlyPrn) {
+        const receipt = this.earlyPrn;
+        this.earlyPrn = null;
+        return Promise.resolve(receipt);
       }
-
       return new Promise((resolve, reject) => {
-        let timeoutId = setTimeout(() => {
+        const finish = (fn, value) => {
+          clearTimeout(timer);
           this.prnResolver = null;
-          reject(new Error(`PRN response timeout (${PRN_TIMEOUT_MS}ms)`));
-        }, PRN_TIMEOUT_MS);
-
+          fn(value);
+        };
+        const timer = setTimeout(() => finish(reject, new Error(`PRN 超时 (${PRN_TIMEOUT_MS} ms)`)), PRN_TIMEOUT_MS);
         this.prnResolver = {
-          resolve: (view) => {
-            clearTimeout(timeoutId);
-            this.prnResolver = null;
-            const offset = view.getUint32(3, LITTLE_ENDIAN);
-            const crc = view.getUint32(7, LITTLE_ENDIAN);
-            this.log(`PRN received: offset=${offset}, crc=0x${(crc >>> 0).toString(16).toUpperCase()}`);
-            resolve();
-          },
-          reject: (err) => {
-            clearTimeout(timeoutId);
-            this.prnResolver = null;
-            reject(err);
-          }
+          resolve: value => finish(resolve, value),
+          reject: error => finish(reject, error)
         };
       });
     }
 
-    async transferData(dataBuffer, offset, start = 0, objectName, totalBytes) {
-      let cursor = start;
-      while (cursor < dataBuffer.byteLength) {
-        const end = Math.min(cursor + this.packetSize, dataBuffer.byteLength);
-        const packet = dataBuffer.slice(cursor, end);
-        try {
-          await this.writePacket(packet);
-        } catch (err) {
-          if (this.packetSize > DEFAULT_PACKET_SIZE) {
-            this.log(`分片大小 ${this.packetSize} 写入失败，回退到 ${DEFAULT_PACKET_SIZE}: ${getErrorMessage(err)}`);
-            this.packetSize = DEFAULT_PACKET_SIZE;
-            continue;
-          }
-          throw err;
-        }
-        if (this.delay > 0) await this.delayPromise(this.delay);
-        this.progress(objectName, totalBytes, offset + end);
-        cursor = end;
-
-        if (this.prn > 0) {
-          this.prnPacketCount++;
-          if (this.prnPacketCount >= this.prn) {
-            this.prnPacketCount = 0;
-            this.log(`sent ${this.prn} packets, waiting for PRN...`);
-            try {
-              await this.waitForPrn();
-            } catch (prnErr) {
-              this.log(`PRN 等待异常，禁用后续 PRN 流控并回退到兼容模式: ${getErrorMessage(prnErr)}`);
-              this.prn = 0; // Disable PRN flow control for the remainder of this session to prevent further hangs
-              this.forceWriteWithResponse = true; // Force write with response for ultimate flow control!
-              this.delay = Math.max(this.delay, 10); // Maintain a safe pacing delay
-              if (this.packetSize > DEFAULT_PACKET_SIZE) {
-                this.packetSize = DEFAULT_PACKET_SIZE;
-              }
-            }
-          }
-        }
-      }
+    async selectObject(type) {
+      const response = await this.sendControl(type);
+      if (response.byteLength < 12) throw new Error('DFU SELECT 响应长度无效');
+      return {
+        maxSize: response.getUint32(0, LITTLE_ENDIAN),
+        offset: response.getUint32(4, LITTLE_ENDIAN),
+        crc: response.getInt32(8, LITTLE_ENDIAN)
+      };
     }
 
-    async transferObject(buffer, createType, maxSize, offset, objectName, selectType) {
-      const start = offset - (offset % maxSize);
-      const end = Math.min(start + maxSize, buffer.byteLength);
-      const view = new DataView(new ArrayBuffer(4));
-      view.setUint32(0, end - start, LITTLE_ENDIAN);
-      await this.sendControl(createType, view.buffer);
-      // CREATE rolls back received bytes to the last EXECUTE, not necessarily
-      // the page inferred from SELECT's received offset. Verify before writing.
-      const selected = await this.sendControl(selectType);
-      if (selected.getUint32(4, LITTLE_ENDIAN) !== start ||
-          !this.checkCrc(buffer.slice(0, start), selected.getInt32(8, LITTLE_ENDIAN))) {
-        throw new Error('DFU 已提交数据与固件不一致，无法安全续传');
+    async verifyReceipt(transfer, expectedOffset, expectedCrc) {
+      const started = nowMs();
+      try {
+        const view = await this.waitForPrn();
+        if (view.byteLength < 3) throw new Error('PRN 响应不完整');
+        const result = view.getUint8(2);
+        if (result !== 0x01) {
+          const reason = result === 0x0B && view.byteLength > 3
+            ? EXTENDED_ERROR_MSG[view.getUint8(3)] : RESPONSE_MSG[result];
+          throw new Error(`PRN 错误 0x${result.toString(16)} ${reason || ''}`);
+        }
+        if (view.byteLength !== 11) throw new Error(`PRN 长度异常 (${view.byteLength} B)`);
+        const offset = view.getUint32(3, LITTLE_ENDIAN);
+        const crc = view.getInt32(7, LITTLE_ENDIAN);
+        if (offset !== expectedOffset || (this.crc32 && crc !== expectedCrc)) {
+          throw new Error(`PRN 校验异常，收到 offset=${offset}, CRC=0x${(crc >>> 0).toString(16)}`);
+        }
+      } catch (error) {
+        this.assertConnection(transfer.generation);
+        this.slowDown();
+        transfer.prnFailures++;
+        transfer.consecutiveFailures++;
+        this.log(`${getErrorMessage(error)}，查询设备进度（预期 ${expectedOffset} B）`);
+        // SELECT has a distinct opcode, so a late PRN cannot satisfy this query.
+        const selected = await this.selectObject(transfer.selectType);
+        this.assertConnection(transfer.generation);
+        if (this.prn > COMPAT_PRN) await this.setPrn(COMPAT_PRN);
+        if (selected.offset !== expectedOffset || (this.crc32 && selected.crc !== expectedCrc)) return false;
+        if (transfer.consecutiveFailures >= MAX_CONSECUTIVE_PRN_FAILURES) {
+          throw new Error('PRN 连续异常，请重连后继续写入');
+        }
+        this.log(`设备已确认 ${expectedOffset} B，分片间隔调整为 ${this.packetDelay} ms`);
+        return true;
       }
-      this.prnPacketCount = 0; // Reset PRN counter for the new object
-      this.prnQueue = []; // Clear PRN queue for the new object
-      await this.transferData(buffer.slice(start, end), start, 0, objectName, buffer.byteLength);
 
-      // Let the BLE / GATT queue settle for 100ms after heavy traffic before requesting checksum
-      await this.delayPromise(100);
+      transfer.consecutiveFailures = 0;
+      const waitMs = nowMs() - started;
+      const stats = transfer.pagePrn;
+      stats.count++;
+      stats.waitMs += waitMs;
+      stats.maxMs = Math.max(stats.maxMs, waitMs);
+      if (waitMs >= SLOW_PRN_MS) stats.slow++;
+      if (this.adaptive && ++this.goodReceipts >= 4) {
+        this.goodReceipts = 0;
+        const minimum = this.prn <= COMPAT_PRN || this.forceWriteWithResponse ? 10 : 4;
+        this.packetDelay = Math.max(minimum, this.packetDelay - 2);
+      }
+      return true;
+    }
 
-      // SELECT returns the same received offset/CRC as CRC_GET in the SDK,
-      // with an opcode that cannot collide with asynchronous PRN messages.
-      const response = await this.sendControl(selectType);
-      const crc = response.getInt32(8, LITTLE_ENDIAN);
-      const transferred = response.getUint32(4, LITTLE_ENDIAN);
-      const data = buffer.slice(0, transferred);
-      if (transferred !== end || !this.checkCrc(data, crc)) {
-        throw new Error('DFU object CRC校验失败');
+    async transferData(transfer, start, end, prefixCrc) {
+      const { buffer, generation } = transfer;
+      let cursor = start;
+      let checked = start;
+      let crc = prefixCrc;
+      let packets = 0;
+      while (cursor < end) {
+        this.assertConnection(generation);
+        const next = Math.min(cursor + this.packetSize, end);
+        const needReceipt = this.prn > 0 && packets + 1 === this.prn;
+        if (needReceipt) this.earlyPrn = null;
+        try {
+          await this.writePacket(buffer.slice(cursor, next));
+        } catch (err) {
+          this.assertConnection(generation);
+          // A timed-out write can still reach the device. Reconnect and SELECT
+          // before retrying, so it cannot land in a newly created object.
+          if (err instanceof DfuTimeoutError || this.packetSize <= COMPAT_PACKET_SIZE) throw err;
+          this.log(`${this.packetSize} B 分片写入失败，${getErrorMessage(err)}`);
+          return false;
+        }
+        if (this.packetDelay > 0) await this.delayPromise(this.packetDelay);
+        this.assertConnection(generation);
+        cursor = next;
+        packets++;
+        if (transfer.probeSize) {
+          // A successful browser write can still have been truncated by the link.
+          // SELECT does not reset the peripheral's packet receipt counter.
+          await this.delayPromise(100);
+          this.assertConnection(generation);
+          const probe = await this.selectObject(transfer.selectType);
+          if (probe.offset !== cursor || !this.checkCrc(buffer, cursor, probe.crc)) {
+            this.log(`首包校验失败，预期 ${cursor} B，收到 ${probe.offset} B，CRC=0x${(probe.crc >>> 0).toString(16)}`);
+            return false;
+          }
+          transfer.probeSize = false;
+          this.log(`设备已确认首个 ${cursor - start} B 固件分片`);
+        }
+        if (needReceipt) {
+          // The device reports CRC over the whole image prefix, including prior pages.
+          if (this.crc32) crc = this.crc32(new Uint8Array(buffer, checked, cursor - checked), crc);
+          if (!await this.verifyReceipt(transfer, cursor, crc)) return false;
+          checked = cursor;
+          packets = 0;
+        }
+        if (cursor < end) this.progress(transfer, cursor);
       }
-      this.log(`written ${transferred} bytes`);
-      await this.sendControl(OP.EXECUTE);
-      await this.delayPromise(Math.max(this.delay, DFU_OBJECT_EXECUTE_SETTLE_MS));
-      if (end < buffer.byteLength) {
-        await this.transferObject(buffer, createType, maxSize, transferred, objectName, selectType);
-      } else {
-        this.log('transfer complete');
+      return true;
+    }
+
+    async transferObject(transfer, start, end) {
+      const { buffer, createType, selectType, generation } = transfer;
+      const size = new DataView(new ArrayBuffer(4));
+      size.setUint32(0, end - start, LITTLE_ENDIAN);
+      const started = nowMs();
+      const stats = { count: 0, waitMs: 0, maxMs: 0, slow: 0 };
+      transfer.pagePrn = stats;
+      for (let attempt = 0; attempt <= MAX_OBJECT_RETRIES; attempt++) {
+        this.assertConnection(generation);
+        if (attempt > 0) {
+          // A refused or truncated probe says nothing about the 20-byte link's pacing.
+          if (!transfer.probeSize) {
+            this.slowDown();
+            if (this.prn > COMPAT_PRN) await this.setPrn(COMPAT_PRN);
+          }
+          if (this.packetSize > COMPAT_PACKET_SIZE) this.useCompatiblePackets();
+          transfer.probeSize = false;
+          transfer.retries++;
+          this.log(`从 ${start} B 重试当前对象（${attempt}/${MAX_OBJECT_RETRIES}），PRN=${this.prn}，间隔 ${this.packetDelay} ms`);
+          this.progress(transfer, start, true);
+        }
+        await this.sendControl(createType, size.buffer);
+        // CREATE rolls back to the last EXECUTE. Verify that prefix on every attempt.
+        const prefix = await this.selectObject(selectType);
+        if (prefix.offset !== start || !this.checkCrc(buffer, start, prefix.crc)) {
+          throw new Error('DFU 已提交数据与固件不一致，无法安全续传');
+        }
+        const received = await this.transferData(transfer, start, end, prefix.crc);
+        await this.delayPromise(100);
+        this.assertConnection(generation);
+        if (!received) continue;
+        const selected = await this.selectObject(selectType);
+        if (selected.offset !== end || !this.checkCrc(buffer, end, selected.crc)) {
+          this.log(`对象校验失败，预期 ${end} B，收到 ${selected.offset} B，CRC=0x${(selected.crc >>> 0).toString(16)}`);
+          continue;
+        }
+
+        // An ambiguous EXECUTE must go through the normal resume path, never CREATE again here.
+        this.assertConnection(generation);
+        await this.sendControl(OP.EXECUTE);
+        await this.delayPromise(Math.max(this.delay, DFU_OBJECT_EXECUTE_SETTLE_MS));
+        this.progress(transfer, end, true);
+        const rate = speedKiB(end - start, nowMs() - started);
+        transfer.receipts += stats.count;
+        transfer.waitMs += stats.waitMs;
+        const wait = stats.count ? `，PRN ${stats.count} 次，平均等待 ${(stats.waitMs / stats.count).toFixed(1)} ms` +
+          `，最长 ${stats.maxMs.toFixed(1)} ms，≥${SLOW_PRN_MS} ms 共 ${stats.slow} 次` : '';
+        this.log(`written ${end} bytes，${rate.toFixed(2)} KiB/s，间隔 ${this.packetDelay} ms${wait}`);
+        return;
       }
+      throw new Error(`DFU object CRC校验失败，已重试 ${MAX_OBJECT_RETRIES} 次`);
     }
 
     async transfer(buffer, objectName, selectType, createType) {
-      const resp = await this.sendControl(selectType);
-      const maxSize = resp.getUint32(0, LITTLE_ENDIAN);
-      const offset = resp.getUint32(4, LITTLE_ENDIAN);
-      const crc = resp.getInt32(8, LITTLE_ENDIAN);
+      const generation = this.connectionGeneration;
+      const started = nowMs();
+      const { maxSize, offset, crc } = await this.selectObject(selectType);
+      this.assertConnection(generation);
       const isCommand = selectType === OP.SELECT_COMMAND;
       if (!maxSize || !buffer.byteLength || (isCommand && buffer.byteLength > maxSize)) {
         throw new Error('DFU object size 无效');
@@ -943,8 +1162,7 @@
       if (!isCommand && offset > buffer.byteLength) {
         throw new Error('DFU offset 超出固件长度');
       }
-      const prefixMatches = offset <= buffer.byteLength &&
-        this.checkCrc(buffer.slice(0, offset), crc);
+      const prefixMatches = offset <= buffer.byteLength && this.checkCrc(buffer, offset, crc);
       let restartOffset = isCommand ? 0 : offset;
       if (offset > 0 && prefixMatches &&
           (offset === buffer.byteLength || (!isCommand && offset % maxSize === 0))) {
@@ -966,8 +1184,27 @@
         // CREATE + SELECT below confirms that its committed prefix is intact.
         restartOffset -= maxSize;
       }
-      this.progress(objectName, buffer.byteLength, 0);
-      await this.transferObject(buffer, createType, maxSize, restartOffset, objectName, selectType);
+      const firstPage = restartOffset - (restartOffset % maxSize);
+      if (!isCommand && this.preferredPacketSize > COMPAT_PACKET_SIZE) {
+        this.packetSize = this.preferredPacketSize;
+      }
+      const transfer = {
+        buffer, objectName, selectType, createType, generation,
+        probeSize: !isCommand && this.packetSize > COMPAT_PACKET_SIZE && buffer.byteLength - firstPage > COMPAT_PACKET_SIZE,
+        receipts: 0, waitMs: 0, retries: 0, prnFailures: 0, consecutiveFailures: 0,
+        sampleOffset: firstPage, sampleTime: nowMs(), speed: 0
+      };
+      this.writeRetries = 0;
+      this.progress(transfer, firstPage, true);
+      for (let start = firstPage; start < buffer.byteLength; start += maxSize) {
+        await this.transferObject(transfer, start, Math.min(start + maxSize, buffer.byteLength));
+      }
+      const elapsed = nowMs() - started;
+      const bytes = buffer.byteLength - firstPage;
+      const rate = speedKiB(bytes, elapsed);
+      const receipts = transfer.receipts ? `，有效 PRN ${transfer.receipts} 次，累计等待 ${(transfer.waitMs / 1000).toFixed(2)} s` : '';
+      this.log(`${objectName} transfer complete，${bytes} B，耗时 ${(elapsed / 1000).toFixed(2)} s，` +
+        `平均 ${rate.toFixed(2)} KiB/s${receipts}，PRN 异常 ${transfer.prnFailures} 次，分片重试 ${this.writeRetries} 次，对象重试 ${transfer.retries} 次`);
     }
 
     requestDevice(filters) {
@@ -980,18 +1217,22 @@
     async switchToDfuMode(device, useTemporaryName, confirmTarget) {
       let switching = false;
       try {
-        const chars = await this.gattConnect(device);
+        const chars = await this.gattConnect(device, { application: true });
         this.bindDisconnectHandler(device);
-        const identity = await readApplicationIdentity(device.gatt).catch(error => {
+        const generation = this.connectionGeneration;
+        const application = await readApplicationIdentity(device.gatt).catch(error => {
           throw new Error(`无法读取设备型号：${getErrorMessage(error)}`);
         });
-        if (!confirmTarget(device, identity)) return null;
         const buttonChar = chars.find(c => c.uuid === BUTTON_UUID);
         if (!buttonChar || (!buttonChar.properties.notify && !buttonChar.properties.indicate)) {
           throw new Error('该设备缺少 Buttonless DFU 服务。设备已在升级模式时，请使用恢复入口');
         }
+        if (!await confirmTarget(device, application)) return null;
+        this.assertConnection(generation);
+        setDfuStatus(`正在将 ${device.name || '墨水屏'} 切换到升级模式…`);
         this.bindNotificationHandler(buttonChar, 'button');
-        await buttonChar.startNotifications();
+        await withTimeout(buttonChar.startNotifications(), CHARS_TIMEOUT_MS, '开启升级切换通知超时', device);
+        this.assertConnection(generation);
 
         let name = '';
         let nameConfirmed = false;
@@ -1041,14 +1282,18 @@
 
     async update(device, initData, firmwareData, beforeWrite) {
       this.releaseConnection();
+      let writingFirmware = false;
       try {
         await this.connect(device);
         beforeWrite?.();
         this.log('transferring init');
         await this.transfer(initData, 'init', OP.SELECT_COMMAND, OP.CREATE_COMMAND);
         this.log('transferring firmware');
+        writingFirmware = true;
         await this.transfer(firmwareData, 'firmware', OP.SELECT_DATA, OP.CREATE_DATA);
       } catch (error) {
+        // A failed large write can tear down the link before in-place recovery.
+        if (writingFirmware && this.preferredPacketSize > COMPAT_PACKET_SIZE) this.useCompatiblePackets();
         this.releaseConnection();
         throw error;
       }
@@ -1136,10 +1381,10 @@
         throw new Error('所选设备与主界面记录的设备不同，请重新选择原设备');
       }
       session.appDevice = device;
-      setDfuStatus(`正在将 ${device.name || '墨水屏'} 切换到升级模式…`);
+      setDfuStatus(`正在连接 ${device.name || '墨水屏'} 并核对型号…`);
       const result = await session.dfu.switchToDfuMode(device, useTemporaryName, confirmApplicationTarget);
       if (!result) {
-        setDfuStatus('已取消固件与设备匹配确认');
+        setDfuStatus('已取消升级，设备未切换到升级模式');
         return;
       }
       session.expectedName = result.name;
@@ -1182,7 +1427,7 @@
     if (session.appDevice && device.name !== 'DfuTarg') throw new Error('请选择本次设备广播的 DfuTarg');
     const name = device.name || '未命名设备';
     const packageProfile = dfuPackage.profile || '基础固件包（没有应用型号）';
-    const message = `已选择 ${name}，固件包适用 ${packageProfile}。网页无法读取此升级设备的型号或确认它与原设备相同。请确认附近只有目标设备处于升级模式，并核对实物型号后继续。`;
+    const message = `已选择 ${name}，固件包适用 ${packageProfile}。网页无法读取此升级设备的型号或确认它与原设备相同。请确认附近只有目标设备处于升级模式，并核对实物型号。\n\n升级模式下无法读取电压，请手动检查电池电量，确保升级期间供电稳定。\n现在写入固件吗？`;
     return window.confirm(message) ? { device, matchedApplication: false } : null;
   }
 
@@ -1258,8 +1503,8 @@
     setDfuStatus('正在重连原来的墨水屏，读取应用版本…');
     try {
       const server = await withTimeout(device.gatt.connect(), CONNECT_TIMEOUT_MS, '设备仍在重启或暂时无法连接');
-      const value = await readApplicationIdentity(server);
-      setDfuStatus(`升级完成，已确认 ${device.name || '原设备'} 恢复运行。应用协议版本 ${formatVersionValue(value.getUint8(0))}。`);
+      const { identity } = await readApplicationIdentity(server);
+      setDfuStatus(`升级完成，已确认 ${device.name || '原设备'} 恢复运行。应用协议版本 ${formatVersionValue(identity.getUint8(0))}。`);
       emitLog('升级后已读取原设备的应用协议版本');
       verificationDevice = null;
     } catch (error) {

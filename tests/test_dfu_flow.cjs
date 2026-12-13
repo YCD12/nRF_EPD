@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { getEventListeners } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -44,6 +45,7 @@ function peripheral(name, id, characteristics, identity = full750) {
       if (uuid === 0xfe59) return { getCharacteristics: async () => characteristics };
       assert.equal(uuid, '62750001-d828-918d-fb46-b6c11c675aec');
       return { async getCharacteristic(uuid) {
+        if (uuid === '62750002-d828-918d-fb46-b6c11c675aec') return target.telemetry;
         assert.equal(uuid, '62750003-d828-918d-fb46-b6c11c675aec');
         return { readValue: async () => new DataView(Uint8Array.from(identity).buffer) };
       } };
@@ -62,7 +64,7 @@ function packageFile(tag = 'EPD750ID', identity = full750) {
 }
 
 async function fixture({ renameResult = 1, confirm = false, handoff = null, interrupt = false,
-  identity = full750, firmware = packageFile() } = {}) {
+  identity = full750, firmware = packageFile(), reports = ['v=3150'] } = {}) {
   const picks = [];
   const requests = [];
   const confirmations = [];
@@ -79,8 +81,17 @@ async function fixture({ renameResult = 1, confirm = false, handoff = null, inte
   const button = characteristic(3, 0x20, payload => payload[0] === 2 ? renameResult : 1);
   const control = characteristic(1, 0x60);
   const app = peripheral('NRF_EPD_ONE', 'app', [button], identity);
+  app.telemetry = new EventTarget();
+  app.telemetry.properties = { notify: true };
+  app.telemetry.startNotifications = async () => {
+    // Firmware queues this burst as soon as the notification descriptor is written.
+    for (const text of ['config', 'mtu=247 rle=1', ...reports]) {
+      app.telemetry.value = new DataView(new TextEncoder().encode(text).buffer);
+      app.telemetry.dispatchEvent(new Event('characteristicvaluechanged'));
+    }
+  };
   const boot = peripheral(temporaryName, 'boot', [control, characteristic(2)]);
-  const window = { confirm(message) { confirmations.push(message); return confirm; } };
+  const window = { confirm(message) { confirmations.push(message); return Array.isArray(confirm) ? confirm.shift() : confirm; } };
   const context = { window, TextEncoder, TextDecoder, crypto: {
     getRandomValues(bytes) { bytes.set([0x12, 0x34, 0x56, 0x78]); return bytes; },
   }, setTimeout, clearTimeout,
@@ -118,10 +129,12 @@ async function fixture({ renameResult = 1, confirm = false, handoff = null, inte
 }
 
 test('sets a per-device name before ENTER, waits for a separate click, then verifies the original app', async () => {
-  const f = await fixture();
+  const f = await fixture({ confirm: true });
   f.picks.push(f.app);
   await f.click('dfuSwitchModeButton');
   assert.equal(f.requests.length, 1);
+  assert.match(f.confirmations[0], /NRF_EPD_ONE[\s\S]*3\.15 V（3150 mV）[\s\S]*电池电量充足/);
+  assert.equal(getEventListeners(f.app.telemetry, 'characteristicvaluechanged').length, 0);
   assert.deepEqual(f.button.writes, [[2, temporaryName.length, ...Buffer.from(temporaryName)], [1]]);
   assert.equal(f.window.getDfuPageState().expectedName, temporaryName);
   assert.match(f.element('dfuPrecheck').textContent, /DFU 应用版本: 0xaa/);
@@ -138,6 +151,54 @@ test('sets a per-device name before ENTER, waits for a separate click, then veri
   assert.match(f.status(), /Bootloader 已确认/);
   await f.click('dfuVerifyButton');
   assert.match(f.status(), /NRF_EPD_ONE 恢复运行.*0x21/);
+  assert.equal(f.confirmations.length, 1, 'no duplicate prompt when picking the bound bootloader or verifying');
+});
+
+for (const id of ['dfuSwitchModeButton', 'dfuCompatSwitchButton']) {
+  test(`cancelling the low battery prompt before ${id} leaves the app untouched`, async () => {
+    const f = await fixture({ reports: ['v=3150bad', 'v=2800'] });
+    f.picks.push(f.app);
+    await f.click(id);
+    assert.match(f.confirmations[0], /2\.80 V（2800 mV）[\s\S]*电量偏低.*更换电池/);
+    assert.deepEqual(f.button.writes, []);
+    assert.equal(f.app.gatt.connected, false);
+    assert.equal(f.window.getDfuPageState().hasPendingSession, false);
+    assert.equal(f.window.getDfuPageState().packageReady, true);
+    assert.match(f.status(), /已取消升级/);
+  });
+}
+
+test('each device selection gets a fresh reading, with a manual reminder for unavailable voltage', async () => {
+  const reports = ['v=2801'];
+  const f = await fixture({ reports, confirm: [false, true] });
+  f.picks.push(f.app, f.app);
+  await f.click('dfuSwitchModeButton');
+  assert.match(f.confirmations[0], /2801 mV/);
+  assert.doesNotMatch(f.confirmations[0], /偏低/);
+  reports[0] = 'v=0';
+  await f.click('dfuSwitchModeButton');
+  assert.match(f.confirmations[1], /未读取到设备电压[\s\S]*手动检查电池电量/);
+  assert.doesNotMatch(f.confirmations[1], /2801|偏低/);
+  assert.equal(f.button.writes.length, 2);
+});
+
+test('a missing battery notification falls back to a manual check and removes the listener', async () => {
+  const f = await fixture({ reports: [] });
+  f.picks.push(f.app);
+  await f.click('dfuSwitchModeButton');
+  assert.match(f.confirmations[0], /手动检查电池电量/);
+  assert.equal(getEventListeners(f.app.telemetry, 'characteristicvaluechanged').length, 0);
+  assert.deepEqual(f.button.writes, []);
+});
+
+test('a disconnect while checking voltage cannot trigger a switch or a confirmation', async () => {
+  const f = await fixture({ confirm: true });
+  f.app.telemetry.startNotifications = async () => f.app.gatt.disconnect();
+  f.picks.push(f.app);
+  await f.click('dfuSwitchModeButton');
+  assert.match(f.status(), /检查电池电量时设备已断开/);
+  assert.deepEqual(f.confirmations, []);
+  assert.deepEqual(f.button.writes, []);
 });
 
 test('the same name with a different application identity is rejected before switching', async () => {
@@ -150,14 +211,14 @@ test('the same name with a different application identity is rejected before swi
 });
 
 test('a declined temporary name offers DfuTarg recovery and requires confirmation before writing', async () => {
-  const f = await fixture({ renameResult: 2 });
+  const f = await fixture({ renameResult: 2, confirm: [true, false] });
   f.boot.name = 'DfuTarg';
   f.picks.push(f.app, f.boot);
   await f.click('dfuSwitchModeButton');
   assert.equal(f.window.getDfuPageState().nameConfirmed, false);
   await f.click('dfuStartButton');
   assert.ok(f.requests[1].filters.some(filter => filter.name === 'DfuTarg'));
-  assert.match(f.confirmations[0], /确认.*DfuTarg|DfuTarg.*确认/);
+  assert.match(f.confirmations[1], /确认.*DfuTarg|DfuTarg.*确认/);
   assert.deepEqual(f.transfers, []);
 });
 
@@ -178,7 +239,9 @@ test('compatible switching only sends ENTER and offers the recovery chooser', as
   await f.click('dfuCompatSwitchButton');
   assert.deepEqual(f.button.writes, [[1]]);
   await f.click('dfuStartButton');
-  assert.equal(f.confirmations.length, 1);
+  assert.equal(f.confirmations.length, 2);
+  assert.match(f.confirmations[0], /电池电量/);
+  assert.match(f.confirmations[1], /DfuTarg/);
   assert.deepEqual(f.transfers, ['init', 'firmware']);
   assert.equal(f.window.getDfuPageState().canVerify, false);
   assert.match(f.status(), /连接实际升级的设备/);
@@ -192,7 +255,8 @@ test('a confirmed temporary name cannot be replaced by a generic DfuTarg', async
   await f.click('dfuManualPickButton');
   assert.deepEqual(f.requests[1].filters, [{ name: temporaryName }]);
   assert.match(f.status(), new RegExp(temporaryName));
-  assert.deepEqual(f.confirmations, []);
+  assert.equal(f.confirmations.length, 1);
+  assert.match(f.confirmations[0], /电池电量/);
   assert.deepEqual(f.control.writes, []);
   assert.deepEqual(f.transfers, []);
 });
@@ -203,6 +267,7 @@ test('standalone recovery requires physical confirmation and cannot verify an ap
   f.picks.push(f.boot);
   await f.click('dfuManualPickButton');
   assert.match(f.confirmations[0], /4\.2 寸 SSD1619 Lite.*无法读取/);
+  assert.match(f.confirmations[0], /手动检查电池电量/);
   assert.deepEqual(f.transfers, ['init', 'firmware']);
   assert.equal(f.window.getDfuPageState().canVerify, false);
 });
@@ -229,7 +294,7 @@ for (const [tag, packageIdentity, identity] of [
 }
 
 test('4.2 package matches the 4.2 application and displays its product', async () => {
-  const f = await fixture({ identity: lite420, firmware: packageFile('EPD420ID', lite420) });
+  const f = await fixture({ confirm: true, identity: lite420, firmware: packageFile('EPD420ID', lite420) });
   f.picks.push(f.app, f.boot);
   await f.click('dfuSwitchModeButton');
   await f.click('dfuStartButton');
@@ -239,7 +304,7 @@ test('4.2 package matches the 4.2 application and displays its product', async (
 });
 
 test('4.2 BW recognizes the black/white application and updates it', async () => {
-  const f = await fixture({ identity: lite420BW, firmware: packageFile('EPD420BW', lite420BW) });
+  const f = await fixture({ confirm: true, identity: lite420BW, firmware: packageFile('EPD420BW', lite420BW) });
   f.picks.push(f.app, f.boot);
   await f.click('dfuSwitchModeButton');
   await f.click('dfuStartButton');
@@ -249,9 +314,12 @@ test('4.2 BW recognizes the black/white application and updates it', async () =>
 
 test('legacy application identity requires separate confirmation before any switch write', async () => {
   const f = await fixture({ identity: [0x20] });
+  f.app.telemetry.startNotifications = async () => { throw new Error('unsupported'); };
   f.picks.push(f.app);
   await f.click('dfuSwitchModeButton');
   assert.match(f.confirmations[0], /型号未上报.*7\.5 寸 UC8179 Full/);
+  assert.match(f.confirmations[0], /手动检查电池电量/);
+  assert.equal(f.confirmations.length, 1);
   assert.deepEqual(f.button.writes, []);
   assert.equal(f.app.gatt.connected, false);
 });
@@ -274,7 +342,7 @@ for (const [tag, identity, message] of [
 }
 
 test('interrupted writes can only resume on the previously validated bootloader', async () => {
-  const f = await fixture({ interrupt: true });
+  const f = await fixture({ confirm: true, interrupt: true });
   f.picks.push(f.app, f.boot);
   await f.click('dfuSwitchModeButton');
   await f.click('dfuStartButton');
@@ -284,5 +352,6 @@ test('interrupted writes can only resume on the previously validated bootloader'
   await f.click('dfuStartButton');
   assert.equal(f.requests.length, 2);
   assert.deepEqual(f.transfers, ['init', 'firmware', 'init', 'firmware']);
+  assert.equal(f.confirmations.length, 1);
   assert.match(f.status(), /Bootloader 已确认/);
 });

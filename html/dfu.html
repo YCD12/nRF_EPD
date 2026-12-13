@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="墨水屏控制台">
   <title>固件升级 · EPD 控制台</title>
   <link rel="shortcut icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="css/main.css?v=20261211a">
+  <link rel="stylesheet" href="css/main.css?v=20261213c">
 </head>
 
 <body>
@@ -56,7 +56,7 @@
           <div class="step-badge step-pill">02</div>
           <div class="step-body">
             <h3 id="dfuSwitchHeading">选择墨水屏</h3>
-            <p class="step-desc">选择平时连接的墨水屏。设备型号与固件包匹配后，网页会尝试设置专用蓝牙名称并让它重启。</p>
+            <p class="step-desc">选择平时连接的墨水屏。网页会核对型号并检查电池电量，确认后设备将重启进入升级模式。</p>
             <div class="step-action">
               <button id="dfuSwitchModeButton" type="button" class="primary" disabled>选择墨水屏并切换</button>
             </div>
@@ -112,15 +112,24 @@
         <summary>高级传输设置</summary>
         <div class="dfu-options-group">
           <div class="dfu-select-row">
-            <label for="dfuPrnValue">PRN 流控分片</label>
+            <label for="dfuPrnValue">回执间隔（PRN）</label>
             <select id="dfuPrnValue" aria-describedby="dfuPrnHint">
-              <option value="0">禁用（PRN = 0，PC / Chrome 高速传输）</option>
-              <option value="12" selected>12（默认，移动端推荐 / 高兼容）</option>
-              <option value="16">16</option>
-              <option value="32">32</option>
+              <option value="16" selected>每 16 包（默认，自适应）</option>
+              <option value="12">每 12 包（兼容模式）</option>
+              <option value="32">每 32 包（适合稳定连接）</option>
+              <option value="0">关闭分片回执（仅按对象校验）</option>
             </select>
           </div>
-          <p id="dfuPrnHint" class="dfu-hint">Packet Receipt Notification：控制设备确认接收数据的间隔。</p>
+          <p id="dfuPrnHint" class="dfu-hint">网页根据回执调整发送速度。回执异常时会核对设备进度，并将超过 12 包的间隔降至 12 包。</p>
+          <div class="dfu-select-row">
+            <label for="dfuPacketSize">固件分片大小</label>
+            <select id="dfuPacketSize" aria-describedby="dfuPacketHint">
+              <option value="40" selected>40 字节（默认，首包校验）</option>
+              <option value="20">20 字节（兼容模式）</option>
+              <option value="60">60 字节（试用）</option>
+            </select>
+          </div>
+          <p id="dfuPacketHint" class="dfu-hint">初始化使用 20 字节。固件默认先试写 40 字节，若设备拒绝或首包校验不通过，连接正常时会改用 20 字节重传当前对象。</p>
         </div>
       </details>
 
@@ -167,10 +176,10 @@
     });
   }
   </script>
-  <script defer src="js/console_ui.js?v=20261211a"></script>
-  <script defer src="js/dfu.js?v=20261211a"></script>
-  <script defer src="js/dfu_page.js?v=20261211a"></script>
-  <script defer src="js/site_statistics.js?v=20261211a"></script>
+  <script defer src="js/console_ui.js?v=20261213c"></script>
+  <script defer src="js/dfu.js?v=20261213c"></script>
+  <script defer src="js/dfu_page.js?v=20261213c"></script>
+  <script defer src="js/site_statistics.js?v=20261213c"></script>
 </body>
 
 </html>

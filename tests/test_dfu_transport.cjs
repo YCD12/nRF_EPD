@@ -9,22 +9,24 @@ const vm = require('node:vm');
 const filename = path.resolve(__dirname, '../html/js/dfu.js');
 const source = fs.readFileSync(filename, 'utf8');
 
-function harness(prn = 0) {
+function harness(prn = 0, packetSize = 20) {
   const timers = new Map();
   let nextTimer = 0;
+  let clock = 0;
   const window = {};
   vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,
     'window.__transport = { LocalSecureDfu, makeCrc32, OP };})();'), {
-    window, navigator: {}, TextDecoder,
+    window, navigator: {}, TextDecoder, performance: { now: () => clock },
     setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
   }, { filename });
   const { LocalSecureDfu, makeCrc32, OP } = window.__transport;
   const crc32 = makeCrc32();
-  const client = new LocalSecureDfu(crc32, {}, 0, { prn });
+  const client = new LocalSecureDfu(crc32, {}, 0, { prn, packetSize });
   client.delay = 0;
   return {
     client, crc32, OP, timers,
+    advance(ms) { clock += ms; },
     fire(ms) {
       const pending = [...timers].filter(([, timer]) => timer.ms === ms);
       assert.ok(pending.length, `expected a ${ms}ms timer`);
@@ -56,6 +58,7 @@ function device() {
   const listeners = new Set();
   return {
     gatt: { connected: true },
+    get listenerCount() { return listeners.size; },
     addEventListener(event, listener) { listeners.add(listener); },
     removeEventListener(event, listener) { listeners.delete(listener); },
     disconnect() {
@@ -69,6 +72,138 @@ function bind(client, control) {
   client.controlChar = control;
   client.bindNotificationHandler(control, 'control');
 }
+
+test('only the first application connection gets the longer timeout', async () => {
+  for (const application of [true, false]) {
+    const { client, fire, timers } = harness();
+    const delays = [];
+    client.delayPromise = async ms => { delays.push(ms); };
+    const link = device();
+    link.gatt = { connected: false, connect: () => new Promise(() => {}), disconnect() {} };
+    const connecting = application ? client.switchToDfuMode(link) : client.connect(link);
+    const rejected = assert.rejects(connecting, /GATT连接超时\(5000ms\)/);
+    for (const ms of application ? [8000, 5000, 5000] : [5000, 5000, 5000, 5000]) {
+      fire(ms);
+      await flush();
+    }
+    await rejected;
+    assert.deepEqual(delays, application ? [1000, 2000] : [1000, 2000, 3000]);
+    assert.equal(timers.size, 0);
+  }
+});
+
+test('bootloader retries on the same device after a dropped link, discovery timeout and another drop', async () => {
+  const { client, fire, timers } = harness();
+  const link = device();
+  const reads = [];
+  let attempts = 0;
+  let lateService;
+  let staleReads = 0;
+  const chars = [characteristic(), characteristic()];
+  link.gatt = {
+    connected: false,
+    async connect() { attempts++; this.connected = true; return this; },
+    disconnect() { link.disconnect(); },
+    async getPrimaryService() {
+      reads.push(attempts);
+      if (attempts === 2) return new Promise(resolve => { lateService = resolve; });
+      if (attempts === 3) return new Promise(() => {});
+      return { getCharacteristics: async () => chars };
+    },
+  };
+  client.delayPromise = async ms => {
+    // Some stacks clear connected before delivering the disconnect event.
+    if (ms === 300 && attempts === 1) link.gatt.connected = false;
+  };
+  const result = client.gattConnect(link);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, [2]);
+  fire(6000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, [2, 3]);
+  link.disconnect();
+  assert.equal(await result, chars);
+  assert.deepEqual(reads, [2, 3, 4]);
+  lateService({ getCharacteristics() { staleReads++; } });
+  await flush();
+  assert.equal(staleReads, 0);
+  assert.equal(link.listenerCount, 0);
+  assert.equal(timers.size, 0);
+});
+
+for (const stage of ['service', 'characteristics']) {
+  test(`a disconnect during ${stage} discovery immediately releases its timer and listener`, async () => {
+    const { client, timers } = harness();
+    const link = device();
+    client.delayPromise = async () => {};
+    const stalled = () => new Promise(() => {});
+    link.gatt.getPrimaryService = stage === 'service' ? stalled : async () => ({ getCharacteristics: stalled });
+    const rejected = assert.rejects(client.gattConnect(link, { maxAttempts: 1 }), /连接已断开/);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([...timers.values()].map(timer => timer.ms), [stage === 'service' ? 6000 : 5000]);
+    link.disconnect();
+    await rejected;
+    assert.equal(link.listenerCount, 0);
+    assert.equal(timers.size, 0);
+  });
+}
+
+test('a timed out connection that completes during backoff is released before retrying', async () => {
+  const { client, fire, timers } = harness();
+  const link = device();
+  let connectCalls = 0;
+  let lateConnect;
+  const reads = [];
+  link.gatt = {
+    connected: false,
+    async connect() {
+      assert.equal(this.connected, false);
+      if (++connectCalls === 1) await new Promise(resolve => { lateConnect = resolve; });
+      this.connected = true;
+      return this;
+    },
+    disconnect() { link.disconnect(); },
+    async getPrimaryService() {
+      reads.push(connectCalls);
+      return { getCharacteristics: async () => [] };
+    },
+  };
+  client.delayPromise = async ms => { if (ms === 1000) lateConnect(); };
+  const result = client.gattConnect(link);
+  fire(5000);
+  await result;
+  assert.deepEqual(reads, [2]);
+  assert.equal(link.listenerCount, 0);
+  assert.equal(timers.size, 0);
+});
+
+test('a missing DFU service cannot be mistaken for cancelling the Bluetooth picker', async () => {
+  const { client, timers } = harness();
+  const link = device();
+  link.gatt.getPrimaryService = async () => { throw Object.assign(new Error('missing'), { name: 'NotFoundError' }); };
+  client.delayPromise = async () => {};
+  await assert.rejects(client.gattConnect(link, { maxAttempts: 1 }), error =>
+    error.name !== 'NotFoundError' && error.message.includes('未找到 DFU 服务'));
+  assert.equal(timers.size, 0);
+});
+
+test('disconnect during a stalled control subscription releases the update before any write', async () => {
+  const { client, timers } = harness(16, 40);
+  const link = device();
+  const control = characteristic();
+  control.uuid = '8ec90001-f315-4f60-9fb8-838830daea50';
+  control.properties = { notify: true };
+  control.startNotifications = () => new Promise(() => {});
+  client.gattConnect = async () => [control, { uuid: '8ec90002-f315-4f60-9fb8-838830daea50' }];
+  let started = false;
+  const pending = client.update(link, new ArrayBuffer(1), new ArrayBuffer(80), () => { started = true; });
+  await flush();
+  link.disconnect();
+  await assert.rejects(pending, /disconnected/);
+  assert.equal(started, false);
+  assert.equal(link.listenerCount, 0);
+  assert.equal(timers.size, 0);
+});
 
 test('a late CREATE response cancels the delayed retry after packets have started', async () => {
   const { client, OP, fire, timers } = harness();
@@ -211,30 +346,50 @@ test('old retry cleanup preserves a new connection request with the same opcode'
 
 // Exercise actual sendControl/sendOperation/handleNotification, rather than
 // mocking sendControl as the resume state-machine tests do.
-function transferRig({ prn = 0, wrongOffset = false, wrongCrc = false, stalePrn = false } = {}) {
-  const rig = harness(prn);
+function transferRig({ prn = 0, wrongOffset = false, wrongCrc = false, stalePrn = false,
+  length = 60, receipt, dropAt, busyAt, corruptAt, packetSize, maxWrite = Infinity, truncate = false } = {}) {
+  const rig = harness(prn, packetSize);
   const { client, crc32, OP } = rig;
   client.delayPromise = async () => {};
   const control = characteristic();
   bind(client, control);
-  const firmware = Uint8Array.from({ length: 60 }, (_, i) => i * 3 + 1);
+  const firmware = Uint8Array.from({ length }, (_, i) => i * 3 + 1);
   const received = new Uint8Array(firmware.length);
-  const state = { offset: 0, committed: 0, writes: [], verification: false };
+  const state = { offset: 0, committed: 0, writes: [], verification: false,
+    packets: 0, creates: [], selects: [], windows: [], receipts: 0, logs: [], delays: [], sizes: [] };
+  client.addEventListener('log', event => state.logs.push(event.message));
+  let count = 0;
+  let busy = false;
   client.packetChar = {
-    properties: { write: true, writeWithoutResponse: false },
-    async writeValue(packet) {
-      const bytes = new Uint8Array(packet);
+    properties: { write: false, writeWithoutResponse: true },
+    async writeValueWithoutResponse(packet) {
+      if (busyAt === state.packets && !busy) {
+        busy = true;
+        throw new Error('GATT operation already in progress');
+      }
+      state.sizes.push(packet.byteLength);
+      if (packet.byteLength > maxWrite && !truncate) throw new Error('GATT operation failed');
+      const bytes = new Uint8Array(packet).subarray(0, maxWrite);
+      state.packets++;
+      state.delays.push(client.packetDelay);
+      if (state.packets === dropAt) return;
       received.set(bytes, state.offset);
+      if (state.packets === corruptAt) received[state.offset] ^= 1;
       state.offset += bytes.length;
       state.verification = true;
-      if (prn > 0 && state.offset % (20 * prn) === 0) {
-        control.notify(OP.CALCULATE_CHECKSUM[0], [state.offset, crc32(received.slice(0, state.offset))]);
+      if (prn > 0 && ++count === prn) {
+        count = 0;
+        state.receipts++;
+        const words = [state.offset, crc32(received.slice(0, state.offset))];
+        if (receipt) receipt(control, words, state);
+        else control.notify(OP.CALCULATE_CHECKSUM[0], words);
       }
     },
   };
   control.writeValue = async bytes => {
     state.writes.push(bytes[0]);
     if (bytes[0] === OP.SELECT_DATA[0]) {
+      state.selects.push(state.packets);
       if (state.verification && stalePrn) {
         control.notify(OP.CALCULATE_CHECKSUM[0], [20, crc32(received.slice(0, 20))]);
       }
@@ -242,7 +397,15 @@ function transferRig({ prn = 0, wrongOffset = false, wrongCrc = false, stalePrn 
       const crc = crc32(received.slice(0, offset)) ^ (state.verification && wrongCrc ? 1 : 0);
       control.notify(bytes[0], [4096, offset, crc]);
     } else if (bytes[0] === OP.CREATE_DATA[0]) {
+      count = 0;
+      state.creates.push(state.committed);
       state.offset = state.committed;
+      state.verification = false;
+      control.notify(bytes[0]);
+    } else if (bytes[0] === OP.SET_PRN[0]) {
+      prn = bytes[1] | (bytes[2] << 8);
+      count = 0;
+      state.windows.push(prn);
       control.notify(bytes[0]);
     } else if (bytes[0] === OP.EXECUTE[0]) {
       state.committed = state.offset;
@@ -251,9 +414,254 @@ function transferRig({ prn = 0, wrongOffset = false, wrongCrc = false, stalePrn 
       assert.fail(`unexpected control opcode ${bytes[0]}`);
     }
   };
-  return { ...rig, state, received, firmware,
+  return { ...rig, state, received, firmware, control,
     transfer: () => client.transfer(firmware.buffer, 'firmware', OP.SELECT_DATA, OP.CREATE_DATA) };
 }
+
+for (const fault of ['offset', 'crc', 'short', 'error']) {
+  test(`a queued PRN with invalid ${fault} requires SELECT before the next packet`, async () => {
+    const rig = transferRig({ prn: 16, length: 800, receipt(control, words, state) {
+      if (state.receipts > 1) return control.notify(3, words);
+      if (fault === 'offset') words[0] -= 20;
+      if (fault === 'crc') words[1] ^= 1;
+      if (fault === 'short') words = [];
+      control.notify(3, words, fault === 'error' ? 0x0b : 1);
+    } });
+    await rig.transfer();
+    assert.deepEqual(rig.state.selects, [0, 0, 16, 40]);
+    assert.deepEqual(rig.state.windows, [12]);
+    assert.deepEqual(rig.received, rig.firmware);
+    assert.equal(rig.state.receipts, 3);
+    assert.equal(rig.timers.size, 0);
+  });
+}
+
+test('malformed live PRN settles the waiter and is verified via SELECT', async () => {
+  const rig = transferRig({ prn: 2, receipt() {} });
+  const pending = rig.transfer();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(rig.client.prnResolver);
+  rig.control.notify(3, []);
+  await pending;
+  assert.deepEqual(rig.state.selects, [0, 0, 2, 3]);
+  assert.equal(rig.timers.size, 0);
+});
+
+test('lost PRN confirms the prefix, retains flow control and slows down', async () => {
+  const rig = transferRig({ prn: 16, length: 680, receipt(control, words, state) {
+    if (state.receipts > 1) control.notify(3, words);
+  } });
+  const pending = rig.transfer();
+  await new Promise(resolve => setImmediate(resolve));
+  rig.fire(4000);
+  await pending;
+  assert.deepEqual(rig.state.selects, [0, 0, 16, 34]);
+  assert.deepEqual(rig.state.windows, [12]);
+  assert.ok(rig.state.delays[16] >= 10);
+  assert.equal(rig.client.forceWriteWithResponse, false);
+  assert.deepEqual(rig.received, rig.firmware);
+  assert.equal(rig.timers.size, 0);
+});
+
+test('a missing data packet causes a PRN timeout and a verified page restart', async () => {
+  const rig = transferRig({ prn: 16, length: 800, dropAt: 9 });
+  const pending = rig.transfer();
+  await new Promise(resolve => setImmediate(resolve));
+  rig.fire(4000);
+  await pending;
+  assert.deepEqual(rig.state.selects.slice(0, 4), [0, 0, 16, 16]);
+  assert.deepEqual(rig.state.creates, [0, 0]);
+  assert.equal(rig.state.packets, 16 + 40);
+  assert.deepEqual(rig.received, rig.firmware);
+  assert.equal(rig.timers.size, 0);
+});
+
+test('a rejected SET_PRN stops the transfer without changing the local window', async () => {
+  const rig = transferRig({ prn: 16, length: 800, receipt(control) { control.notify(3, []); } });
+  const write = rig.control.writeValue;
+  rig.control.writeValue = async bytes => {
+    if (bytes[0] === rig.OP.SET_PRN[0]) rig.control.notify(bytes[0], [], 0x08);
+    else await write(bytes);
+  };
+  await assert.rejects(rig.transfer(), error => error.dfuResult === 0x08);
+  assert.equal(rig.client.prn, 16);
+  assert.equal(rig.state.packets, 16);
+  assert.equal(rig.state.committed, 0);
+  assert.equal(rig.timers.size, 0);
+});
+
+for (const disconnect of [true, false]) {
+  test(`a stalled large write cannot restart the object after ${disconnect ? 'disconnect' : 'timeout'}`, async () => {
+    const rig = transferRig({ prn: 16, packetSize: 40, length: 720 });
+    const link = device();
+    rig.client.bindDisconnectHandler(link);
+    let completeWrite;
+    rig.client.packetChar.writeValueWithoutResponse = () => new Promise(resolve => { completeWrite = resolve; });
+    const rejected = assert.rejects(rig.transfer(), disconnect ? /disconnected/ : /分片写入超时/);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof completeWrite, 'function');
+    if (disconnect) link.disconnect();
+    else rig.fire(5000);
+    await rejected;
+    completeWrite();
+    await flush();
+    assert.deepEqual(rig.state.creates, [0]);
+    assert.equal(rig.state.writes.includes(rig.OP.EXECUTE[0]), false);
+    assert.equal(rig.timers.size, 0);
+    assert.equal(link.listenerCount, disconnect ? 0 : 1);
+  });
+}
+
+test('disconnect immediately cancels a pending PRN without a fallback write', async () => {
+  const rig = transferRig({ prn: 2, receipt() {} });
+  const link = device();
+  rig.client.bindDisconnectHandler(link);
+  const rejected = assert.rejects(rig.transfer(), /disconnected|断开/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(rig.client.prnResolver);
+  link.disconnect();
+  assert.equal(rig.timers.size, 0);
+  await rejected;
+  assert.equal(rig.state.packets, 2);
+  assert.equal(rig.client.prn, 2);
+  assert.equal(rig.client.prnResolver, null);
+});
+
+test('a corrupt packet on page two rolls back only that page, before sending more data', async () => {
+  const rig = transferRig({ prn: 16, length: 5100, corruptAt: 211 });
+  await rig.transfer();
+  assert.deepEqual(rig.state.creates, [0, 4096, 4096]);
+  assert.deepEqual(rig.state.windows, [12]);
+  assert.equal(rig.state.packets, 205 + 16 + 51);
+  assert.deepEqual(rig.received, rig.firmware);
+  assert.equal(rig.state.committed, rig.firmware.length);
+});
+
+test('a missing tail after the last PRN is retried at object verification', async () => {
+  const rig = transferRig({ prn: 2, dropAt: 3 });
+  await rig.transfer();
+  assert.deepEqual(rig.state.creates, [0, 0]);
+  assert.deepEqual(rig.received, rig.firmware);
+});
+
+test('the upgrade page defaults to a 40 byte firmware probe and PRN 16', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../html/dfu.html'), 'utf8');
+  const selected = id => html.split(`id="${id}"`)[1].split('</select>')[0].match(/<option value="(\d+)" selected/)[1];
+  assert.equal(selected('dfuPacketSize'), '40');
+  assert.equal(selected('dfuPrnValue'), '16');
+});
+
+for (const packetSize of [40, 60]) {
+  test(`${packetSize} byte packets verify the first write and use cumulative PRN CRC across pages`, async () => {
+    const rig = transferRig({ prn: 16, packetSize, length: 57108 });
+    await rig.transfer();
+    assert.deepEqual(rig.received, rig.firmware);
+    assert.equal(rig.state.selects.filter(n => n === 1).length, 1);
+    assert.equal(rig.state.packets, packetSize === 40 ? 1436 : 962);
+    assert.equal(rig.state.receipts, packetSize === 40 ? 84 : 56);
+    assert.equal(rig.state.creates.length, 14);
+    assert.deepEqual(rig.state.windows, []);
+    assert.equal(rig.timers.size, 0);
+  });
+
+  for (const truncate of [true, false]) {
+    test(`an unsupported ${packetSize} byte probe restarts at 20 bytes with PRN 16 (truncated=${truncate})`, async () => {
+      const rig = transferRig({ prn: 16, packetSize, maxWrite: 20, truncate, length: 720 });
+      await rig.transfer();
+      assert.deepEqual(rig.state.creates, [0, 0]);
+      assert.deepEqual(rig.state.sizes, [packetSize, ...Array(36).fill(20)]);
+      assert.equal(rig.client.preferredPacketSize, 20);
+      assert.equal(rig.client.prn, 16);
+      assert.equal(rig.state.delays.at(-1), 8);
+      assert.deepEqual(rig.received, rig.firmware);
+      assert.equal(rig.state.committed, 720);
+    });
+  }
+}
+
+test('corruption after a valid 40 byte probe still reduces both the packet size and PRN', async () => {
+  const rig = transferRig({ prn: 16, packetSize: 40, length: 5200, corruptAt: 105 });
+  await rig.transfer();
+  assert.deepEqual(rig.state.creates, [0, 4096, 4096]);
+  assert.deepEqual(rig.state.windows, [12]);
+  assert.equal(rig.client.preferredPacketSize, 20);
+  assert.ok(rig.state.delays.at(-1) >= 10);
+  assert.deepEqual(rig.received, rig.firmware);
+});
+
+test('page PRN timing isolates spikes and sums valid waits across the image', async () => {
+  const rig = transferRig({ prn: 16, packetSize: 40, length: 4096 + 640 });
+  const waits = [180, 100, 20, 0, 0, 0, 40];
+  const wait = rig.client.waitForPrn.bind(rig.client);
+  rig.client.waitForPrn = async () => {
+    const view = await wait();
+    rig.advance(waits.shift());
+    return view;
+  };
+  await rig.transfer();
+  const pages = rig.state.logs.filter(line => line.startsWith('written'));
+  assert.match(pages[0], /PRN 6 次，平均等待 50\.0 ms，最长 180\.0 ms，≥100 ms 共 2 次/);
+  assert.match(pages[1], /PRN 1 次，平均等待 40\.0 ms，最长 40\.0 ms，≥100 ms 共 0 次/);
+  assert.match(rig.state.logs.at(-1), /有效 PRN 7 次，累计等待 0\.34 s/);
+});
+
+test('permanently broken PRNs stop after three confirmed windows without EXECUTE', async () => {
+  const rig = transferRig({ prn: 16, length: 1024, receipt(control) { control.notify(3, []); } });
+  await assert.rejects(rig.transfer(), /PRN 连续异常/);
+  assert.equal(rig.state.receipts, 3);
+  assert.equal(rig.state.committed, 0);
+  assert.equal(rig.timers.size, 0);
+});
+
+test('recreating an object checks the committed prefix again before writing', async () => {
+  const rig = transferRig({ length: 5000, prn: 16, corruptAt: 206 });
+  const write = rig.control.writeValue;
+  rig.control.writeValue = async bytes => {
+    if (bytes[0] === rig.OP.CREATE_DATA[0] && rig.state.creates.length === 2) rig.received[0] ^= 1;
+    await write(bytes);
+  };
+  await assert.rejects(rig.transfer(), /已提交数据与固件不一致/);
+  assert.equal(rig.state.committed, 4096);
+  assert.equal(rig.state.packets, 205 + 16);
+});
+
+test('a persistently incorrect object is retried at most twice and never executed', async () => {
+  const rig = transferRig({ prn: 16, wrongCrc: true });
+  await assert.rejects(rig.transfer(), /object CRC/);
+  assert.deepEqual(rig.state.creates, [0, 0, 0]);
+  assert.equal(rig.state.committed, 0);
+  assert.equal(rig.state.writes.includes(rig.OP.EXECUTE[0]), false);
+});
+
+test('healthy receipts ramp down pacing, a busy write slows it, and page logs stay compact', async () => {
+  const rig = transferRig({ prn: 16, length: 8000, busyAt: 170 });
+  const progress = [];
+  rig.client.addEventListener('progress', event => progress.push(event.currentBytes));
+  await rig.transfer();
+  assert.equal(rig.state.delays[0], 8);
+  assert.equal(Math.min(...rig.state.delays.slice(0, 170)), 4);
+  assert.ok(rig.state.delays[170] >= 10);
+  assert.ok(rig.state.delays.at(-1) < rig.state.delays[170]);
+  assert.equal(rig.state.logs.filter(line => line.includes('written')).length, 2);
+  assert.ok(rig.state.logs.length < 10);
+  assert.match(rig.state.logs.at(-1), /KiB\/s/);
+  assert.equal(progress.at(-1), rig.firmware.length);
+  assert.ok(progress.length < rig.state.packets / 2);
+  assert.deepEqual(rig.received, rig.firmware);
+});
+
+test('20 byte pacing and compatibility mode keep the complete firmware byte-exact', async () => {
+  for (const [prn, expectedReceipts, expectedDelay] of [[16, 168, 11816], [12, 237, 28580]]) {
+    const rig = transferRig({ prn, length: 57108 });
+    await rig.transfer();
+    assert.equal(rig.state.packets, 2858);
+    assert.equal(rig.state.receipts, expectedReceipts);
+    assert.equal(rig.state.delays.reduce((sum, ms) => sum + ms, 0), expectedDelay);
+    assert.equal(rig.state.logs.length, 15);
+    assert.equal(rig.state.committed, rig.firmware.length);
+    assert.deepEqual(rig.received, rig.firmware);
+  }
+});
 
 for (const prn of [0, 2]) {
   test(`real notification transport completes with stale PRNs interleaved (PRN=${prn})`, async () => {
@@ -268,7 +676,7 @@ for (const prn of [0, 2]) {
 
 for (const fault of ['wrongOffset', 'wrongCrc']) {
   for (const prn of [0, 2]) {
-    test(`real notification transport rejects ${fault} immediately despite stale PRNs (PRN=${prn})`, async () => {
+    test(`real notification transport rejects persistent ${fault} despite stale PRNs (PRN=${prn})`, async () => {
       const { transfer, state, OP, timers } = transferRig({ [fault]: true, prn, stalePrn: true });
       await assert.rejects(transfer(), /object CRC校验失败/);
       assert.equal(state.committed, 0);

@@ -22,13 +22,16 @@
 
   function getLogLevel(logTXT) {
     const text = String(logTXT || '');
+    if (/\[DFU\] (?:written \d+ bytes|(?:init|firmware) transfer complete)/.test(text)) {
+      return 'success';
+    }
     if (/DFU 失败|失败:|超时|Error|异常|disconnected|断开|所选设备不是|不支持|无法|过大|拒绝/i.test(text)) {
       return 'error';
     }
     if (/固件包已加载|已确认|已读取|transferring init|transferring firmware/i.test(text)) {
       return 'success';
     }
-    if (/未确认|等待|重试|回退|兼容|尚未稳定|已取消|已阻止|提示|预检查/i.test(text)) {
+    if (/未确认|等待|重试|回退|兼容|尚未稳定|已取消|已阻止|提示|预检查|电量偏低|未读取到设备电压/i.test(text)) {
       return 'warn';
     }
     return 'info';
@@ -41,7 +44,8 @@
     const now = new Date();
     const time = String(now.getHours()).padStart(2, '0') + ':' +
       String(now.getMinutes()).padStart(2, '0') + ':' +
-      String(now.getSeconds()).padStart(2, '0') + ' ';
+      String(now.getSeconds()).padStart(2, '0') + '.' +
+      String(now.getMilliseconds()).padStart(3, '0') + ' ';
 
     const logEntry = document.createElement('div');
     const timeSpan = document.createElement('span');
@@ -128,6 +132,7 @@
     document.getElementById('dfuVerifyButton').disabled = busy || !canVerify;
     document.getElementById('dfuSelfCheckButton').disabled = busy;
     document.getElementById('dfuPrnValue').disabled = busy || hasPendingSession;
+    document.getElementById('dfuPacketSize').disabled = busy || hasPendingSession;
 
     document.getElementById('dfuTargetRow').hidden = !nameConfirmed || hasBootloader;
     document.getElementById('dfuTargetName').textContent = expectedName;
