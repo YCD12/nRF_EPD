@@ -1,5 +1,7 @@
 # nRF_EPD
 
+**[打开墨水屏在线控制台](https://ycd12.github.io/nRF_EPD/html/index.html)**（请使用支持 Web Bluetooth 的浏览器）
+
 面向盒马 / 阿里系 `nRF52811` 电子价签的开源墨水屏项目，基于 [tsl0922/EPD-nRF5](https://github.com/tsl0922/EPD-nRF5)。当前可构建 7.5 寸 UC8179 Full、7.5 寸 UC8179 Lite 和 4.2 寸 SSD1619 Lite（黑白红与黑白各一版），四个配置共用 Web Bluetooth 控制台和 Nordic Secure DFU 升级页。
 
 从 [屏幕与驱动型号对照表](#屏幕与驱动型号对照表) 选定固件后，可在 [GitHub Releases](https://github.com/YCD12/nRF_EPD/releases) 查找对应产物，或按 [Full / Lite 构建入口](#full--lite-构建入口) 自行编译。
@@ -134,7 +136,7 @@ Full 首刷后，可在网页的「设备资源」工作区安装日历、UI 布
 ## 快速开始
 
 1. 按屏型、屏幕颜色和配置选择 `*-full.hex` 或 `*-ota.zip`。首次安装或更新 Bootloader 时，通过 SWD 写入完整 HEX。设备已安装匹配的 Bootloader 时，可用签名 OTA ZIP 更新应用。
-2. 用支持 Web Bluetooth 的浏览器通过 HTTPS 或 `http://localhost` 打开控制台，连接 `NRF_EPD` 设备并校时。若页面提示使用旧版网页，可在旧版页重新连接。
+2. 用支持 Web Bluetooth 的浏览器打开[在线控制台](https://ycd12.github.io/nRF_EPD/html/index.html) 或通过 `http://localhost` 访问本地控制台，连接 `NRF_EPD` 设备并校时。若页面提示使用旧版网页，可在旧版页重新连接。
 3. Full 首次使用日历、时钟或待办前，在「设备资源」安装默认资源。Lite 连接校时后即可使用内置日历。
 4. 在控制台发送图片、切换模式，或先保存待办清单再启用待办布局。编译入口和输出路径见 [固件编译与刷机](#固件编译与刷机)。
 
