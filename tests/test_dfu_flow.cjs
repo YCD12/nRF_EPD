@@ -312,16 +312,41 @@ test('4.2 BW recognizes the black/white application and updates it', async () =>
   assert.deepEqual(f.transfers, ['init', 'firmware']);
 });
 
-test('legacy application identity requires separate confirmation before any switch write', async () => {
+test('version-only 0x20 keeps the battery prompt without asking for model confirmation', async () => {
   const f = await fixture({ identity: [0x20] });
   f.app.telemetry.startNotifications = async () => { throw new Error('unsupported'); };
   f.picks.push(f.app);
   await f.click('dfuSwitchModeButton');
-  assert.match(f.confirmations[0], /型号未上报.*7\.5 寸 UC8179 Full/);
+  assert.match(f.confirmations[0], /NRF_EPD_ONE.*0x20.*不支持上报型号[\s\S]*7\.5 寸 UC8179 Full/);
+  assert.doesNotMatch(f.confirmations[0], /确认型号|核对实物/);
   assert.match(f.confirmations[0], /手动检查电池电量/);
   assert.equal(f.confirmations.length, 1);
   assert.deepEqual(f.button.writes, []);
   assert.equal(f.app.gatt.connected, false);
+});
+
+test('compatible switching on 0x20 retains the low battery warning and DfuTarg identity check', async () => {
+  const f = await fixture({ identity: [0x20], reports: ['v=2700'], confirm: [true, false] });
+  f.boot.name = 'DfuTarg';
+  f.picks.push(f.app, f.boot);
+  await f.click('dfuCompatSwitchButton');
+  assert.equal(f.confirmations.length, 1);
+  assert.doesNotMatch(f.confirmations[0], /确认型号|核对实物/);
+  assert.match(f.confirmations[0], /2700 mV[\s\S]*电量偏低/);
+  assert.deepEqual(f.button.writes, [[1]]);
+  await f.click('dfuStartButton');
+  assert.match(f.confirmations[1], /DfuTarg.*核对实物型号/);
+  assert.deepEqual(f.transfers, []);
+});
+
+test('other unknown or truncated identities still require manual model confirmation', async () => {
+  for (const identity of [[0x21], [0x20, 1]]) {
+    const f = await fixture({ identity });
+    f.picks.push(f.app);
+    await f.click('dfuSwitchModeButton');
+    assert.match(f.confirmations[0], /型号未上报.*手动确认型号匹配/);
+    assert.deepEqual(f.button.writes, []);
+  }
 });
 
 for (const [tag, identity, message] of [

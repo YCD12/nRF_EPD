@@ -320,9 +320,15 @@
     const low = mv !== null && mv <= LOW_BATTERY_THRESHOLD_MV;
     const voltage = mv === null ? '未读取到设备电压' : `设备电压 ${(mv / 1000).toFixed(2)} V（${mv} mV）`;
     emitLog(low ? `${voltage}，电量偏低，建议先充电或更换电池` : voltage);
-    const target = packageProfile && deviceProfile
-      ? `已选择 ${name}（${deviceProfile}）。`
-      : `设备 ${name}（${deviceProfile || '型号未上报'}），固件包 ${packageProfile || '基础固件包（没有应用型号）'}。请手动确认型号匹配。`;
+    let target;
+    if (identity.byteLength === 1 && identity.getUint8(0) === 0x20) {
+      const packageInfo = packageProfile ? `固件包适用 ${packageProfile}。` : '已选择基础固件包。';
+      target = `已选择 ${name}。固件 0x20 不支持上报型号。\n${packageInfo}`;
+    } else if (packageProfile && deviceProfile) {
+      target = `已选择 ${name}（${deviceProfile}）。`;
+    } else {
+      target = `设备 ${name}（${deviceProfile || '型号未上报'}），固件包 ${packageProfile || '基础固件包（没有应用型号）'}。请手动确认型号匹配。`;
+    }
     const reminder = low
       ? '电池电量偏低，升级时可能断电。建议取消升级，先充电或更换电池。'
       : mv === null ? '请手动检查电池电量，确保升级期间供电稳定。' : '请确认电池电量充足，升级期间不要断电。';
@@ -1381,7 +1387,7 @@
         throw new Error('所选设备与主界面记录的设备不同，请重新选择原设备');
       }
       session.appDevice = device;
-      setDfuStatus(`正在连接 ${device.name || '墨水屏'} 并核对型号…`);
+      setDfuStatus(`正在连接 ${device.name || '墨水屏'} 并读取设备信息…`);
       const result = await session.dfu.switchToDfuMode(device, useTemporaryName, confirmApplicationTarget);
       if (!result) {
         setDfuStatus('已取消升级，设备未切换到升级模式');
