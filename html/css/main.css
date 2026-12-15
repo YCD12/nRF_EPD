@@ -827,6 +827,29 @@ body.theme-dark .theme-icon-moon { display: none; }
 .image-section .options > .flex-group > :is(select, input[type="number"], input[type="text"], input[type="range"], input[type="datetime-local"]) { width: 100%; }
 .image-section .options > button { flex: 0 0 auto; }
 .image-section .options > .debug { flex-basis: 100%; flex-direction: row; align-items: center; max-width: none; }
+.image-section .image-layout-options, .image-section .image-effect-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 6px;
+}
+.image-section .image-effect-options { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
+.image-section :is(.image-layout-options, .image-effect-options) > .flex-group { max-width: none; }
+.image-section .image-effect-options input[type=range] { height: 40px; }
+.image-effect-options label span { float: right; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+#imageLayoutHint, #imageAdjustmentHint { font-size: 12px; margin: 0 0 14px; }
+@media (max-width: 850px) {
+    .image-section .image-effect-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .image-effect-options > button { justify-self: start; }
+}
+@media (max-width: 600px) {
+    .image-section .image-layout-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .image-layout-options > :first-child { grid-column: 1 / -1; }
+    .image-section :is(.image-layout-options, .image-effect-options) { gap: 10px; }
+    .image-section :is(.image-layout-options, .image-effect-options) select { padding-inline: 8px; }
+}
+@media (max-width: 374px) {
+    .image-effect-options > .flex-group:has(select) { grid-column: 1 / -1; }
+}
 /* The selected file name is already shown in #imageFileName; keep the native control to its button. */
 .image-drop-zone input[type=file] { width: 120px; color: transparent; }
 .image-drop-zone input[type=file]::file-selector-button { margin-right: 0; }

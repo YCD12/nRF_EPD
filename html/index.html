@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261214b">
+	<link rel="stylesheet" href="css/main.css?v=20261215a">
 </head>
 
 <body class="workspace-shell">
@@ -239,12 +239,12 @@
 				</div>
 			</div>
 			<div id="imageDropZone" class="image-drop-zone">
-				<div class="upload-icon" aria-hidden="true">↥</div><div class="upload-copy"><label for="imageFile">选择图片，或拖放到这里</label><p>PNG / JPG / BMP / WebP · 比例不匹配时自动进入裁剪</p><p id="imageFileName" role="status">尚未选择图片</p></div>
+				<div class="upload-icon" aria-hidden="true">↥</div><div class="upload-copy"><label for="imageFile">选择图片，或拖放到这里</label><p>PNG / JPG / BMP / WebP · 可粘贴图片</p><p id="imageFileName" role="status">尚未选择图片</p></div>
 				<input type="file" id="imageFile" accept=".png,.jpg,.bmp,.webp,.jpeg" onchange="updateImage()" aria-label="选择要编辑的图片">
 			</div>
-			<div class="flex-container options">
+			<div class="flex-container options image-layout-options">
 				<div class="flex-group">
-					<label for="canvasSize">画布尺寸:</label>
+					<label for="canvasSize">屏幕原生尺寸</label>
 					<select id="canvasSize" onchange="updateCanvasSize()">
 						<option value="1.54_152_152">1.54 (152x152)</option>
 						<option value="1.54_200_200">1.54 (200x200)</option>
@@ -271,7 +271,27 @@
 					</select>
 				</div>
 				<div class="flex-group">
-					<label for="ditherMode">颜色模式:</label>
+					<label for="screenOrientation">屏幕摆放</label>
+					<select id="screenOrientation" onchange="updateScreenOrientation()" aria-describedby="imageLayoutHint">
+						<option value="0">横屏</option>
+						<option value="3">竖屏向左 ↶</option>
+						<option value="1">竖屏向右 ↷</option>
+						<option value="2">倒置 180°</option>
+					</select>
+				</div>
+				<div class="flex-group">
+					<label for="imageFit">图片适配</label>
+					<select id="imageFit" onchange="updateImageFit()" aria-describedby="imageLayoutHint">
+						<option value="contain">完整显示</option>
+						<option value="cover">铺满裁剪</option>
+						<option value="stretch">拉伸填充</option>
+					</select>
+				</div>
+			</div>
+			<p id="imageLayoutHint" class="section-note" aria-live="polite"></p>
+			<div class="flex-container options image-effect-options">
+				<div class="flex-group">
+					<label for="ditherMode">颜色模式</label>
 					<select id="ditherMode" onchange="applyDither()">
 						<option value="blackWhiteColor">双色(黑白)</option>
 						<option value="threeColor">三色(黑白红)</option>
@@ -280,7 +300,7 @@
 					</select>
 				</div>
 				<div class="flex-group">
-					<label for="ditherAlg">抖动算法:</label>
+					<label for="ditherAlg">抖动算法</label>
 					<select id="ditherAlg" onchange="applyDither()">
 						<option value="floydSteinberg">Floyd-Steinberg</option>
 						<option value="atkinson">Atkinson</option>
@@ -291,18 +311,16 @@
 					</select>
 				</div>
 				<div class="flex-group">
-					<label for="ditherStrength">抖动强度:</label>
+					<label for="ditherStrength">抖动强度 <span id="ditherStrengthValue">1.0</span></label>
 					<input type="range" min="0" max="5" step="0.1" value="1.0" id="ditherStrength">
-					<label id="ditherStrengthValue">1.0</label>
 				</div>
 				<div class="flex-group">
-					<label for="ditherContrast">对比度:</label>
+					<label for="ditherContrast">对比度 <span id="ditherContrastValue">1.2</span></label>
 					<input type="range" min="0.5" max="2" step="0.1" value="1.2" id="ditherContrast">
-					<label id="ditherContrastValue">1.2</label>
 				</div>
 				<button id="resetImageAdjustmentsButton" type="button" class="secondary">重置效果</button>
 			</div>
-			<p id="imageAdjustmentHint" class="section-note">调整从原图重新计算；文字、画笔和课表保留。</p>
+			<p id="imageAdjustmentHint" class="section-note">调整从原图重新计算，文字、画笔和课表保留。</p>
 			<div class="flex-container options">
 				<div class="flex-group debug">
 					<label for="mtusize">MTU:</label>
@@ -313,7 +331,8 @@
 			</div>
 			<div class="flex-container">
 				<div class="flex-group">
-					<button type="button" class="secondary" onclick="rotateCanvas()">旋转</button>
+					<button type="button" class="secondary" onclick="rotateCanvas()">旋转照片 ↻</button>
+					<button id="editCrop" type="button" class="secondary" onclick="editImageCrop()" hidden>调整裁剪</button>
 					<button type="button" class="secondary" onclick="mirrorCanvas()">镜像(左右)</button>
 					<button type="button" class="secondary" onclick="flipCanvas()">翻转(上下)</button>
 					<button type="button" class="secondary" onclick="clearCanvas()">清除画布</button>
@@ -398,7 +417,7 @@
 					<details class="tool-details"><summary>位置与缩放</summary><div class="tool-actions" role="group" aria-label="课表位置和大小"><button id="schedule-move-up-btn" type="button" title="上移" aria-label="课表上移">↑</button><button id="schedule-move-down-btn" type="button" title="下移" aria-label="课表下移">↓</button><button id="schedule-move-left-btn" type="button" title="左移" aria-label="课表左移">←</button><button id="schedule-move-right-btn" type="button" title="右移" aria-label="课表右移">→</button><button id="schedule-zoom-in-btn" type="button">放大</button><button id="schedule-zoom-out-btn" type="button">缩小</button></div></details>
 				</div>
 				<div class="tool-panel crop-tools">
-					<div class="tool-panel-heading"><div><h3>图片裁剪</h3><p>拖动图片调整位置，用滚轮或双指缩放，填满画布后点击完成。</p></div></div>
+					<div class="tool-panel-heading"><div><h3>图片裁剪</h3><p>拖动图片调整位置，用滚轮或双指缩放。完成后显示抖动效果和文字等图层。</p></div></div>
 					<div class="tool-actions"><button id="crop-zoom-in" type="button" title="放大" class="secondary">放大</button><button id="crop-zoom-out" type="button" title="缩小" class="secondary">缩小</button><button id="crop-move-left" type="button" title="左移" aria-label="裁剪左移">←</button><button id="crop-move-up" type="button" title="上移" aria-label="裁剪上移">↑</button><button id="crop-move-down" type="button" title="下移" aria-label="裁剪下移">↓</button><button id="crop-move-right" type="button" title="右移" aria-label="裁剪右移">→</button><button type="button" class="primary" onclick="applyDither(true)">完成裁剪</button></div>
 				</div>
 			</div>
@@ -750,25 +769,25 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261214b"></script>
-	<script defer src="js/china_holidays.js?v=20261214b"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261214b"></script>
-	<script defer src="js/calendar_sync.js?v=20261214b"></script>
-	<script defer src="js/dithering.js?v=20261214b"></script>
-	<script defer src="js/paint.js?v=20261214b"></script>
-	<script defer src="js/paint_schedule.js?v=20261214b"></script>
-	<script defer src="js/crop.js?v=20261214b"></script>
-	<script defer src="js/rle.js?v=20261214b"></script>
-	<script defer src="js/ble_transfer.js?v=20261214b"></script>
-	<script defer src="js/calendar_annotations.js?v=20261214b"></script>
-	<script defer src="js/resource_store.js?v=20261214b"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261214b"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261214b"></script>
-	<script defer src="js/resource_builder.js?v=20261214b"></script>
-	<script defer src="js/todo_sync.js?v=20261214b"></script>
-	<script defer src="js/todo_calendar.js?v=20261214b"></script>
-	<script defer src="js/console_ui.js?v=20261214b"></script>
-	<script defer src="js/site_statistics.js?v=20261214b"></script>
+	<script defer src="js/main.js?v=20261215a"></script>
+	<script defer src="js/china_holidays.js?v=20261215a"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261215a"></script>
+	<script defer src="js/calendar_sync.js?v=20261215a"></script>
+	<script defer src="js/dithering.js?v=20261215a"></script>
+	<script defer src="js/paint.js?v=20261215a"></script>
+	<script defer src="js/paint_schedule.js?v=20261215a"></script>
+	<script defer src="js/crop.js?v=20261215a"></script>
+	<script defer src="js/rle.js?v=20261215a"></script>
+	<script defer src="js/ble_transfer.js?v=20261215a"></script>
+	<script defer src="js/calendar_annotations.js?v=20261215a"></script>
+	<script defer src="js/resource_store.js?v=20261215a"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261215a"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261215a"></script>
+	<script defer src="js/resource_builder.js?v=20261215a"></script>
+	<script defer src="js/todo_sync.js?v=20261215a"></script>
+	<script defer src="js/todo_calendar.js?v=20261215a"></script>
+	<script defer src="js/console_ui.js?v=20261215a"></script>
+	<script defer src="js/site_statistics.js?v=20261215a"></script>
 </body>
 
 </html>

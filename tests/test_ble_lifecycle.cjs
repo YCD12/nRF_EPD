@@ -916,6 +916,58 @@ test('internal connection retries do not show an idle disconnect prompt', () => 
   assert(!logs.some(line => line.includes('空闲省电断连')));
 });
 
+for (const [id, width, height] of [['04', 400, 300], ['02', 400, 300], ['07', 800, 480]]) {
+  test(`model ${id} sends identical native bit planes for all four physical placements`, async () => {
+    const mono = id === '04', mode = mono ? 'blackWhiteColor' : 'threeColor';
+    const { run, context, elements, layers, writes } = setupTimedImageSend();
+    const driver = elements.get('epddriver');
+    driver.value = id;
+    driver.options = [{ getAttribute: name => name === 'data-size' ? `panel_${width}_${height}` : mode }];
+    elements.get('ditherMode').value = mode;
+    context.ImageData = class {
+      constructor(w, h) { this.width = w; this.height = h; this.data = new Uint8ClampedArray(4 * w * h).fill(255); }
+    };
+    run(fs.readFileSync(path.join(__dirname, '../html/js/dithering.js'), 'utf8'));
+    const black = new Uint8Array(width * height / 8).fill(255), red = black.slice();
+    let preview = new context.ImageData(width, height);
+    for (let i = 0; i < width * height; i++) {
+      const color = (i * 37 + Math.floor(i / width) * 13) % 29;
+      if (color >= 9) continue;
+      const isRed = !mono && color < 4;
+      preview.data.set([isRed ? 255 : 0, 0, 0, 255], i * 4);
+      (isRed ? red : black)[i >> 3] &= ~(128 >> (i % 8));
+    }
+    for (let turn = 0; turn < 4; turn++) {
+      // Simulate turning the panel clockwise in the user's hands. The sender
+      // must invert that placement before the 1-bit row packing and layer split.
+      context.preview = preview;
+      run(`canvas = preview; ctx = {getImageData: () => preview}; restoreCanvasOrientation(${turn});`);
+      layers.length = writes.length = 0;
+      const sent = run('sendimg()');
+      await new Promise(setImmediate);
+      assert.equal(writes[0]?.[0], 0x03);
+      run(`handleNotify(new DataView(Uint8Array.of(0xab, ${writes[0][2]}, 0, 3).buffer))`);
+      await sent;
+      assert.deepEqual(layers.map(layer => layer.step), mono ? ['bw'] : ['bw', 'red']);
+      assert.deepEqual(Uint8Array.from(layers[0].data), black);
+      if (!mono) assert.deepEqual(Uint8Array.from(layers[1].data), red);
+      const { width: w, height: h } = preview;
+      const rotated = new context.ImageData(h, w);
+      const src = new Uint32Array(preview.data.buffer), dst = new Uint32Array(rotated.data.buffer);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) dst[x * h + h - 1 - y] = src[y * w + x];
+      preview = rotated;
+    }
+  });
+}
+
+test('dimensions inconsistent with the selected placement stop before any BLE writes', async () => {
+  const { run, layers, writes, logs } = setupTimedImageSend();
+  run('showToast = () => {}; restoreCanvasOrientation(1)');
+  await run('sendimg()');
+  assert.equal(layers.length + writes.length, 0);
+  assert.ok(logs.some(message => message.includes('屏幕原生尺寸')));
+});
+
 test('image preflight rejects an oversized second layer before the first write', async () => {
   const {run, layers, writes, context, logs} = setupTimedImageSend();
   run('recordDataLength(20); BleTransfer.rleSupported = true;');

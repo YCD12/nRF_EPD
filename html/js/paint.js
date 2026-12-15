@@ -44,6 +44,9 @@ class PaintManager {
     this.scheduleCellFontSizes = null;
     this.brushCursor = null;
     this.selectionOverlay = null;
+    this.imageFit = 'contain';
+    this.photo = null;
+    this.photoFrame = null;
     this.baseImageData = null;
     this.baseImageUrl = null;
     this.processedBaseImageData = null;
@@ -129,6 +132,8 @@ class PaintManager {
   }
 
   resetBaseImage() {
+    this.photo = null;
+    this.photoFrame = null;
     this.baseImageData = null;
     this.baseImageUrl = null;
     this.processedBaseImageData = null;
@@ -139,7 +144,7 @@ class PaintManager {
   drawBaseImage(original = false) {
     if (!original && this.baseImageData && !this.processedBaseImageData && this.imageAdjustments &&
         typeof renderImageAdjustments === 'function')
-      this.processedBaseImageData = renderImageAdjustments(this.baseImageData, this.imageAdjustments);
+      this.processedBaseImageData = renderImageAdjustments(this.baseImageData, this.imageAdjustments, this.photoFrame);
     const image = !original && this.processedBaseImageData || this.baseImageData;
     this.ctx.save();
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -178,6 +183,8 @@ class PaintManager {
     this.historyStack = this.historyStack.slice(0, this.historyStep + 1);
     this.historyStack.push({
       width: this.canvas.width, height: this.canvas.height,
+      preset: this.value('canvasSize'), imageFit: this.imageFit,
+      photo: this.photo && { ...this.photo }, photoFrame: this.photoFrame,
       baseImageData: this.baseImageData,
       processedBaseImageData: this.processedBaseImageData,
       imageAdjustments: this.imageAdjustments && { ...this.imageAdjustments },
@@ -209,6 +216,7 @@ class PaintManager {
       }
       localStorage.setItem('canvasState', JSON.stringify({
         version: 2, baseDataUrl: this.baseImageUrl,
+        preset: this.value('canvasSize'), imageFit: this.imageFit, photoFrame: this.photoFrame,
         imageAdjustments: this.imageAdjustments,
         textElements: this.textElements, lineSegments: this.lineSegments,
         todoItems: this.todoItems, schedule: this.scheduleSnapshot(),
@@ -262,6 +270,13 @@ class PaintManager {
         if (revision !== this.workspaceRevision) return false;
         this.canvas.width = data.width;
         this.canvas.height = data.height;
+        this.photo = null;
+        this.imageFit = ['cover', 'stretch'].includes(data.imageFit) ? data.imageFit : 'contain';
+        const frame = data.photoFrame;
+        this.photoFrame = frame && [frame.x, frame.y, frame.width, frame.height].every(Number.isInteger)
+          && frame.x >= 0 && frame.y >= 0 && frame.width > 0 && frame.height > 0
+          && frame.x + frame.width <= data.width && frame.y + frame.height <= data.height
+          && Number.isFinite(frame.aspect) && frame.aspect > 0 ? frame : null;
         this.processedBaseImageData = null;
         this.imageAdjustments = data.imageAdjustments || null;
         if (this.imageAdjustments && typeof restoreImageAdjustments === 'function')
@@ -276,7 +291,9 @@ class PaintManager {
         this.cancelTextPlacement();
         this.syncUI();
         this.redrawAll();
-        if (typeof restoreCanvasOrientation === 'function') restoreCanvasOrientation(data.orientation || 0);
+        // Older workspaces already baked a 180° photo turn into their bitmap.
+        const turns = !data.imageFit && data.orientation === 2 ? 0 : data.orientation;
+        if (typeof restoreCanvasOrientation === 'function') restoreCanvasOrientation(turns || 0, data.preset);
         this.historyStack = []; this.historyStep = -1;
         this.saveToHistory();
         if (imageUrl && !data.imageAdjustments)
@@ -318,11 +335,13 @@ class PaintManager {
   }
 
   undo() {
+    if (this.isCropMode()) return;
     if (typeof flushImageAdjustments === 'function') flushImageAdjustments();
     if (this.historyStep > 0) { this.historyStep--; this.restoreFromHistory(); }
   }
 
   redo() {
+    if (this.isCropMode()) return;
     if (typeof flushImageAdjustments === 'function') flushImageAdjustments();
     if (this.historyStep < this.historyStack.length - 1) { this.historyStep++; this.restoreFromHistory(); }
   }
@@ -333,6 +352,9 @@ class PaintManager {
     this.workspaceRevision++;
     this.canvas.width = state.width;
     this.canvas.height = state.height;
+    this.imageFit = state.imageFit || 'contain';
+    this.photo = state.photo && { ...state.photo };
+    this.photoFrame = state.photoFrame || null;
     this.baseImageData = state.baseImageData;
     this.baseImageUrl = null;
     this.processedBaseImageData = state.processedBaseImageData || null;
@@ -348,7 +370,7 @@ class PaintManager {
     this.syncUI();
     this.redrawAll();
     this.updateUndoRedoButtons();
-    if (typeof restoreCanvasOrientation === 'function') restoreCanvasOrientation(state.orientation || 0);
+    if (typeof restoreCanvasOrientation === 'function') restoreCanvasOrientation(state.orientation || 0, state.preset);
     else if (typeof updateOrientationBadge === 'function') updateOrientationBadge();
     this.saveCanvasToLocalStorage();
     this.refreshCanvasView();
@@ -1400,16 +1422,34 @@ class PaintManager {
 
   resizeElements(oldWidth, oldHeight, newWidth, newHeight) {
     const scaleX = newWidth / oldWidth, scaleY = newHeight / oldHeight;
-    [...this.textElements, ...this.todoItems].forEach(item => {
+    const swapped = newWidth === oldHeight && newHeight === oldWidth;
+    // On the same panel, keep glyphs and stroke widths at their original size.
+    // Distribute free space around each label so edge-aligned text stays visible.
+    const reposition = (start, end, oldSize, newSize, anchor) => {
+      const extent = end - start;
+      if (extent > newSize) return anchor * newSize / oldSize;
+      const freeSpace = oldSize - extent;
+      const fraction = freeSpace > 0 ? Math.max(0, Math.min(1, start / freeSpace)) : 0.5;
+      return anchor - start + fraction * (newSize - extent);
+    };
+    const resizeLabel = (item, todo) => {
+      if (swapped) {
+        const bounds = this.getTextBounds(item, item.text, todo);
+        item.x = reposition(bounds.minX, bounds.maxX, oldWidth, newWidth, item.x);
+        item.y = reposition(bounds.minY, bounds.maxY, oldHeight, newHeight, item.y);
+        return;
+      }
       const matrix = this.getItemTransformMatrix(item);
       item.x *= scaleX; item.y *= scaleY;
       Object.assign(item, { a: matrix.a * scaleX, b: matrix.b * scaleY,
         c: matrix.c * scaleX, d: matrix.d * scaleY });
-    });
+    };
+    this.textElements.forEach(item => resizeLabel(item, false));
+    this.todoItems.forEach(item => resizeLabel(item, true));
     this.lineSegments.forEach(segment => {
       if (segment.type === 'dot') { segment.x *= scaleX; segment.y *= scaleY; }
       else { segment.x1 *= scaleX; segment.x2 *= scaleX; segment.y1 *= scaleY; segment.y2 *= scaleY; }
-      segment.size *= (scaleX + scaleY) / 2;
+      if (!swapped) segment.size *= (scaleX + scaleY) / 2;
     });
     this.workspaceRevision++;
     this.updateSelectionOverlay();

@@ -200,6 +200,149 @@ test('canvas resize keeps the current source instead of rereading the selected f
   assert.equal(f.paint.textElements[0].x, 76); assert.equal(f.paint.textElements[0].y, 76);
 });
 
+test('landscape photos fit the portrait preview without stretching or losing the original crop', () => {
+  const f = fixture();
+  const photo = { source: { width: 800, height: 480 }, turns: 0 };
+  const bounds = fit => {
+    const { x, y, w, h } = f.sandbox.photoPlacement(photo, fit, 480, 800);
+    return [x, y, w, h];
+  };
+  assert.deepEqual(bounds('contain'), [0, 256, 480, 288]);
+  assert.deepEqual(bounds('stretch'), [0, 0, 480, 800]);
+  assert.deepEqual(bounds('cover'), [-426, 0, 1333, 800]);
+  photo.focusX = 1; photo.zoom = 1.5;
+  assert.deepEqual(bounds('cover'), [-1520, -200, 2000, 1200]);
+  assert.deepEqual(bounds('contain'), [0, 256, 480, 288]);
+  photo.turns = 1;
+  assert.deepEqual(bounds('contain'), [0, 0, 480, 800]);
+});
+
+test('contrast and dithering cannot put ink in white margins on either axis', () => {
+  const f = fixture(), image = picture(16, 16);
+  const settings = { mode: 'threeColor', algorithm: 'floydSteinberg', contrast: 0.5, strength: 2 };
+  for (const frame of [{ x: 0, y: 4, width: 16, height: 8 }, { x: 4, y: 0, width: 8, height: 16 }]) {
+    const output = f.sandbox.renderImageAdjustments(image, settings, frame);
+    assert.ok(output.data.includes(0));
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      if (x >= frame.x && y >= frame.y && x < frame.x + frame.width && y < frame.y + frame.height) continue;
+      const at = (y * 16 + x) * 4;
+      assert.deepEqual(Array.from(output.data.subarray(at, at + 4)), [255, 255, 255, 255]);
+    }
+  }
+});
+
+test('switching panel orientation preserves edge-aligned text, font proportions and pen width', () => {
+  const f = fixture();
+  f.input('canvasSize', '4.2_400_300');
+  f.run('updateCanvasSize()');
+  const label = { text: '标题', x: 384, y: 20, font: '20px Arial', color: '#000000' };
+  const line = { type: 'line', x1: 40, y1: 30, x2: 200, y2: 150, size: 6, color: '#000000' };
+  f.paint.textElements.push(label);
+  f.paint.lineSegments.push(line);
+  for (const turn of [1, 0, 3, 2, 1, 0]) {
+    f.input('screenOrientation', turn);
+    f.run('updateScreenOrientation()');
+    const bounds = f.paint.getTextBounds(label, label.text);
+    assert.equal(bounds.maxX, f.canvas.width);
+    assert.equal(bounds.maxX - bounds.minX, 16);
+    assert.equal(bounds.minY, 0);
+    assert.equal(bounds.maxY, 25);
+    assert.equal(line.size, 6);
+    assert.deepEqual([line.x2, line.y2], [f.canvas.width / 2, f.canvas.height / 2]);
+  }
+  assert.deepEqual([line.x1, line.y1, label.x, label.y], [40, 30, 384, 20]);
+});
+
+test('a partially clipped title stays reachable when the panel becomes wider', () => {
+  const f = fixture();
+  f.input('canvasSize', '4.2_400_300');
+  f.input('screenOrientation', 1);
+  f.run('updateScreenOrientation()');
+  const title = { text: 'W'.repeat(37), x: 60, y: 80, font: '20px Arial', color: '#000000' };
+  f.paint.textElements.push(title);
+  assert.ok(f.paint.getTextBounds(title, title.text).maxX > f.canvas.width);
+  f.input('screenOrientation', 0);
+  f.run('updateScreenOrientation()');
+  const bounds = f.paint.getTextBounds(title, title.text);
+  assert.ok(bounds.minX >= 0 && bounds.maxX <= f.canvas.width);
+  assert.equal(bounds.textWidth, 296);
+});
+
+test('presets with equal pixel dimensions survive undo, reload and identical device reports', () => {
+  const f = fixture();
+  f.input('canvasSize', '3.97_800_480');
+  f.run('updateCanvasSize()');
+  f.input('canvasSize', '7.5_800_480');
+  f.run('updateCanvasSize()');
+  assert.equal(JSON.parse(f.storage.get('canvasState')).preset, '7.5_800_480');
+  f.paint.undo();
+  assert.equal(f.nodes.get('canvasSize').value, '3.97_800_480');
+  const driver = f.document.getElementById('epddriver');
+  driver.options = [{ getAttribute: name => name === 'data-size' ? '7.5_800_480' : 'blackWhiteColor' }];
+  f.run('updateModeButtons = () => {}; updateDitcherOptions()');
+  const step = f.paint.historyStep;
+  f.run('updateDitcherOptions()');
+  assert.equal(f.paint.historyStep, step);
+  f.input('canvasSize', '3.97_800_480');
+  assert.equal(f.paint.loadCanvasFromLocalStorage(), true);
+  assert.equal(f.nodes.get('canvasSize').value, '7.5_800_480');
+});
+
+test('a device report during a slider gesture keeps the prior panel and color mode together on undo', () => {
+  const f = fixture();
+  f.input('canvasSize', '4.2_400_300');
+  f.run('updateCanvasSize()');
+  f.input('ditherContrast', 0.7, 'input');
+  const driver = f.document.getElementById('epddriver');
+  driver.options = [{ getAttribute: name => name === 'data-size' ? '7.5_800_480' : 'threeColor' }];
+  f.run('updateModeButtons = () => {}; updateDitcherOptions()');
+  f.paint.undo();
+  assert.equal(f.nodes.get('canvasSize').value, '4.2_400_300');
+  assert.equal(f.nodes.get('ditherMode').value, 'blackWhiteColor');
+  assert.equal(f.paint.imageAdjustments.contrast, 0.7);
+});
+
+test('panel placement survives reconnect, photo rotation, undo and editable cache restore', async () => {
+  const f = fixture(), { run, paint, canvas, document } = f;
+  f.input('canvasSize', '4.2_400_300');
+  f.input('ditherAlg', 'none');
+  run('updateCanvasSize()');
+  document.getElementById('imageFile').files = [{ name: 'landscape.png' }];
+  run('updateImage()');
+  const source = f.images.at(-1);
+  Object.assign(source, { width: 40, height: 30, pixels: picture(40, 30) });
+  source.onload();
+  f.input('screenOrientation', 3); run('updateScreenOrientation()');
+  assert.deepEqual([canvas.width, canvas.height], [300, 400]);
+  assert.equal(paint.photoFrame.height, 225);
+  f.input('imageFit', 'stretch'); run('updateImageFit()');
+  assert.equal(paint.photoFrame.height, 400);
+  paint.lineSegments.push({ type: 'dot', x: 50, y: 60, color: '#000000', size: 2 });
+  paint.saveToHistory();
+  run('rotateCanvas()');
+  assert.equal(paint.photo.turns, 1);
+  assert.deepEqual([canvas.width, canvas.height, run('captureCanvasOrientation()')], [300, 400, 3]);
+  assert.equal(paint.lineSegments[0].x, 50);
+  paint.undo(); assert.equal(paint.photo.turns, 0); assert.equal(paint.photo.source, source);
+  paint.redo(); assert.equal(paint.photo.turns, 1);
+  f.input('screenOrientation', 1); run('updateScreenOrientation()');
+  paint.undo(); assert.equal(document.getElementById('screenOrientation').value, '3');
+  const driver = document.getElementById('epddriver');
+  driver.options = [{ getAttribute: name => name === 'data-size' ? '4.2_400_300' : 'blackWhiteColor' }];
+  run('updateModeButtons = () => {}; updateDitcherOptions()');
+  assert.equal(paint.photo.source, source);
+  assert.deepEqual([canvas.width, canvas.height, run('captureCanvasOrientation()')], [300, 400, 3]);
+  const cache = JSON.parse(f.storage.get('canvasState'));
+  paint.resetBaseImage();
+  const pending = paint.loadCanvasFromLocalStorage();
+  const cached = f.images.at(-1); cached.pixels = f.cached.get(cache.baseDataUrl); cached.onload();
+  assert.equal(await pending, true);
+  assert.equal(document.getElementById('canvasSize').value, '4.2_400_300');
+  assert.equal(document.getElementById('imageFit').value, 'stretch');
+  assert.equal(document.getElementById('screenOrientation').value, '3');
+  assert.equal(paint.photoFrame.aspect, 0.75);
+});
+
 for (const [mode, hint] of [['sixColor', '六色'], ['fourColor', '四色']]) {
   test(`${mode} sends stop before device negotiation or any transfer`, async () => {
     const f = fixture(); f.load(); f.input('ditherMode', mode);

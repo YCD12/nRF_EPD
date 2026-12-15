@@ -815,7 +815,7 @@ const LOW_BATTERY_WARNING_TEXT = '电压过低，需要更换电池或充电，�
 let enableDeviceFilter = true;
 let logToConsole = true;
 let toastTimer = null;
-let rotationQuarterTurns = 0; // 0,1,2,3 => 0°,90°,180°,270°(顺时针)
+let screenQuarterTurns = 0; // 面板从原生方向顺时针转过的 90° 次数，独立于照片旋转。
 let isConnecting = false;
 let clearLogOnNextSuccessfulConnect = false;
 let lastWeekStartSent = null;
@@ -1470,11 +1470,9 @@ async function sendImageOperation(owner) {
 
   prepareCanvasExport();
 
-  const canvasSize = document.getElementById('canvasSize').value;
   const ditherMode = document.getElementById('ditherMode').value;
   if (ditherMode === 'sixColor' || ditherMode === 'fourColor') {
-    // 当前固件只有 UC8179 BWR（黑白红）驱动，六色/四色数据发下去必然错色；
-    // 预览与数组导出仍保留，方便给未来驱动使用。
+    // 现有固件支持黑白和黑白红，其他颜色模式保留预览与数组导出。
     const message = ditherMode === 'sixColor'
       ? '当前固件不支持发送六色图片；可下载预览或导出数组。'
       : '当前固件不支持发送四色图片；可下载预览或导出数组。';
@@ -1484,8 +1482,9 @@ async function sendImageOperation(owner) {
   const selectedOption = epdDriverSelect.options[epdDriverSelect.selectedIndex];
   const driverSize = selectedOption.getAttribute('data-size');
 
-  let expectedWidth = canvas.width;
-  let expectedHeight = canvas.height;
+  const native = nativeCanvasSize();
+  let expectedWidth = native.width;
+  let expectedHeight = native.height;
   if (driverSize) {
     const parts = driverSize.split('_');
     if (parts.length >= 3) {
@@ -1494,11 +1493,11 @@ async function sendImageOperation(owner) {
     }
   }
 
-  const isExactMatch = (canvas.width === expectedWidth && canvas.height === expectedHeight);
-  const isRotatedMatch = (canvas.width === expectedHeight && canvas.height === expectedWidth);
-
-  if (!isExactMatch && !isRotatedMatch && selectedOption.getAttribute('data-size') !== canvasSize) {
-    if (!confirm("警告：画布尺寸和驱动不匹配，是否继续？")) return;
+  if (native.width !== expectedWidth || native.height !== expectedHeight) {
+    const message = `当前方向需要 ${native.width}×${native.height} 的屏幕，请将屏幕原生尺寸设为 ${expectedWidth}×${expectedHeight}。`;
+    addLog(message);
+    showToast(message);
+    return;
   }
   if (deviceIsLite420BW() && ditherMode !== 'blackWhiteColor') {
     addLog('当前黑白屏不支持红色图层，请先切换为黑白模式');
@@ -1517,41 +1516,7 @@ async function sendImageOperation(owner) {
     if (owner.generation === connectionGeneration && status.operation === owner) status.parentElement.style.display = "none";
   };
 
-  let imageData;
-  if (isRotatedMatch) {
-    // 固件按驱动分辨率顺序解析像素，若画布是90°互换尺寸则先旋回驱动方向再发送，避免花屏。
-    const sendCanvas = document.createElement('canvas');
-    sendCanvas.width = expectedWidth;
-    sendCanvas.height = expectedHeight;
-    const sendCtx = sendCanvas.getContext("2d", { willReadFrequently: true });
-    // 根据累计旋转方向进行还原：90°->逆时针90°，270°->顺时针90°。
-    if (rotationQuarterTurns === 1) {
-      sendCtx.translate(0, sendCanvas.height);
-      sendCtx.rotate(-Math.PI / 2);
-    } else if (rotationQuarterTurns === 3) {
-      sendCtx.translate(sendCanvas.width, 0);
-      sendCtx.rotate(Math.PI / 2);
-    } else {
-      const uncertainTip = `检测到画布尺寸互换，但旋转状态异常(${rotationQuarterTurns * 90}°)。将按默认方向(-90°)适配。`;
-      addLog(uncertainTip);
-      showToast(uncertainTip);
-      if (!confirm(`${uncertainTip}\n\n是否继续发送？`)) {
-        hideStatusBar();
-        return;
-      }
-      sendCtx.translate(0, sendCanvas.height);
-      sendCtx.rotate(-Math.PI / 2);
-    }
-    sendCtx.drawImage(canvas, 0, 0);
-    imageData = sendCtx.getImageData(0, 0, sendCanvas.width, sendCanvas.height);
-    const orientationTip = `检测到画布方向与驱动不一致，发送前自动旋转适配为 ${expectedWidth}x${expectedHeight}`;
-    addLog(orientationTip);
-    showToast(orientationTip);
-  } else {
-    imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  }
-  const processedData = processImageData(imageData, ditherMode);
-
+  const processedData = processImageData(panelImageData(), ditherMode);
   updateButtonStatus(true);
 
   const mtuReady = await waitForNegotiatedMtu();
@@ -1677,7 +1642,7 @@ function downloadDataArray() {
 
   prepareCanvasExport();
   const mode = document.getElementById('ditherMode').value;
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const imageData = panelImageData();
   const processedData = processImageData(imageData, mode);
 
   if (mode === 'sixColor' && processedData.length !== canvas.width * canvas.height) {
@@ -1702,8 +1667,8 @@ function downloadDataArray() {
     'const uint8_t imageData[] PROGMEM = {',
     formattedData.join(',\n'),
     '};',
-    `const uint16_t imageWidth = ${canvas.width};`,
-    `const uint16_t imageHeight = ${canvas.height};`,
+    `const uint16_t imageWidth = ${imageData.width};`,
+    `const uint16_t imageHeight = ${imageData.height};`,
     `const uint8_t colorMode = ${colorModeValue};`
   ].join('\n');
 
@@ -2898,15 +2863,44 @@ function prepareCanvasExport() {
   if (paintManager && typeof paintManager.prepareExport === 'function') paintManager.prepareExport();
 }
 
-function captureCanvasOrientation() {
-  return rotationQuarterTurns;
+function nativeCanvasSize() {
+  return screenQuarterTurns % 2
+    ? { width: canvas.height, height: canvas.width }
+    : { width: canvas.width, height: canvas.height };
 }
 
-function restoreCanvasOrientation(turns) {
+// Invert the panel's physical turn once, after compositing all visible layers.
+// Copy whole RGBA pixels before row padding (300 px would otherwise take 38 bytes).
+function panelImageData() {
+  const { width, height } = canvas;
+  const image = ctx.getImageData(0, 0, width, height);
+  if (!screenQuarterTurns) return image;
+  const native = nativeCanvasSize();
+  const output = new ImageData(native.width, native.height);
+  const src = new Uint32Array(image.data.buffer);
+  const dst = new Uint32Array(output.data.buffer);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (screenQuarterTurns === 1) dst[(width - 1 - x) * height + y] = src[i];
+      else if (screenQuarterTurns === 3) dst[x * height + height - 1 - y] = src[i];
+      else dst[src.length - 1 - i] = src[i];
+    }
+  }
+  return output;
+}
+
+function captureCanvasOrientation() {
+  return screenQuarterTurns;
+}
+
+function restoreCanvasOrientation(turns, preset) {
   imageLoadToken++;
-  rotationQuarterTurns = Number.isInteger(turns) ? ((turns % 4) + 4) % 4 : 0;
-  const matched = canvasSizes.find(size => size.width === canvas.width && size.height === canvas.height);
+  screenQuarterTurns = [1, 2, 3].includes(turns) ? turns : 0;
+  const native = nativeCanvasSize();
+  const matches = canvasSizes.filter(size => size.width === native.width && size.height === native.height);
   const sizeSelect = document.getElementById('canvasSize');
+  const matched = matches.find(size => size.name === preset) || matches[0];
   if (matched && sizeSelect) sizeSelect.value = matched.name;
   updateOrientationBadge();
 }
@@ -2924,17 +2918,7 @@ function updateImage() {
   if (!imageFile || !canvas || !ctx) return;
   flushImageAdjustments();
   const token = ++imageLoadToken;
-  const clearInvalidCrop = () => {
-    if (!cropManager || !cropManager.isCropMode()) return;
-    cropManager.exitCropMode();
-    if (canvas.style) canvas.style.backgroundImage = '';
-    if (paintManager && typeof paintManager.redrawAll === 'function') paintManager.redrawAll();
-    else fillCanvas('white');
-  };
-  if (!imageFile.files || imageFile.files.length === 0) {
-    clearInvalidCrop();
-    return;
-  }
+  if (!imageFile.files || imageFile.files.length === 0) return;
   const file = imageFile.files[0];
   if (window.ConsoleUI && typeof window.ConsoleUI.validateImageFile === 'function') {
     const validationError = window.ConsoleUI.validateImageFile(file);
@@ -2942,11 +2926,12 @@ function updateImage() {
       showToast(validationError, 4000);
       addLog(validationError);
       imageFile.value = '';
-      clearInvalidCrop();
       if (typeof window.ConsoleUI.refreshImageFileName === 'function') window.ConsoleUI.refreshImageFileName();
       return;
     }
   }
+  // A cache restore that finishes while this file decodes must not replace it.
+  paintManager.workspaceRevision++;
   const image = new Image();
   let imageUrl;
   const releaseImageUrl = () => {
@@ -2956,7 +2941,6 @@ function updateImage() {
     releaseImageUrl();
     if (token !== imageLoadToken) return;
     imageFile.value = '';
-    clearInvalidCrop();
     if (window.ConsoleUI && typeof window.ConsoleUI.refreshImageFileName === 'function') window.ConsoleUI.refreshImageFileName();
     const message = '图片读取失败，请选择有效的 PNG、JPG、BMP 或 WebP 图片。';
     showToast(message, 4000);
@@ -2967,18 +2951,12 @@ function updateImage() {
     releaseImageUrl();
     if (token !== imageLoadToken) return;
     if (!image.width || !image.height) { reportImageError(); return; }
-    if (image.width / image.height == canvas.width / canvas.height) {
-      if (cropManager && cropManager.isCropMode()) cropManager.exitCropMode();
-      fillCanvas('white');
-      ctx.drawImage(image, 0, 0, image.width, image.height, 0, 0, canvas.width, canvas.height);
-      if (paintManager) paintManager.captureBaseImage();
-      convertDithering();
-      if (typeof window !== 'undefined' && window.CanvasView) window.CanvasView.refresh();
-    } else {
-      showToast('已进入裁剪模式：缩放、拖动图片使其填满画布，再点击“完成”。', 4800);
-      if (paintManager) paintManager.setActiveTool(null, '');
-      if (cropManager) cropManager.initializeCrop();
-    }
+    if (cropManager.isCropMode()) cropManager.exitCropMode();
+    paintManager.photo = { source: image, turns: 0, mirrored: false };
+    renderPhoto();
+    convertDithering();
+    updateOrientationBadge();
+    paintManager.refreshCanvasView();
   };
   image.onerror = reportImageError;
   try {
@@ -2990,66 +2968,135 @@ function updateImage() {
 }
 
 function updateOrientationBadge() {
+  if (!canvas || !paintManager) return;
+  const orientation = document.getElementById('screenOrientation');
+  const fit = document.getElementById('imageFit');
+  if (orientation) orientation.value = String(screenQuarterTurns);
+  if (fit) fit.value = paintManager.imageFit;
+  const names = ['横屏', '竖屏向右', '倒置', '竖屏向左'];
   const badge = document.getElementById('orientationBadge');
-  const epdDriverSelect = document.getElementById('epddriver');
-  if (!badge || !epdDriverSelect || !canvas) return;
-
-  const selectedOption = epdDriverSelect.options[epdDriverSelect.selectedIndex];
-  const sizeData = selectedOption ? selectedOption.getAttribute('data-size') : null;
-  if (!sizeData) {
-    badge.innerText = `${canvas.width}x${canvas.height}`;
-    return;
-  }
-
-  const parts = sizeData.split('_');
-  if (parts.length < 3) {
-    badge.innerText = `${canvas.width}x${canvas.height}`;
-    return;
-  }
-  const driverW = parseInt(parts[1], 10);
-  const driverH = parseInt(parts[2], 10);
-
-  if (canvas.width === driverW && canvas.height === driverH) {
-    badge.innerText = `横屏(与设备一致) ${canvas.width}x${canvas.height}`;
-  } else if (canvas.width === driverH && canvas.height === driverW) {
-    badge.innerText = `竖屏编辑(发送自动适配) ${canvas.width}x${canvas.height}`;
-  } else {
-    badge.innerText = `自定义方向 ${canvas.width}x${canvas.height}`;
+  if (badge) badge.innerText = `${names[screenQuarterTurns]} · ${canvas.width} × ${canvas.height}`;
+  const edit = document.getElementById('editCrop');
+  if (edit) edit.hidden = paintManager.imageFit !== 'cover' || !paintManager.baseImageData || cropManager?.isCropMode();
+  const hint = document.getElementById('imageLayoutHint');
+  if (hint) {
+    const placement = ['按横屏原方向放置', '将屏幕顺时针转 90°，原上边朝右', '将屏幕旋转 180°', '将屏幕逆时针转 90°，原上边朝左'];
+    const sizing = {
+      contain: '等比居中，空白处可添加文字',
+      cover: cropManager?.isCropMode() ? '拖动或缩放照片后点击“完成裁剪”' : '等比铺满，可用“调整裁剪”移动和缩放照片',
+      stretch: '填满屏幕，照片比例可能改变'
+    };
+    hint.textContent = `${placement[screenQuarterTurns]}。${sizing[paintManager.imageFit]}。`;
   }
 }
 
-function updateCanvasSize() {
+// Keep the decoded photo separate from its fitted bitmap. Switching layout or
+// rotating the photo must not scale a previous crop, its margins, or the ink.
+function photoPlacement(photo, fit, width, height) {
+  const ratio = photo.aspect || photo.source.width / photo.source.height;
+  const aspect = photo.turns % 2 ? 1 / ratio : ratio;
+  const cover = fit === 'cover';
+  let w = width, h = height;
+  if (fit !== 'stretch') {
+    h = cover ? Math.max(height, width / aspect) * (photo.zoom || 1) : Math.min(height, width / aspect);
+    w = h * aspect;
+  }
+  w = Math.max(1, Math.round(w));
+  h = Math.max(1, Math.round(h));
+  const x = Math.round((width - w) * (cover ? photo.focusX ?? 0.5 : 0.5));
+  const y = Math.round((height - h) * (cover ? photo.focusY ?? 0.5 : 0.5));
+  return { x, y, w, h, aspect };
+}
+
+function renderPhoto(preview = false) {
+  const photo = paintManager.photo;
+  if (!photo) return;
+  const { width, height } = canvas;
+  const { x, y, w, h, aspect } = photoPlacement(photo, paintManager.imageFit, width, height);
+  fillCanvas('white');
+  ctx.save();
+  ctx.translate(x + w / 2, y + h / 2);
+  ctx.rotate(photo.turns * Math.PI / 2);
+  if (photo.mirrored) ctx.scale(-1, 1);
+  const [dw, dh] = photo.turns % 2 ? [h, w] : [w, h];
+  ctx.drawImage(photo.source, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+  if (preview) return;
+  paintManager.captureBaseImage();
+  // Persist only the visible region. Strip letterboxing on reload so it is
+  // never counted as part of the photo on subsequent changes of orientation.
+  paintManager.photoFrame = {
+    x: Math.max(0, x), y: Math.max(0, y), width: Math.min(w, width), height: Math.min(h, height),
+    aspect: paintManager.imageFit === 'cover' ? width / height : aspect
+  };
+}
+
+function ensurePhotoSource() {
+  if (!paintManager.photo && paintManager.baseImageData) {
+    const image = paintManager.baseImageData;
+    const frame = paintManager.photoFrame || { x: 0, y: 0, width: image.width, height: image.height };
+    const source = document.createElement('canvas');
+    source.width = frame.width;
+    source.height = frame.height;
+    source.getContext('2d').putImageData(image, -frame.x, -frame.y);
+    paintManager.photo = { source, aspect: frame.aspect, turns: 0, mirrored: false };
+  }
+}
+
+function updateImageFit() {
+  flushImageAdjustments();
+  const fit = document.getElementById('imageFit').value;
+  if (fit === paintManager.imageFit) return;
+  if (cropManager.isCropMode()) cropManager.exitCropMode();
+  ensurePhotoSource();
+  paintManager.imageFit = fit;
+  renderPhoto();
+  convertDithering();
+  updateOrientationBadge();
+}
+
+function editImageCrop() {
+  flushImageAdjustments();
+  ensurePhotoSource();
+  if (!paintManager.photo || paintManager.imageFit !== 'cover') return;
+  paintManager.setActiveTool(null, '');
+  cropManager.initializeCrop();
+  updateOrientationBadge();
+}
+
+function updateScreenOrientation() {
+  const turns = Number(document.getElementById('screenOrientation').value);
+  if (turns === screenQuarterTurns) return;
+  flushImageAdjustments();
+  screenQuarterTurns = turns;
+  updateCanvasSize();
+}
+
+function updateCanvasSize(layoutChanged = true) {
   const selectedSizeName = document.getElementById('canvasSize').value;
   const selectedSize = canvasSizes.find(size => size.name === selectedSizeName);
   if (!selectedSize) return;
   flushImageAdjustments();
-  imageLoadToken++;
-  const wasCropping = cropManager?.isCropMode();
-  if (wasCropping) cropManager.exitCropMode();
-
-  const previousBase = document.createElement('canvas');
-  previousBase.width = canvas.width;
-  previousBase.height = canvas.height;
-  if (paintManager) paintManager.drawBaseImage(true);
-  previousBase.getContext('2d').drawImage(canvas, 0, 0);
-
-  canvas.width = selectedSize.width;
-  canvas.height = selectedSize.height;
-  rotationQuarterTurns = 0;
-  fillCanvas('white');
-  ctx.drawImage(previousBase, 0, 0, canvas.width, canvas.height);
-
-  if (paintManager) {
-    paintManager.captureBaseImage();
-    if (typeof paintManager.resizeElements === 'function') {
-      paintManager.resizeElements(previousBase.width, previousBase.height, canvas.width, canvas.height);
-    }
-    if (typeof paintManager.fitScheduleToCanvas === 'function') paintManager.fitScheduleToCanvas(false);
-    convertDithering(false);
-    paintManager.saveToHistory();
+  const { width: oldWidth, height: oldHeight } = canvas;
+  const width = screenQuarterTurns % 2 ? selectedSize.height : selectedSize.width;
+  const height = screenQuarterTurns % 2 ? selectedSize.width : selectedSize.height;
+  const resized = width !== oldWidth || height !== oldHeight;
+  if (resized) {
+    ensurePhotoSource();
+    canvas.width = width;
+    canvas.height = height;
+    paintManager.resizeElements(oldWidth, oldHeight, width, height);
+    paintManager.fitScheduleToCanvas?.(false);
+    renderPhoto(cropManager.isCropMode());
   }
-  if (wasCropping) updateImage();
+  // A config read after reconnect must not undo the chosen panel orientation
+  // or replace an in-progress crop with a resized copy of the preview.
+  if (!cropManager.isCropMode()) {
+    const colorChanged = paintManager.imageAdjustments?.mode !== imageAdjustmentSettings().mode;
+    convertDithering(resized || layoutChanged || colorChanged);
+  }
   updateOrientationBadge();
+  paintManager.refreshCanvasView();
 }
 
 // 配置回读后把 debug 驱动下拉纠正为固件实际型号（config[7] = model_id）。
@@ -3074,83 +3121,49 @@ function applyDriverCodeFromConfig(config) {
 }
 
 function updateDitcherOptions() {
+  // Finish any slider gesture while its original panel and palette are still selected.
+  flushImageAdjustments();
   const epdDriverSelect = document.getElementById('epddriver');
   const selectedOption = epdDriverSelect.options[epdDriverSelect.selectedIndex];
   const colorMode = selectedOption.getAttribute('data-color');
   const canvasSize = selectedOption.getAttribute('data-size');
+  const sizeSelect = document.getElementById('canvasSize');
+  // The 3.97 and 7.5 inch presets share a resolution but have distinct identities.
+  const presetChanged = !!canvasSize && sizeSelect.value !== canvasSize;
 
   if (colorMode) document.getElementById('ditherMode').value = colorMode;
-  if (canvasSize) document.getElementById('canvasSize').value = canvasSize;
+  if (presetChanged) sizeSelect.value = canvasSize;
 
-  updateCanvasSize(); // always update image
+  updateCanvasSize(presetChanged);
   updateModeButtons(!gattServer?.connected || !!DeviceOperations.current);
 }
 
 function applyCanvasTransform(transformType) {
   if (cropManager.isCropMode()) {
-    alert("请先完成图片裁剪！");
+    showToast('请先完成图片裁剪。');
     return;
   }
   flushImageAdjustments();
-  imageLoadToken++;
-
-  const sourceCanvas = document.createElement('canvas');
-  sourceCanvas.width = canvas.width;
-  sourceCanvas.height = canvas.height;
-  if (paintManager) paintManager.drawBaseImage(true);
-  sourceCanvas.getContext('2d').drawImage(canvas, 0, 0);
-
-  const oldWidth = canvas.width;
-  const oldHeight = canvas.height;
-
+  ensurePhotoSource();
+  const photo = paintManager.photo;
   if (transformType === 'rotate90') {
-    canvas.width = oldHeight;
-    canvas.height = oldWidth;
-    ctx.save();
-    ctx.translate(canvas.width, 0);
-    ctx.rotate(Math.PI / 2);
-    ctx.drawImage(sourceCanvas, 0, 0);
-    ctx.restore();
-    rotationQuarterTurns = (rotationQuarterTurns + 1) % 4;
-    addLog(`画布已旋转90°: ${oldWidth}x${oldHeight} -> ${canvas.width}x${canvas.height}`);
-  } else if (transformType === 'mirror') {
-    ctx.save();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.translate(canvas.width, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(sourceCanvas, 0, 0);
-    ctx.restore();
-    addLog('画布已镜像(左右)');
-  } else if (transformType === 'flip') {
-    ctx.save();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.translate(0, canvas.height);
-    ctx.scale(1, -1);
-    ctx.drawImage(sourceCanvas, 0, 0);
-    ctx.restore();
-    addLog('画布已翻转(上下)');
-  }
-
-  if (paintManager) {
-    paintManager.captureBaseImage();
-    paintManager.transformElements(transformType, oldWidth, oldHeight, canvas.width, canvas.height);
-    convertDithering(false);
-    paintManager.saveToHistory();
-  }
-
-  if (transformType === 'rotate90') {
-    const canvasSizeSelect = document.getElementById('canvasSize');
-    if (canvasSizeSelect) {
-      const matched = canvasSizes.find(size => size.width === canvas.width && size.height === canvas.height);
-      if (matched) {
-        canvasSizeSelect.value = matched.name;
-        addLog(`画布尺寸已同步为: ${matched.name}`);
-      } else {
-        addLog(`当前画布尺寸 ${canvas.width}x${canvas.height} 无对应预设，请手动确认尺寸`);
-      }
+    if (!photo) { showToast('请先选择照片。屏幕方向可在“屏幕摆放”中调整。'); return; }
+    // The image turns within the fixed viewport. Rotate the crop focus with it.
+    photo.turns = (photo.turns + 1) % 4;
+    [photo.focusX, photo.focusY] = [1 - (photo.focusY ?? 0.5), photo.focusX ?? 0.5];
+  } else {
+    // Mirror/flip still act on the complete composition, including editable layers.
+    const horizontal = transformType === 'mirror';
+    if (photo) {
+      photo.mirrored = !photo.mirrored;
+      if (horizontal === Boolean(photo.turns % 2)) photo.turns = (photo.turns + 2) % 4;
+      if (horizontal) photo.focusX = 1 - (photo.focusX ?? 0.5);
+      else photo.focusY = 1 - (photo.focusY ?? 0.5);
     }
+    paintManager.transformElements(transformType, canvas.width, canvas.height, canvas.width, canvas.height);
   }
-  updateOrientationBadge();
+  renderPhoto();
+  convertDithering();
 }
 
 function rotateCanvas() {
@@ -3178,6 +3191,7 @@ function clearCanvas() {
     paintManager.clearScheduleCache(); // Clear schedule cache
     if (cropManager.isCropMode()) cropManager.exitCropMode();
     paintManager.saveToHistory(); // Save cleared canvas to history
+    updateOrientationBadge();
     if (typeof window !== 'undefined' && window.CanvasView) window.CanvasView.refresh();
     return true;
   }
@@ -3212,10 +3226,29 @@ function syncImageAdjustmentControls() {
   const hint = document.getElementById('imageAdjustmentHint');
   if (hint) hint.textContent = settings.mode === 'sixColor'
     ? '六色模式支持预览和数组导出，当前固件不能发送。'
-    : '调整从原图重新计算；文字、画笔和课表保留。';
+    : '调整从原图重新计算，文字、画笔和课表保留。';
 }
 
-function renderImageAdjustments(original, settings) {
+function renderImageAdjustments(original, settings, frame = null) {
+  // Dither just the photograph. Contrast and error diffusion must never
+  // introduce dots in the white margins used for captions or drawings.
+  if (frame && (frame.width !== original.width || frame.height !== original.height)) {
+    const { x, y, width, height } = frame;
+    const photo = new ImageData(width, height);
+    const output = new ImageData(original.width, original.height);
+    output.data.fill(255);
+    const stride = width * 4;
+    for (let row = 0; row < height; row++) {
+      const start = ((y + row) * original.width + x) * 4;
+      photo.data.set(original.data.subarray(start, start + stride), row * stride);
+    }
+    const adjusted = renderImageAdjustments(photo, settings);
+    for (let row = 0; row < height; row++) {
+      const start = ((y + row) * original.width + x) * 4;
+      output.data.set(adjusted.data.subarray(row * stride, (row + 1) * stride), start);
+    }
+    return output;
+  }
   const image = new ImageData(new Uint8ClampedArray(original.data), original.width, original.height);
   // Transparent source pixels have the same white backing as the canvas.
   for (let i = 0; i < image.data.length; i += 4) {
@@ -3234,7 +3267,7 @@ function convertDithering(saveHistory = true) {
   const unchanged = previous && Object.keys(settings).every(key => settings[key] === previous[key]);
   if (!unchanged || !paintManager.processedBaseImageData)
     paintManager.processedBaseImageData = paintManager.baseImageData
-      ? renderImageAdjustments(paintManager.baseImageData, settings) : null;
+      ? renderImageAdjustments(paintManager.baseImageData, settings, paintManager.photoFrame) : null;
   paintManager.imageAdjustments = settings;
   paintManager.workspaceRevision++;
   paintManager.redrawAll();
@@ -3259,7 +3292,11 @@ function applyDither(finishCrop = false) {
     convertDithering();
     return;
   }
-  if (finishCrop) cropManager.finishCrop(() => convertDithering());
+  if (finishCrop) cropManager.finishCrop(() => {
+    renderPhoto();
+    convertDithering();
+    updateOrientationBadge();
+  });
 }
 
 function initEventHandlers() {
@@ -3337,7 +3374,7 @@ function initConsole() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   paintManager = new PaintManager(canvas, ctx);
-  cropManager = new CropManager(canvas, ctx, paintManager);
+  cropManager = new CropManager(canvas, paintManager);
 
   paintManager.initPaintTools();
   cropManager.initCropTools();

@@ -246,9 +246,14 @@ test('loadFromDevice() replacement clears the batch selection', async () => {
 /* 4. crop.js Ctrl/⌘+wheel pass-through                                 */
 /* ------------------------------------------------------------------ */
 function cropFixture() {
-  const sandbox = context({ document: { getElementById: () => null, addEventListener() {} } });
+  const previews = [];
+  const sandbox = context({
+    document: { getElementById: () => null, addEventListener() {} },
+    renderPhoto: preview => previews.push(preview),
+    previews
+  });
   run(sandbox, read('crop.js'));
-  run(sandbox, 'globalThis.__crop = new CropManager({ style: {}, parentNode: { classList: { contains: () => false } } }, {}, null);');
+  run(sandbox, 'globalThis.__crop = new CropManager({ style: {} }, { photo: { zoom: 1 } });');
   return sandbox;
 }
 
@@ -264,6 +269,7 @@ test('Ctrl/⌘+wheel is left to the browser page zoom', () => {
     })()`);
     assert.equal(result.zoom, 1, modifier);
     assert.equal(result.prevented, 0, modifier);
+    assert.equal(sandbox.previews.length, 0);
   }
 });
 
@@ -273,12 +279,13 @@ test('plain wheel still zooms the crop image', () => {
     __crop.backgroundZoom = 1;
     let prevented = 0;
     __crop.handleBackgroundZoom({ deltaY: -1, preventDefault: () => prevented++ });
-    const zoomIn = __crop.backgroundZoom;
+    const zoomIn = __crop.paintManager.photo.zoom;
     __crop.handleBackgroundZoom({ deltaY: 1, preventDefault: () => prevented++ });
-    return { zoomIn, zoomOut: __crop.backgroundZoom, prevented };
+    return { zoomIn, zoomOut: __crop.paintManager.photo.zoom, prevented };
   })()`);
   assert.ok(result.zoomIn > 1);
-  assert.ok(result.zoomOut < result.zoomIn);
+  assert.equal(result.zoomOut, 1);
+  assert.deepEqual(sandbox.previews, [true, true]);
   assert.equal(result.prevented, 2);
 });
 

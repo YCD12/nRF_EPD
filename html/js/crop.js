@@ -1,13 +1,8 @@
 class CropManager {
-  constructor(canvas, ctx, paintManager) {
+  constructor(canvas, paintManager) {
     this.canvas = canvas;
-    this.ctx = ctx;
     this.paintManager = paintManager;
-    this.cropUrl = null;
-    this.cropToken = 0;
     this.backgroundZoom = 1;
-    this.backgroundPanX = 0;
-    this.backgroundPanY = 0;
     this.isPanning = false;
     this.lastPanX = 0;
     this.lastPanY = 0;
@@ -22,16 +17,6 @@ class CropManager {
     this.handleTouchMove = this.handleTouchMove.bind(this);
   }
 
-  resetStates() {
-    this.backgroundZoom = 1;
-    this.backgroundPanX = 0;
-    this.backgroundPanY = 0;
-    this.isPanning = false;
-    this.lastPanX = 0;
-    this.lastPanY = 0;
-    this.lastTouchDistance = 0;
-  }
-
   canvasContainer() {
     return (this.canvas.closest && this.canvas.closest('.canvas-container')) || this.canvas.parentNode;
   }
@@ -41,10 +26,8 @@ class CropManager {
   }
 
   exitCropMode() {
-    this.cropToken++;
-    if (this.cropUrl) URL.revokeObjectURL(this.cropUrl);
-    this.cropUrl = null;
-    this.canvas.style.backgroundImage = '';
+    this.isPanning = false;
+    this.lastTouchDistance = 0;
     this.canvas.style.cursor = '';
     this.canvasContainer().classList.remove('crop-mode');
     setCanvasTitle("");
@@ -61,21 +44,9 @@ class CropManager {
   }
 
   initializeCrop() {
-    const imageFile = document.getElementById('imageFile');
-    if (imageFile.files.length == 0) {
-      fillCanvas('white');
-      return;
-    }
-
     this.exitCropMode();
-    this.resetStates();
-
-    this.cropUrl = URL.createObjectURL(imageFile.files[0]);
-    this.canvas.style.backgroundImage = `url(${this.cropUrl})`;
-    this.canvas.style.backgroundSize = '100%';
-    this.canvas.style.backgroundPosition = '';
-    this.canvas.style.backgroundRepeat = 'no-repeat';
-
+    this.backgroundZoom = this.paintManager.photo.zoom || 1;
+    renderPhoto(true);
     // add event listeners for zoom and pan
     this.canvas.addEventListener('wheel', this.handleBackgroundZoom);
     this.canvas.addEventListener('mousedown', this.handleBackgroundPanStart);
@@ -89,47 +60,14 @@ class CropManager {
     this.canvas.addEventListener('touchend', this.handleBackgroundPanEnd);
     this.canvas.addEventListener('touchcancel', this.handleBackgroundPanEnd);
 
-    // Make the canvas transparent
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-
-    setCanvasTitle("裁剪模式: 可用鼠标滚轮或双指触摸缩放图片");
+    setCanvasTitle("拖动照片选取画面，用滚轮或双指缩放");
     this.canvasContainer().classList.add('crop-mode');
   }
 
   finishCrop(callback) {
-    const imageFile = document.getElementById('imageFile');
-    if (!this.isCropMode() || imageFile.files.length == 0) return;
-
-    const image = new Image();
-    const token = this.cropToken;
-    const zoom = this.backgroundZoom;
-    const panX = this.backgroundPanX;
-    const panY = this.backgroundPanY;
-    const sourceUrl = URL.createObjectURL(imageFile.files[0]);
-    image.onload = () => {
-      URL.revokeObjectURL(sourceUrl);
-      if (token !== this.cropToken || !this.isCropMode()) return;
-
-      const fieldsetRect = this.canvas.getBoundingClientRect();
-      const scale = (image.width / fieldsetRect.width) / zoom;
-
-      const sx = -panX * scale;
-      const sy = -panY * scale;
-      const sWidth = fieldsetRect.width * scale;
-      const sHeight = fieldsetRect.height * scale;
-
-      fillCanvas('white');
-      this.ctx.drawImage(image, sx, sy, sWidth, sHeight, 0, 0, this.canvas.width, this.canvas.height);
-      if (this.paintManager) this.paintManager.captureBaseImage();
-
-      this.exitCropMode();
-      if (callback) callback();
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(sourceUrl);
-      if (token === this.cropToken) setCanvasTitle('图片裁剪失败，请重新选择图片。');
-    };
-    image.src = sourceUrl;
+    if (!this.isCropMode()) return;
+    this.exitCropMode();
+    if (callback) callback();
   }
 
   handleTouchStart(e) {
@@ -149,10 +87,7 @@ class CropManager {
     } else if (e.touches.length === 2) {
       const newDist = this.getTouchDistance(e.touches);
       if (this.lastTouchDistance > 0) {
-        const zoomFactor = newDist / this.lastTouchDistance;
-        this.backgroundZoom *= zoomFactor;
-        this.backgroundZoom = Math.max(0.1, Math.min(5, this.backgroundZoom)); // Limit zoom range
-        this.updateBackgroundTransform();
+        this.zoomBy(newDist / this.lastTouchDistance);
       }
       this.lastTouchDistance = newDist;
     }
@@ -163,10 +98,14 @@ class CropManager {
     // handle it instead of swallowing it for crop-image zoom.
     if (e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
-    this.backgroundZoom *= zoomFactor;
-    this.backgroundZoom = Math.max(0.1, Math.min(5, this.backgroundZoom)); // Limit zoom range
-    this.updateBackgroundTransform();
+    this.zoomBy(e.deltaY > 0 ? 0.9 : 1.1);
+  }
+
+  zoomBy(factor) {
+    this.backgroundZoom = Math.max(1, Math.min(5, this.backgroundZoom * factor));
+    if (!this.paintManager?.photo) return;
+    this.paintManager.photo.zoom = this.backgroundZoom;
+    renderPhoto(true);
   }
 
   handleBackgroundPanStart(e) {
@@ -180,11 +119,9 @@ class CropManager {
     if (this.isPanning) {
       const deltaX = e.clientX - this.lastPanX;
       const deltaY = e.clientY - this.lastPanY;
-      this.backgroundPanX += deltaX;
-      this.backgroundPanY += deltaY;
       this.lastPanX = e.clientX;
       this.lastPanY = e.clientY;
-      this.updateBackgroundTransform();
+      this.panBy(deltaX, deltaY);
     }
   }
 
@@ -194,9 +131,15 @@ class CropManager {
     this.canvas.style.cursor = 'grab';
   }
 
-  updateBackgroundTransform() {
-    this.canvas.style.backgroundSize = `${100 * this.backgroundZoom}%`;
-    this.canvas.style.backgroundPosition = `${this.backgroundPanX}px ${this.backgroundPanY}px`;
+  panBy(dx, dy) {
+    const photo = this.paintManager.photo;
+    const { width, height } = this.canvas;
+    const { w, h } = photoPlacement(photo, 'cover', width, height);
+    // Store the fraction of overflow on each edge, independent of CSS zoom.
+    const clamp = value => Math.max(0, Math.min(1, value));
+    if (w > width) photo.focusX = clamp((photo.focusX ?? 0.5) - dx * width / this.canvas.clientWidth / (w - width));
+    if (h > height) photo.focusY = clamp((photo.focusY ?? 0.5) - dy * height / this.canvas.clientHeight / (h - height));
+    renderPhoto(true);
   }
 
   getTouchDistance(touches) {
@@ -219,28 +162,8 @@ class CropManager {
       this.handleBackgroundZoom({ preventDefault: () => { }, deltaY: 1 });
     });
 
-    document.getElementById('crop-move-left').addEventListener('click', (e) => {
-      e.preventDefault();
-      this.backgroundPanX -= 10;
-      this.updateBackgroundTransform();
-    });
-
-    document.getElementById('crop-move-right').addEventListener('click', (e) => {
-      e.preventDefault();
-      this.backgroundPanX += 10;
-      this.updateBackgroundTransform();
-    });
-
-    document.getElementById('crop-move-up').addEventListener('click', (e) => {
-      e.preventDefault();
-      this.backgroundPanY -= 10;
-      this.updateBackgroundTransform();
-    });
-
-    document.getElementById('crop-move-down').addEventListener('click', (e) => {
-      e.preventDefault();
-      this.backgroundPanY += 10;
-      this.updateBackgroundTransform();
-    });
+    for (const [direction, dx, dy] of [['left', -10, 0], ['right', 10, 0], ['up', 0, -10], ['down', 0, 10]]) {
+      document.getElementById('crop-move-' + direction).addEventListener('click', () => this.panBy(dx, dy));
+    }
   }
 }
