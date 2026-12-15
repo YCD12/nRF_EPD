@@ -76,14 +76,19 @@ function parseBlockPacket(bytes) {
 }
 
 // Send one layer through BleTransfer and return the captured GATT writes.
-async function runRleLayer({ data, advertise = null, retryFirst = false } = {}) {
+async function runRleLayer({ data, advertise = null, retryFirst = false, slowStart = false } = {}) {
   const state = setup();
   const { context, run } = state;
   const packets = [];
   context.imageData = data;
   context.retryFirst = retryFirst;
+  context.slowStart = slowStart;
+  const waits = [];
   context.capture = (bytes, withResponse) => packets.push({ bytes: Array.from(bytes), withResponse });
-  context.setTimeout = (callback, delay) => setTimeout(callback, Math.min(delay, 10));
+  context.setTimeout = (callback, delay) => {
+    waits.push(delay);
+    return setTimeout(callback, Math.min(delay, 10));
+  };
   if (advertise !== null) advertiseMtu(run, advertise);
   run(`bleDevice = {gatt:{connected:true}}; BleTransfer.logLevel = 0; BleTransfer.BATCH_DELAY_MS = 0;
     document.getElementById('interleavedcount').value = 100;
@@ -92,6 +97,8 @@ async function runRleLayer({ data, advertise = null, retryFirst = false } = {}) 
       writeValueWithResponse: async data => {
         capture(data, true);
         if (data[0] === EpdCmd.RESET_TRANSFER) resets++;
+        if (slowStart && resets <= 2 && data[0] === EpdCmd.WRITE_BLOCK)
+          BleTransfer.handleNotification(Uint8Array.of(0xa0, 0, 0, 3));
         if (data[0] === EpdCmd.QUERY_STATUS) {
           const total = BleTransfer.expectedBlocks;
           const received = retryFirst && resets === 1 ? total - 1 : total;
@@ -103,11 +110,19 @@ async function runRleLayer({ data, advertise = null, retryFirst = false } = {}) 
     };`);
   const ok = await run('BleTransfer.sendImageWithResume(imageData, "bw")');
   return {
-    ...state, ok, packets,
+    ...state, ok, packets, waits,
     blocks: packets.filter(packet => packet.bytes[0] === run('EpdCmd.WRITE_BLOCK'))
       .map(packet => packet.bytes),
   };
 }
+
+test('a slow panel gets one full BUSY window before the final retry', async () => {
+  const {ok, waits, blocks} = await runRleLayer({data: Uint8Array.of(1), slowStart: true});
+  assert.ok(ok);
+  assert.equal(waits.filter(ms => ms === 1000).length, 1);
+  assert.equal(blocks.length, 3);
+  assert.deepEqual(blocks[0], blocks[2]);
+});
 
 test('rle.js is loaded as window.RleCodec in the page context', () => {
   const { run } = setup();
@@ -237,4 +252,19 @@ test('RLE capability is cleared by connection reset and by transfer module init'
   assert.equal(run('BleTransfer.rleSupported'), false, 'init() clears the capability');
   advertiseMtu(run, 'mtu=244');
   assert.equal(run('BleTransfer.rleSupported'), false, 'old firmware mtu-only notification keeps RLE off');
+});
+
+test('reported small lengths use actual layer plans, including RLE at the default length', async () => {
+  const { run } = setup();
+  assert.equal(await run('waitForNegotiatedMtu(0)'), false);
+  for (const [length, bytes, blocks] of [[38,15000,500], [64,15000,268], [102,48000,511]]) {
+    advertiseMtu(run, 'mtu=' + length);
+    assert.equal(await run('waitForNegotiatedMtu(0)'), true);
+    assert.equal(run('BleTransfer.planLayer(new Uint8Array(' + bytes + '), "bw").length'), blocks);
+  }
+  advertiseMtu(run, 'mtu=20 rle=1');
+  assert.equal(await run('waitForNegotiatedMtu(0)'), true);
+  assert.equal(run('BleTransfer.planLayer(new Uint8Array(48000).fill(255), "bw").length'), 204);
+  run('resetVariables()');
+  assert.equal(await run('waitForNegotiatedMtu(0)'), false);
 });

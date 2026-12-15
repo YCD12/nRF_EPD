@@ -8,6 +8,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* P0.12–15 belong to the onboard Flash, including when parked on Lite. */
+#define EPD_BOARD_RESERVED_PINS (0xFUL << 12)
+
 // EPD 配置
 typedef struct {
     uint8_t mosi_pin;             // SPI MOSI

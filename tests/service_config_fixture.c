@@ -71,7 +71,7 @@ static void ble_epd_on_timer(ble_epd_t *p, unsigned ts, bool force)
     assert(ts == timestamp() && force);
     timer_requests++;
 }
-static void epd_display_request(ble_epd_t *p, unsigned ts) { (void)p; assert(ts == timestamp()); requests++; }
+static void epd_display_request(ble_epd_t *p) { (void)p; requests++; }
 static void epd_resources_invalidate_partitions(uint16_t changed) { (void)changed; }
 static bool epd_resources_ready(void) { return true; }
 static rs_result_t epd_resources_defer_retry(void) { return RS_IO; }
@@ -123,13 +123,15 @@ static void send_config(ble_epd_t *p, epd_config_t cfg)
 static void test_invalid_updates(void)
 {
     ble_epd_t p;
-    for (unsigned field = 0; field < 4U; field++) {
+    for (unsigned field = 0; field < 6U; field++) {
         reset(&p);
         epd_config_t candidate = p.config;
         if (field == 0U) candidate.display_mode = 6U;
         if (field == 1U) candidate.week_start = 7U;
         if (field == 2U) candidate.model_id = 8U;
         if (field == 3U) candidate.mosi_pin = 32U;
+        if (field == 4U) candidate.wakeup_pin = 14U;
+        if (field == 5U) candidate.cs_pin = candidate.dc_pin;
         send_config(&p, candidate);
         assert(!writes && !invalidations && !timer_requests && !hardware_length);
         assert(!memcmp(&p.config, &loaded, sizeof(p.config)) && p.epd == &panel);
@@ -231,7 +233,7 @@ static void test_read_recovery(void)
     reset(&p);
     saved.display_mode = MODE_CALENDAR;
     read_waiting = true;
-    epd_update_display_mode(&p, MODE_CLOCK);
+    epd_update_display_mode(&p, MODE_CLOCK, p.config.week_start);
     epd_config_restore(&p);
     assert(writes == 1U && !retry_reads && p.config.display_mode == MODE_CLOCK);
     assert(!read_waiting && saved.display_mode == MODE_CLOCK);
@@ -243,6 +245,13 @@ static void test_read_recovery(void)
     epd_config_restore(&p);
     assert(writes == 1U && !retry_reads && p.config.week_start == 1U);
     assert(!read_waiting && saved.week_start == 1U);
+    reset(&p);
+    p.config.display_mode = MODE_CLOCK_CALENDAR;
+    week[1] = 0U;
+    cmd_set_week_start(&p, week, sizeof(week));
+    assert(p.force_full_refresh && invalidations == 1 && timer_requests == 1);
+    cmd_set_week_start(&p, week, sizeof(week));
+    assert(writes == 1 && timer_requests == 1);
 
     /* Confirmed absence/corruption may install defaults after retry. */
     reset(&p);
@@ -288,11 +297,11 @@ static void test_full_refresh_compatibility(void)
     assert(writes == 1U && timer_requests == 1U && p.force_full_refresh);
     assert(!hardware_length && refs == 1U && p.epd == &panel);
     epd_config_t candidate = p.config;
-    candidate.wakeup_pin = 14U;
+    candidate.wakeup_pin = 16U;
     send_config(&p, candidate);
     assert(writes == 2U && timer_requests == 2U && p.force_full_refresh);
     assert(hardware_length == 3U && !memcmp(hardware, "SUL", 3U));
-    assert(!refs && !p.epd && saved.wakeup_pin == 14U);
+    assert(!refs && !p.epd && saved.wakeup_pin == 16U);
 }
 
 int main(void)

@@ -83,8 +83,10 @@
 /* 版本特征 0x0003：[APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI]；黑白 4.2 版末尾追加型号 ID。 */
 #if defined(EPD_PROFILE_SSD1619_420_BW)
 #define EPD_VERSION_CHAR_LEN 5U
+#define EPD_FEATURE_MONO_PANEL 1
 #else
 #define EPD_VERSION_CHAR_LEN 4U
+#define EPD_FEATURE_MONO_PANEL 0
 #endif
 
 #define EPD_CAP_CALENDAR           (1U << 0)

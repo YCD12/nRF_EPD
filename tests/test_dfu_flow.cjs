@@ -380,3 +380,20 @@ test('interrupted writes can only resume on the previously validated bootloader'
   assert.equal(f.confirmations.length, 1);
   assert.match(f.status(), /Bootloader 已确认/);
 });
+
+for (const [name, wrong] of [['product', lite420BW], ['protocol', [0x22, ...full750.slice(1)]]]) {
+  test('post-DFU verification rejects wrong ' + name + ' and allows another read', async () => {
+    const identity = [...full750];
+    const f = await fixture({confirm: true, identity});
+    f.picks.push(f.app, f.boot);
+    await f.click('dfuSwitchModeButton');
+    await f.click('dfuStartButton');
+    identity.splice(0, identity.length, ...wrong);
+    await f.click('dfuVerifyButton');
+    assert.match(f.status(), /型号或协议版本与固件包不一致/);
+    assert.equal(f.window.getDfuPageState().canVerify, true);
+    identity.splice(0, identity.length, ...full750);
+    await f.click('dfuVerifyButton');
+    assert.match(f.status(), /恢复运行.*0x21/);
+  });
+}

@@ -70,9 +70,9 @@ bool epd_display_retry_waiting(void)
            (int32_t)(app_uptime_seconds() - s_display_retry_at) < 0;
 }
 
-void epd_display_request(ble_epd_t *p_epd, uint32_t requested_timestamp)
+void epd_display_request(ble_epd_t *p_epd)
 {
-    epd_display_queue_request(&p_epd->display_queue, requested_timestamp);
+    epd_display_queue_request(&p_epd->display_queue);
     epd_service_schedule_display(p_epd);
 }
 
@@ -82,7 +82,7 @@ static void epd_display_complete(ble_epd_t *p_epd)
     epd_service_schedule_display(p_epd);
 }
 
-/* Only the main-context refresh worker owns this shutdown path. */
+/* Called only from main, after panel operations have finished. */
 static void epd_shutdown_critical_battery(ble_epd_t *p_epd)
 {
     if (!EPD_IS_LITE && p_epd->gpio_connection_ref) {
@@ -165,14 +165,8 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
     uint32_t phase_start;
 #endif
 
-    if (p_epd == NULL || epd == NULL || epd->drv == NULL || data == NULL ||
-        epd->drv->init == NULL || epd->drv->write_image == NULL ||
-        epd->drv->refresh == NULL) {
-        if (p_epd != NULL) p_epd->force_full_refresh = true;
-        epd_clock_refresh_invalidate();
-        return false;
-    }
-
+    /* The display worker supplies a model from the registry. Full refresh
+     * operations are required by the driver contract. */
     epd_clock_refresh_invalidate();
     epd_service_busy_error_clear(p_epd);
     if (epd_clock_refresh_must_yield((display_mode_t)p_epd->config.display_mode,
@@ -189,13 +183,12 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
 #endif
     if (epd_service_busy_error(p_epd) || EPD_BusyAbortRequested()) {
         NRF_LOG_ERROR("[EPD]: BUSY timeout during full refresh init\n");
-        p_epd->force_full_refresh = true;
-        epd_clock_refresh_invalidate();
         return false;
     }
 
     if (epd->drv->read_temp != NULL) {
         data->temperature = epd->drv->read_temp(epd);
+        if (epd_service_busy_error(p_epd) || EPD_BusyAbortRequested()) return false;
     }
 
     app_feed_wdt();
@@ -207,10 +200,7 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
     phase_start = app_timer_cnt_get();
 #endif
     DrawGUI(data, (buffer_callback)epd->drv->write_image, (void *)epd);
-    if (!GUI_RenderValid()) {
-        p_epd->force_full_refresh = true;
-        return false;
-    }
+    if (!GUI_RenderValid()) return false;
 #if NRF_LOG_ENABLED || BLE_LOG_REDIRECT_ALL_NRF_LOG
     NRF_LOG_INFO("[EPD]: GUI draw phase %u ms\n", epd_elapsed_ms(phase_start));
     ble_log("[EPD]:draw=%ums", epd_elapsed_ms(phase_start));
@@ -232,8 +222,6 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
 
     if (epd_service_busy_error(p_epd) || EPD_BusyAbortRequested()) {
         NRF_LOG_ERROR("[EPD]: BUSY timeout during full refresh\n");
-        p_epd->force_full_refresh = true;
-        epd_clock_refresh_invalidate();
         return false;
     }
 
@@ -263,9 +251,9 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
 
 /* 把 GAP 设备名填进 GUI ssid。 */
 static void epd_fill_device_name(gui_data_t *data) {
-    uint16_t dev_name_len = sizeof(data->ssid);
+    uint16_t dev_name_len = sizeof(data->ssid) - 1U;
     uint32_t err_code = sd_ble_gap_device_name_get((uint8_t *)data->ssid, &dev_name_len);
-    if (err_code == NRF_SUCCESS && dev_name_len > 0) {
+    if (err_code == NRF_SUCCESS && dev_name_len < sizeof(data->ssid)) {
         data->ssid[dev_name_len] = '\0';
     }
 }
@@ -311,7 +299,7 @@ void epd_gui_update(void* p_event_data, uint16_t event_size) {
         CRITICAL_REGION_EXIT();
         return;
     }
-    if (!epd_display_queue_begin(&p_epd->display_queue, &requested_timestamp)) return;
+    if (!epd_display_queue_begin(&p_epd->display_queue)) return;
     mode = (display_mode_t)p_epd->config.display_mode;
 
     if (epd_clock_refresh_must_yield(mode, p_epd->transfer_ctx.transfer_active)) {
@@ -476,7 +464,9 @@ finish_refresh:
         epd_display_retry_failed();
     }
 
-    if (EPD_IS_LITE && !refresh_succeeded) p_epd->epd = NULL;
+    /* RESET_TRANSFER can interrupt panel init even with a live Full GPIO
+     * reference. Require a fresh init before the next image RAM write. */
+    if (!refresh_succeeded) p_epd->epd = NULL;
     if (epd_clock_refresh_must_yield((display_mode_t)p_epd->config.display_mode,
                                      p_epd->transfer_ctx.transfer_active) &&
         p_epd->gpio_connection_ref) {
@@ -542,16 +532,24 @@ void epd_battery_process(ble_epd_t *p_epd) {
     p_epd->battery_poll_pending = false;
     p_epd->battery_blink_pending = false;
     CRITICAL_REGION_EXIT();
-    if (!p_epd->low_battery_screen_active) return;
+    bool picture = p_epd->config.display_mode == MODE_PICTURE;
+    if (!picture && !p_epd->low_battery_screen_active) return;
     if (poll) {
         uint16_t voltage_mv = EPD_ReadVoltageAndCache();
-        if (voltage_mv != 0U &&
+        if (picture && voltage_mv != 0U) {
+            /* There are no GUI pixels to reconstruct. Preserve the last image. */
+            p_epd->low_battery_screen_active = epd_battery_is_low(voltage_mv);
+            if (epd_battery_is_critical(voltage_mv)) {
+                epd_shutdown_critical_battery(p_epd);
+                return;
+            }
+        } else if (voltage_mv != 0U &&
             (epd_battery_is_critical(voltage_mv) || !epd_battery_is_low(voltage_mv))) {
             p_epd->low_battery_screen_active = epd_battery_is_low(voltage_mv);
             p_epd->force_full_refresh = true;
-            epd_display_request(p_epd, timestamp());
+            epd_display_request(p_epd);
             return;
         }
     }
-    if (blink) EPD_LED_BLINK();
+    if (blink && p_epd->low_battery_screen_active) EPD_LED_BLINK();
 }

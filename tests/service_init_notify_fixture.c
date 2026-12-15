@@ -48,7 +48,16 @@ static void (*applied_callback)(void);
 static uint8_t sent_data[BLE_EPD_MAX_DATA_LEN];
 static uint16_t sent_length;
 
-void test_critical_enter(void) { critical_depth++; }
+static ble_epd_t *mtu_change;
+void test_critical_enter(void) {
+    if (!critical_depth && mtu_change) {
+        /* Negotiation finished after the old MTU string was composed. */
+        mtu_change->max_data_len = 244U;
+        mtu_change->initial_notify |= EPD_NOTIFY_MTU;
+        mtu_change = NULL;
+    }
+    critical_depth++;
+}
 void test_critical_exit(void) { assert(critical_depth); critical_depth--; }
 static bool nrf_gpio_pin_present_check(uint8_t pin) { return pin < 32U; }
 static uint16_t EPD_ReadVoltageAndCache(void) { return 3300U; }
@@ -143,7 +152,7 @@ static void assert_idle(const ble_epd_t *p)
     assert(!p->image_last_activity && !p->last_full_clear && !p->last_refresh_start && !p->last_set_time_ts);
     assert(!p->transfer_ctx.transfer_active && !p->transfer_ctx.session_id);
     assert(!p->transfer_ctx.total_blocks && !p->transfer_ctx.received_blocks);
-    assert(!p->display_queue.timestamp && !p->display_queue.pending);
+    assert(!p->display_queue.pending);
     assert(!p->display_queue.processing && !p->display_queue.scheduled);
     assert(!p->cmd_queue.count && !p->cmd_queue.head && !p->cmd_queue.tail);
     assert(!p->cmd_queue.is_processing && !p->cmd_queue.is_scheduled);
@@ -279,6 +288,14 @@ static void test_control_retry(void)
     assert(memcmp(sent_data, "mtu=20 rle=1", sent_length) == 0);
     epd_control_notifications_process(&p);
     assert(p.initial_notify == 0U && sent_length == 6U);
+    p.initial_notify = EPD_NOTIFY_MTU;
+    mtu_change = &p;
+    epd_control_notifications_process(&p);
+    assert(p.initial_notify == EPD_NOTIFY_MTU && sent_length == 12U);
+    assert(memcmp(sent_data, "mtu=20 rle=1", sent_length) == 0);
+    epd_control_notifications_process(&p);
+    assert(!p.initial_notify && sent_length == 13U);
+    assert(memcmp(sent_data, "mtu=244 rle=1", sent_length) == 0);
     p.mode_ack_pending = true;
     memcpy(p.mode_ack, (uint8_t[]){EPD_RSP_MODE, 9U, RS_OK, 2U}, 4U);
     hvx_result = NRF_ERROR_RESOURCES;

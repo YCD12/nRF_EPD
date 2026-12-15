@@ -32,11 +32,10 @@ static void worker(void *data, uint16_t size) { (void)data; (void)size; }
 static void test_display_queue_retries_and_coalesces(void)
 {
     epd_display_queue_t queue;
-    uint32_t timestamp;
     int context;
 
     epd_display_queue_init(&queue);
-    epd_display_queue_request(&queue, 10U);
+    epd_display_queue_request(&queue);
     scheduler_full = true;
     epd_display_queue_schedule(&queue, &context, worker);
     assert(queue.pending && !queue.scheduled && scheduler_posts == 1U);
@@ -45,17 +44,17 @@ static void test_display_queue_retries_and_coalesces(void)
     epd_display_queue_schedule(&queue, &context, worker);
     assert(queue.pending && queue.scheduled && scheduled_worker == worker);
     assert(scheduled_context == &context);
-    assert(epd_display_queue_begin(&queue, &timestamp) && timestamp == 10U);
+    assert(epd_display_queue_begin(&queue));
     assert(queue.processing && !queue.pending);
 
-    epd_display_queue_request(&queue, 11U);
-    epd_display_queue_request(&queue, 12U);
+    epd_display_queue_request(&queue);
+    epd_display_queue_request(&queue);
     epd_display_queue_schedule(&queue, &context, worker);
     assert(scheduler_posts == 2U); /* A running display owns the worker slot. */
     epd_display_queue_finish(&queue);
     epd_display_queue_schedule(&queue, &context, worker);
     assert(scheduler_posts == 3U && queue.scheduled);
-    assert(epd_display_queue_begin(&queue, &timestamp) && timestamp == 12U);
+    assert(epd_display_queue_begin(&queue));
     epd_display_queue_finish(&queue);
 }
 

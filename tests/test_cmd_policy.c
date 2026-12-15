@@ -10,7 +10,7 @@ static void test_init_and_write_block_are_urgent(void)
     assert(epd_cmd_is_urgent(EPD_CMD_QUERY_STATUS));
     assert(epd_cmd_is_urgent(EPD_CMD_RESET_TRANSFER));
     assert(epd_cmd_is_urgent(EPD_CMD_SYS_RESET));
-    assert(epd_cmd_is_urgent(EPD_CMD_SYS_SLEEP));
+    assert(!epd_cmd_is_urgent(EPD_CMD_SYS_SLEEP)); /* Sleep includes a blocking delay. */
     assert(epd_cmd_is_urgent(EPD_CMD_CFG_ERASE));
 }
 

@@ -95,14 +95,17 @@ static void set_timestamp(uint32_t ts) { epoch=ts;valid=true;++syncs; }
 bool epd_config_read_pending(void) { return false; }
 void epd_config_write(epd_config_t *config) { (void)config;++saves; }
 static void epd_clock_refresh_invalidate(void) {}
-static void epd_send_time(ble_epd_t *e) { (void)e; }
-static void epd_send_mtu(ble_epd_t *e) { (void)e; }
-static void epd_display_request(ble_epd_t *e,uint32_t ts) {
-    (void)e;assert(ts==epoch);++requests;
+static void epd_display_request(ble_epd_t *e) {
+    (void)e;++requests;
 }
 /* PRODUCTION */
 static void packet(uint8_t *p,uint32_t ts) {
     p[1]=ts>>24;p[2]=ts>>16;p[3]=ts>>8;p[4]=ts;p[5]=0;
+}
+static void sync_and_notify(ble_epd_t *e, uint8_t *p) {
+    cmd_sync_time_silent(e,p,6);
+    assert(e->initial_notify == (EPD_NOTIFY_TIME | EPD_NOTIFY_MTU));
+    e->initial_notify = 0;
 }
 static void rendered(ble_epd_t *e) {
     e->last_full_clear=e->last_refresh_start=epoch;e->force_full_refresh=false;
@@ -132,17 +135,17 @@ int main(void) {
     uint8_t p[7]={0};
     ble_epd_on_timer(&e,epoch,false);assert(!requests);
     /* Reconnect calibration within a displayed day changes RTC only. */
-    packet(p,epoch+10);cmd_sync_time_silent(&e,p,6);
+    packet(p,epoch+10);sync_and_notify(&e,p);
     assert(syncs==1 && !requests && !saves);
     packet(p,epoch+10);cmd_set_time(&e,p,6);
     assert(syncs==2 && !requests);
     /* Clearing SYNC, including same-day LAST_KNOWN, requests one frame. */
-    valid=false;packet(p,epoch+10);cmd_sync_time_silent(&e,p,6);
+    valid=false;packet(p,epoch+10);sync_and_notify(&e,p);
     assert(valid && requests==1);rendered(&e);
     /* A different local day must refresh even with force_update=false. */
-    packet(p,epoch+86400);cmd_sync_time_silent(&e,p,6);
+    packet(p,epoch+86400);sync_and_notify(&e,p);
     assert(requests==2);rendered(&e);
-    packet(p,epoch-86400);cmd_sync_time_silent(&e,p,6);
+    packet(p,epoch-86400);sync_and_notify(&e,p);
     assert(requests==3);rendered(&e);
     /* Clock and split TODO modes remain unsupported on Lite. */
     for(unsigned mode=2;mode<=4;mode++) {
@@ -151,11 +154,11 @@ int main(void) {
         assert(requests==3 && !saves && e.config.display_mode==MODE_CALENDAR);
     }
     /* A failed frame still gets the existing timer retry. */
-    retry=true;packet(p,epoch+1);cmd_sync_time_silent(&e,p,6);
+    retry=true;packet(p,epoch+1);sync_and_notify(&e,p);
     assert(requests==4);rendered(&e);retry=false;
     /* Never replace a picture, whether calibration clears SYNC or jumps day. */
     e.config.display_mode=MODE_PICTURE;valid=false;
-    packet(p,epoch+86400);cmd_sync_time_silent(&e,p,6);assert(requests==4);
+    packet(p,epoch+86400);sync_and_notify(&e,p);assert(requests==4);
     /* A mode switch is an explicit visible edit even within the same day. */
     uptime+=11;packet(p,epoch+1);p[6]=MODE_CALENDAR;cmd_set_time(&e,p,7);
     assert(requests==5 && saves==1 && e.config.display_mode==MODE_CALENDAR);
@@ -163,7 +166,7 @@ int main(void) {
     /* Same config, recovery pin and full-only interval still persist/ACK via
      * the original backend, without a forced frame or retiring image SRAM. */
     save_config(&e);assert(requests==5 && saves==2);
-    change_config(&e,offsetof(epd_config_t,wakeup_pin),14);
+    change_config(&e,offsetof(epd_config_t,wakeup_pin),16);
     assert(requests==5 && saves==3 && !retires && !loads);
     change_config(&e,offsetof(epd_config_t,full_refresh_minutes),30);
     assert(requests==5 && saves==4 && !retires && !loads);
@@ -178,7 +181,7 @@ int main(void) {
     assert(requests==10 && retires==2 && loads==2);rendered(&e);
     change_config(&e,offsetof(epd_config_t,display_mode),MODE_PICTURE);
     assert(requests==10);rendered(&e);
-    change_config(&e,offsetof(epd_config_t,wakeup_pin),15);
+    change_config(&e,offsetof(epd_config_t,wakeup_pin),17);
     assert(requests==10 && retires==2 && loads==2);
     change_config(&e,offsetof(epd_config_t,display_mode),MODE_CALENDAR);
     assert(requests==11);rendered(&e);

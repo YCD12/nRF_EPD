@@ -23,12 +23,11 @@
 /* ---- EPD_service.c 与其他模块共享 ---- */
 uint32_t ble_epd_notification_try_send(ble_epd_t* p_epd, uint8_t* data, uint16_t length);
 bool epd_ensure_display(ble_epd_t *p_epd);
-#if EPD_IS_LITE
 /* Main-only service lease; GUI keeps its separate, balanced local reference. */
 void epd_panel_acquire(ble_epd_t *p_epd);
+/* Release the connection (Full) or operation (Lite) GPIO reference in main. */
 void epd_panel_retire(ble_epd_t *p_epd);
-#endif
-/* 面板 BUSY 错误状态：实例存在走驱动虚表，未实例化回退 HAL 全局标志。 */
+/* 两类控制器共用 HAL 的 BUSY 错误状态。 */
 void epd_service_busy_error_clear(ble_epd_t *p_epd);
 bool epd_service_busy_error(const ble_epd_t *p_epd);
 bool is_bulk_data_command(uint8_t cmd);
@@ -42,7 +41,7 @@ void epd_service_schedule_display(ble_epd_t *p_epd);
 void epd_display_retry_reset(void);
 bool epd_display_retry_scheduled(void);
 bool epd_display_retry_waiting(void);
-void epd_display_request(ble_epd_t *p_epd, uint32_t requested_timestamp);
+void epd_display_request(ble_epd_t *p_epd);
 void epd_gui_update(void* p_event_data, uint16_t event_size);
 void epd_battery_process(ble_epd_t *p_epd);
 
@@ -50,12 +49,11 @@ void epd_battery_process(ble_epd_t *p_epd);
 bool epd_config_validate(const epd_config_t *cfg);
 void epd_config_defaults(epd_config_t *cfg);
 bool epd_config_apply(ble_epd_t *p_epd, epd_config_t *candidate);
+void epd_config_set_pins(epd_config_t *config, const uint8_t *pins, uint8_t count);
 bool epd_todo_font_valid(void);
 /* 图片模式入口：prepare 在主循环完成可能阻塞的面板 init；只有它返回 true 且
- * 连接 generation/入口归属仍有效时，才允许 commit 提交 MODE_PICTURE。 */
+ * 连接仍有效且最终刷新成功时才保存图片模式。 */
 bool epd_prepare_picture_mode(ble_epd_t *p_epd);
-void epd_commit_picture_mode(ble_epd_t *p_epd);
-bool epd_enter_picture_mode(ble_epd_t *p_epd);
 void epd_execute_command(ble_epd_t* p_epd, uint8_t* p_data, uint16_t length);
 void epd_process_next_command(void* p_event_data, uint16_t event_size);
 void annotations_store_applied(void);
@@ -64,8 +62,6 @@ calendar_annotations_tx_result_t annotations_tx_send(void *context, uint8_t *dat
                                                      uint16_t length);
 
 /* ---- epd_service_control.c ---- */
-void epd_send_time(ble_epd_t* p_epd);
-void epd_send_mtu(ble_epd_t* p_epd);
 void epd_command_ack(ble_epd_t *p_epd, const uint8_t *data, uint16_t length, uint8_t result);
 uint32_t resource_notification_send(void *context, uint32_t generation,
                                     uint8_t *data, uint16_t length);

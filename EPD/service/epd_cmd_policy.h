@@ -17,7 +17,6 @@ static inline bool epd_cmd_is_urgent(uint8_t cmd)
            cmd == EPD_CMD_QUERY_STATUS ||
            cmd == EPD_CMD_RESET_TRANSFER ||
            cmd == EPD_CMD_SYS_RESET ||
-           cmd == EPD_CMD_SYS_SLEEP ||
            cmd == EPD_CMD_CFG_ERASE;
 }
 

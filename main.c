@@ -865,6 +865,8 @@ void gatt_evt_handler(nrf_ble_gatt_t* p_gatt, nrf_ble_gatt_evt_t const* p_evt) {
         // ATT MTU已更新，计算最大数据长度
         // MTU - 3字节的ATT操作码和句柄 = 可用数据长度
         m_epd.max_data_len = p_evt->params.att_mtu_effective - 3;
+        /* Negotiation may finish after the initial 20-byte notification. */
+        if (m_epd.is_notification_enabled) m_epd.initial_notify |= EPD_NOTIFY_MTU;
         NRF_LOG_INFO("Data len is set to 0x%X(%d)", m_epd.max_data_len, m_epd.max_data_len);
     }
     NRF_LOG_DEBUG("ATT MTU exchange completed. central 0x%x peripheral 0x%x", p_gatt->att_mtu_desired_central,

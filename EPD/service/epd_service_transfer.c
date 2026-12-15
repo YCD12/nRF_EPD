@@ -117,152 +117,78 @@ static void send_transfer_status(ble_epd_t* p_epd) {
 
 void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 分块顺序写入 */
 {
-    uint16_t block_id;
+    if (length < 8U) return;
+    uint16_t id = p_data[1] | (p_data[2] << 8);
+    uint16_t field = p_data[3] | (p_data[4] << 8);
+    uint16_t total = field & 0x7FFFU;
+    uint8_t cfg = p_data[5];
+    uint16_t bytes = length - 8U;
+    uint8_t *pixels = p_data + 6;
+    image_transfer_ctx_t *rx = &p_epd->transfer_ctx;
+    uint8_t status = EPD_BLOCK_STATUS_RESTART;
 
-    if (length < 8) return;
-    block_id = p_data[1] | (p_data[2] << 8);
-    if (epd_picture_write_blocked(p_epd->is_refreshing) ||
-        p_epd->disconnect_pending || (!EPD_IS_LITE && !p_epd->gpio_connection_ref) || p_epd->cmd_queue.is_processing ||
-        p_epd->init_pending || p_epd->init_running || p_epd->init_ack_pending) {
-        send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
-        return;
+    /* The BLE callback only validates and streams. Main owns all resets,
+     * BUSY waits, configuration writes and the visible mode transition. */
+    if (epd_picture_write_blocked(p_epd->is_refreshing) || p_epd->disconnect_pending ||
+        (!EPD_IS_LITE && !p_epd->gpio_connection_ref) || p_epd->cmd_queue.is_processing ||
+        p_epd->init_pending || p_epd->init_running || p_epd->init_ack_pending ||
+        p_epd->picture_entry_pending) goto reply;
+
+    bool cold = !p_epd->epd || (EPD_IS_LITE && !p_epd->gpio_connection_ref) ||
+                (epd_is_clock_mode((display_mode_t)p_epd->config.display_mode) && !rx->prepared);
+    if (cold && id) goto reply;
+    status = EPD_BLOCK_STATUS_INVALID;
+    if (!bytes || bytes > sizeof(s_rle_out) || !epd_block_total_valid(total) || id >= total)
+        goto reply;
+    status = EPD_BLOCK_STATUS_CRC;
+    if (crc16_compute(pixels, bytes) != (uint16_t)(p_data[length-2] | (p_data[length-1] << 8)))
+        goto reply;
+    if (field & 0x8000U) {
+        if (!epd_rle_decompress(pixels, bytes, s_rle_out, sizeof(s_rle_out), &bytes))
+            goto reply;
+        pixels = s_rle_out;
     }
-    /* S-1：本函数运行在 SoftDevice 事件中断里。面板尚未初始化、或仍处于
-     * 时钟模式时，首次进入图片模式必须由主循环完成（UC8179 复位 30 ms +
-     * 最长 1000 ms BUSY，还会二次 init），这里只登记请求并回 RESTART，
-     * 让网页已有的“从块 0 重传”兜底；中断内绝不调用 epd_init/驱动 init。 */
-    if (p_epd->picture_entry_pending) {
-        /* 入口尚未执行：任何块（含重发的块 0）都让网页继续等/重传。 */
-        send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
-        return;
-    }
-#if EPD_IS_LITE
-    if (!p_epd->gpio_connection_ref) {
-        /* Validate before opening SPI/EN. No pin or driver work in the BLE
-         * callback; main will prepare the panel and block 0 is retransmitted. */
-        if (block_id != 0U) {
-            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
-            return;
-        }
-        uint16_t total = (p_data[3] | (p_data[4] << 8)) & 0x7FFFU;
-        if (length == 8U || !epd_block_total_valid(total)) {
-            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_INVALID);
-            return;
-        }
-        if (crc16_compute(p_data + 6, length - 8U) !=
-            (uint16_t)(p_data[length - 2U] | (p_data[length - 1U] << 8))) {
-            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_CRC);
-            return;
-        }
+
+    status = EPD_BLOCK_STATUS_INVALID;
+    if (id == 0U) {
+        if (cfg != 0x0FU && (cfg != 0U || EPD_FEATURE_MONO_PANEL)) goto reply;
+        rx->transfer_active = true;
+        rx->received_blocks = 0;
+        rx->total_blocks = total;
         p_epd->image_last_activity = app_uptime_seconds();
-        p_epd->picture_entry_pending = true;
-        send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
-        return;
-    }
-#endif
-    if (p_epd->epd == NULL ||
-        epd_is_clock_mode((display_mode_t)p_epd->config.display_mode)) {
-        /* 块 0 才登记入口。注意 RESET_TRANSFER 会先把 transfer_active 置 1 而
-         * display_mode 仍为时钟模式（这是网页每次传图的正常起点），所以这里
-         * 不能要求“无进行中传输”，否则 block 0 永远回 RESTART、反复重传。 */
-        if (block_id == 0U) {
+        if (cold) {
             p_epd->picture_entry_pending = true;
+            status = EPD_BLOCK_STATUS_RESTART;
+            goto reply;
         }
-        send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
-        return;
-    }
-    if (!epd_ensure_display(p_epd)) return;
-    /* total 字段 bit15 = 本块 payload 为 RLE 压缩流（网页只在压缩更小时置位），
-     * 低 15 位是真实块数；0xA1 状态必须回未置标志的真实块数。 */
-    uint16_t total_field  = p_data[3] | (p_data[4] << 8);
-    bool     rle          = (total_field & 0x8000U) != 0U;
-    uint16_t total_blocks = total_field & 0x7FFFU;
-    uint8_t  cfg         = p_data[5];
-    uint16_t payload_len = length - 8;
-    uint8_t *payload     = &p_data[6];
-    uint16_t recv_crc    = p_data[length - 2] | (p_data[length - 1] << 8);
-    uint16_t calc_crc    = crc16_compute(payload, payload_len);
-
-    if (calc_crc == recv_crc) {
-        p_epd->image_last_activity = app_uptime_seconds();
-        if (block_id >= EPD_MAX_BLOCKS || block_id >= total_blocks) {
-            NRF_LOG_WARNING("[EPD]: Block %d invalid (max=%d, total=%d)\n",
-                            block_id, EPD_MAX_BLOCKS, total_blocks);
-            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_INVALID);
-            return;
-        }
-        if (!epd_block_total_valid(total_blocks)) {
-            NRF_LOG_WARNING("[EPD]: Invalid total_blocks=%d\n", total_blocks);
-            send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_INVALID);
-            return;
-        }
-        {
-            epd_block_accept_t accept = epd_block_accept(
-                block_id, p_epd->transfer_ctx.received_blocks,
-                p_epd->transfer_ctx.transfer_active);
-
-            if (accept == EPD_BLOCK_REJECT) {
-                uint8_t session = p_epd->transfer_ctx.session_id;
-                NRF_LOG_WARNING("[EPD]: Block %d gap (have %d), restart from 0\n",
-                                block_id, p_epd->transfer_ctx.received_blocks);
-                memset(&p_epd->transfer_ctx, 0, sizeof(p_epd->transfer_ctx));
-                p_epd->transfer_ctx.session_id = session;
-                p_epd->transfer_ctx.transfer_active = true;
-                send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
-                return;
-            }
-
-            if (block_id == 0 || !p_epd->transfer_ctx.transfer_active) {
-                p_epd->transfer_ctx.total_blocks    = total_blocks;
-                p_epd->transfer_ctx.received_blocks = 0;
-                p_epd->transfer_ctx.transfer_active = true;
-                if (epd_is_clock_mode((display_mode_t)p_epd->config.display_mode)) {
-                    NRF_LOG_INFO("Switch mode: block\n");
-                }
-                EPD_ClearBusyAbort();
-                (void)epd_enter_picture_mode(p_epd);
-            } else if (p_epd->transfer_ctx.total_blocks != total_blocks) {
-                NRF_LOG_WARNING("[EPD]: total_blocks changed mid-transfer: %d -> %d, resetting\n",
-                                p_epd->transfer_ctx.total_blocks, total_blocks);
-                memset(&p_epd->transfer_ctx, 0, sizeof(p_epd->transfer_ctx));
-                send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_RESTART);
-                return;
-            }
-
-            if (accept == EPD_BLOCK_DUP) {
-                send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_OK);
-                return;
-            }
-
-            /* RLE 块：CRC 仍按收到的压缩 payload 校验；写面板前解压到静态缓冲。
-             * 码流不完整/越界按坏块处理：回 CRC 状态，不写 RAM、不计已收块，
-             * 网页会用同一块号重传。 */
-            uint16_t write_len = payload_len;
-            const uint8_t *write_data = payload;
-            if (rle) {
-                if (!epd_rle_decompress(payload, payload_len, s_rle_out,
-                                        sizeof(s_rle_out), &write_len)) {
-                    NRF_LOG_WARNING("[EPD]: Block %d RLE decode failed\n", block_id);
-                    send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_CRC);
-                    return;
-                }
-                write_data = s_rle_out;
-            }
-
-            p_epd->epd->drv->write_ram(p_epd->epd, cfg, (uint8_t *)write_data,
-                                       (uint8_t)write_len);
-            p_epd->transfer_ctx.received_blocks++;
-            if (block_id == 0 || block_id + 1U == total_blocks) {
-                NRF_LOG_INFO("[LEGACY] block=%u/%u cfg=0x%02x rle=%u CRC OK",
-                             block_id, total_blocks, cfg, rle ? 1U : 0U);
-            }
-        }
-        send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_OK);
+        rx->continuation = cfg | 0xF0U;
+        rx->remaining = (p_epd->epd->width / 8U) * p_epd->epd->height;
+        EPD_ClearBusyAbort();
     } else {
-        NRF_LOG_WARNING("[EPD]: Block %d CRC mismatch! recv=0x%04X, calc=0x%04X\n",
-                        block_id, recv_crc, calc_crc);
-        send_block_response(p_epd, block_id, EPD_BLOCK_STATUS_CRC);
+        epd_block_accept_t accept = epd_block_accept(id, rx->received_blocks, rx->transfer_active);
+        if (accept == EPD_BLOCK_REJECT || total != rx->total_blocks || cfg != rx->continuation) {
+            rx->received_blocks = 0;
+            status = EPD_BLOCK_STATUS_RESTART;
+            goto reply;
+        }
+        if (accept == EPD_BLOCK_DUP) {
+            status = EPD_BLOCK_STATUS_OK;
+            goto reply;
+        }
     }
+    /* Never acknowledge a short last block as a complete plane. */
+    if (bytes > rx->remaining || (id + 1U == total && bytes != rx->remaining)) goto reply;
+    p_epd->epd->drv->write_ram(p_epd->epd, cfg, pixels, (uint8_t)bytes);
+    rx->remaining -= bytes;
+    rx->received_blocks++;
+    /* Bit 0 tracks red and bit 1 tracks black, regardless of the current session. */
+    uint8_t plane = (cfg & 1U) + 1U;
+    if (rx->received_blocks == total) rx->incomplete_planes &= (uint8_t)~plane;
+    else rx->incomplete_planes |= plane;
+    p_epd->image_last_activity = app_uptime_seconds();
+    status = EPD_BLOCK_STATUS_OK;
+reply:
+    send_block_response(p_epd, id, status);
 }
 
 void cmd_query_status(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 回传传输进度 */
@@ -273,46 +199,30 @@ void cmd_query_status(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 回
 
 void cmd_reset_transfer(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 清传输状态并打断时钟忙等 */
 {
-    if (p_epd->disconnect_pending) return;
+    if (p_epd->disconnect_pending || p_epd->cmd_queue.is_processing) return;
+    image_transfer_ctx_t *rx = &p_epd->transfer_ctx;
+    /* RESET changes the stream cursor. Previously written panel RAM stays put. */
+    rx->total_blocks = rx->received_blocks = 0U;
+    rx->session_id = length > 1U ? p_data[1] : 0U;
     p_epd->image_last_activity = app_uptime_seconds();
-    memset(&p_epd->transfer_ctx, 0, sizeof(image_transfer_ctx_t));
-    if (length > 1) {
-        p_epd->transfer_ctx.session_id = p_data[1];
-    }
     /* 卡住时钟节拍但不改 display_mode。首块 WRITE_BLOCK 仍视为时钟模式，
      * 走全刷 Init，从而退出局刷窗口。 */
     p_epd->transfer_ctx.transfer_active = true;
-    EPD_RequestBusyAbort();
+    if (!p_epd->picture_entry_pending) EPD_RequestBusyAbort();
     epd_clock_refresh_invalidate();
     NRF_LOG_INFO("[EPD]: Transfer state reset, session_id=%d\n", p_epd->transfer_ctx.session_id);
 }
 
-/* S-3：0xA0/0xA1 在 HVX 满时由中断存入单槽，主循环每轮（含
- * HVN_TX_COMPLETE 唤醒后的下一轮）补发一次；成功且槽未被更新才清 pending，
- * 避免与中断里刚写入的更新副本竞争。由 ble_epd_process 紧跟
- * epd_control_notifications_process 调用，位于 initial/mode_ack 重试之后，
- * 不抢占既有关键通知的重试机会。 */
+/* The ISR replaces this slot with the most recent block/status reply.
+ * Hold it stable for the single nonblocking HVX attempt and retirement. */
 void epd_bulk_reply_process(ble_epd_t *p_epd)
 {
     if (!p_epd->bulk_reply_pending) return;
-    if (!p_epd->is_notification_enabled || p_epd->disconnect_pending ||
-        p_epd->conn_handle == BLE_CONN_HANDLE_INVALID) {
-        p_epd->bulk_reply_pending = false;
-        return;
-    }
-    uint8_t bulk[sizeof(p_epd->bulk_reply)];
-    uint8_t bulk_len;
     CRITICAL_REGION_ENTER();
-    bulk_len = p_epd->bulk_reply_len;
-    if (bulk_len > (uint8_t)sizeof(bulk)) bulk_len = 0U;
-    else if (bulk_len > 0U) memcpy(bulk, p_epd->bulk_reply, bulk_len);
+    if (!p_epd->is_notification_enabled || p_epd->disconnect_pending ||
+        p_epd->conn_handle == BLE_CONN_HANDLE_INVALID ||
+        (p_epd->bulk_reply_pending &&
+         ble_epd_notification_try_send(p_epd, p_epd->bulk_reply, p_epd->bulk_reply_len) == NRF_SUCCESS))
+        p_epd->bulk_reply_pending = false;
     CRITICAL_REGION_EXIT();
-    if (bulk_len > 0U &&
-        ble_epd_notification_try_send(p_epd, bulk, bulk_len) == NRF_SUCCESS) {
-        CRITICAL_REGION_ENTER();
-        if (bulk_len == p_epd->bulk_reply_len &&
-            memcmp(bulk, p_epd->bulk_reply, bulk_len) == 0)
-            p_epd->bulk_reply_pending = false;
-        CRITICAL_REGION_EXIT();
-    }
 }

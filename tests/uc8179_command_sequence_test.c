@@ -19,6 +19,7 @@ static write_event_t events[128];
 static size_t event_count;
 static unsigned int reset_count;
 static bool busy_ready = true;
+static unsigned byte_reads;
 
 extern const epd_model_t epd_uc8179_750_Partial_bwr;
 
@@ -99,7 +100,8 @@ void EPD_WriteByte(uint8_t value)
 
 uint8_t EPD_ReadByte(void)
 {
-    return 0U;
+    ++byte_reads;
+    return 23U;
 }
 
 void EPD_FillRAM(uint8_t command, uint8_t value, uint32_t length)
@@ -417,6 +419,15 @@ static void test_invalid_windows_are_rejected(void)
 
 int main(void)
 {
+    const epd_model_t *model = &epd_uc8179_750_Partial_bwr;
+    busy_ready = false;
+    assert(model->drv->read_temp(model) == 0 && !byte_reads);
+    assert(epd_panel_busy_error(model));
+    epd_panel_clear_busy_error(model);
+    busy_ready = true;
+    assert(model->drv->read_temp(model) == 23 && byte_reads == 1U);
+    assert(!epd_panel_busy_error(model));
+    clear_events();
     test_partial_command_contract();
     test_full_refresh_restores_full_mode();
     test_sleep_after_refresh_emits_single_power_off();

@@ -20,7 +20,9 @@ end, depth = retire_match.end(), 1
 while depth:
     depth += (source[end] == '{') - (source[end] == '}')
     end += 1
-worker = '#if EPD_IS_LITE\n' + source[retire_match.start():end] + '\n#endif\n' + worker
+acquire_start = source.index('void epd_panel_acquire(')
+acquire_end = source.index('\n}', acquire_start) + 2
+worker = source[acquire_start:acquire_end] + '\n' + source[retire_match.start():end] + '\n' + worker
 fixture = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -53,10 +55,9 @@ static void epd_clock_refresh_invalidate(void) {}
 static void EPD_GPIO_Init(void) { ++refs; }
 static void EPD_GPIO_Uninit(void) { assert(refs); --refs; }
 static void EPD_LED_BLINK(void) {}
-static uint32_t timestamp(void) { return 12345U; }
 static uint32_t app_uptime_seconds(void) { return uptime; }
-static void epd_display_request(ble_epd_t *e, uint32_t ts) {
-    assert(ts == timestamp()); e->display_queue.pending = true; ++requests;
+static void epd_display_request(ble_epd_t *e) {
+    e->display_queue.pending = true; ++requests;
 }
 static void sleep_panel(panel_t *p) { (void)p; assert(refs); ++sleeps; }
 /* WORKER */
@@ -69,20 +70,20 @@ int main(void) {
     refs=1;
     epd_connection_process(&e);
     assert(!refs && sleeps==1 && !e.epd && !e.disconnect_pending);
-    assert(requests == (EPD_IS_LITE ? 0U : 1U));
+    assert(requests == 0U);
     /* A queued time/config/holiday/SYNC change survives disconnect. */
     e.display_queue.pending=true; e.disconnect_pending=true;
     unsigned before=requests;
     epd_connection_process(&e);
     assert(e.display_queue.pending);
-    assert(requests == before + (EPD_IS_LITE ? 0U : 1U));
+    assert(requests == before);
     /* A failed frame's retry marker must not be consumed by this worker;
      * a frame already displayed needs no extra request either. */
     e.display_queue.pending=false; e.force_full_refresh=true;
     e.disconnect_pending=true; before=requests;
     epd_connection_process(&e);
     assert(e.force_full_refresh);
-    assert(requests == before + (EPD_IS_LITE ? 0U : 1U));
+    assert(requests == before);
     /* An interrupted session in calendar mode still requests recovery. */
     e.disconnect_pending=true; e.transfer_ctx.transfer_active=true;
     before=requests; epd_connection_process(&e);

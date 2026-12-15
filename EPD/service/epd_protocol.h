@@ -32,6 +32,10 @@ enum EPD_CMDS {
 #define EPD_RSP_CONFIG          0xA9U /* token, result, epd_config_t (14 bytes) */
 #define EPD_RSP_MODE            0xAAU /* token, result (RS_*), requested mode */
 #define EPD_RSP_DISPLAY         0xABU /* token, result (RS_*), CLEAR/REFRESH command */
+#define EPD_INIT_PINS_MIN       7U
+#define EPD_INIT_PINS_MAX       8U
+#define EPD_INIT_ATOMIC_PINS    1U  /* Sixth byte of an extended INIT reply. */
+#define EPD_INIT_EXTENDED       0x80U /* Internal status flag for the reply length. */
 #define EPD_MODE_REQUEST_SIZE   9U   /* cmd, mode, token, week, UTC BE32, timezone int8 hours */
 
 /* Internal pending bits for the connection and post-INIT notifications. */

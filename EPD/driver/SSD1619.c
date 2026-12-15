@@ -127,7 +127,17 @@ static void sleep(const epd_model_t *epd)
     delay(100);
 }
 
+static void clear_busy_error(const epd_model_t *epd) {
+    (void)epd;
+    EPD_PanelBusyErrorClear();
+}
+static bool busy_error(const epd_model_t *epd) {
+    (void)epd;
+    return EPD_PanelBusyError();
+}
 static const epd_driver_t ssd1619 = {
+    .clear_busy_error = clear_busy_error,
+    .busy_error = busy_error,
     .ic = EPD_DRIVER_IC_SSD1619,
     .init = init,
     .clear = clear,

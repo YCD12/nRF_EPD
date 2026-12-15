@@ -378,7 +378,7 @@ APPLICATION_OBJECTS := $(foreach src,$(SRC_FILES),$(call get_object_file_name,$(
 APPLICATION_OPTIONS := $(APPLICATION_PREFIX).build-options
 APPLICATION_LINKER_FILES := $(APPLICATION_LINKER_SCRIPT) $(SDK_ROOT)/modules/nrfx/mdk/nrf_common.ld
 APPLICATION_BUILD_FILES := $(APPLICATION_MAKEFILE) $(APPLICATION_LINKER_FILES) $(APPLICATION_OPTIONS)
-APPLICATION_EFFECTIVE_OPTIONS = $(CC)|$(CFLAGS)|$(CXXFLAGS)|$(ASMFLAGS)|$(LDFLAGS)|$(SRC_FILES)|$(INC_FOLDERS)|$(LIB_FILES)
+APPLICATION_EFFECTIVE_OPTIONS = $(CC)|$(CFLAGS)|$(CXXFLAGS)|$(ASMFLAGS)|$(LDFLAGS)|$(SRC_FILES)|$(INC_FOLDERS)|$(LIB_FILES)|$(PROFILE_GUI_CFLAGS)
 
 .PHONY: application_options_force
 application_options_force:
@@ -386,6 +386,7 @@ $(APPLICATION_OPTIONS): application_options_force | $(OUTPUT_DIRECTORY)
 	+$(NO_ECHO)$(call dump,$(APPLICATION_EFFECTIVE_OPTIONS)) > $@.tmp
 	$(NO_ECHO)if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 
+$(APPLICATION_PREFIX)/GUI.c.o: private CFLAGS += $(PROFILE_GUI_CFLAGS)
 $(APPLICATION_OBJECTS): $(APPLICATION_MAKEFILE) $(APPLICATION_OPTIONS)
 # The SDK's paired .S.o/.s.o.o rule otherwise rebuilds an unused peer each time.
 $(filter %.S.o,$(APPLICATION_OBJECTS)):

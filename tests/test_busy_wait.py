@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'EPD/hal/EPD_driver.c').read_text(encoding='utf-8')
-start = source.index('#if EPD_IS_LITE\nAPP_TIMER_DEF(m_busy_poll_timer);')
+start = source.index('APP_TIMER_DEF(m_busy_poll_timer);')
 end = source.index('\n}\n', source.index('bool EPD_WaitBusy(', start)) + 3
 routine = source[start:end]
 fixture = r'''
@@ -48,7 +48,6 @@ static void app_feed_wdt(void) {
     assert(elapsed-last_feed <= 511000U); last_feed=elapsed; ++feeds;
 }
 static void delay(unsigned ms) { ++delays; advance(ms*1000U); }
-#if EPD_IS_LITE
 typedef unsigned app_timer_id_t;
 #define APP_TIMER_DEF(name) static const app_timer_id_t name=1U
 static unsigned ipsr, primask, basepri, faultmask;
@@ -80,17 +79,14 @@ static void nrf_pwr_mgmt_run(void) {
     if (ble_wakes) { --ble_wakes; advance(500U); }
     else { advance(10010U); handler(NULL); }
 }
-#endif
 /* ROUTINE */
 static void reset(void) {
     busy=true; m_busy_abort=false;
     elapsed=release_at=abort_at=last_feed=0;
     sleeps=delays=feeds=0; base_ticks=0;
-#if EPD_IS_LITE
     creates=starts=stops=fail=ble_wakes=0;
     active=release_on_arm=false; ipsr=primask=basepri=faultmask=0;
     m_busy_poll_created=m_busy_poll_unavailable=false;
-#endif
 }
 int main(void) {
     reset(); busy=false;
@@ -134,6 +130,8 @@ int main(void) {
     }
 #else
     assert(!sleeps && delays);
+    reset(); release_at=abort_at=1000;
+    assert(!EPD_WaitBusy(0,1000) && !starts);
 #endif
     reset();
     assert(!EPD_WaitBusy(0,40) && elapsed>=40000 && elapsed<51000);
@@ -154,7 +152,8 @@ out.mkdir(parents=True, exist_ok=True)
 generated = out / 'busy_wait_generated.c'
 generated.write_text(fixture.replace('/* ROUTINE */', routine), encoding='utf-8')
 for profile, scheduled, profiling in [('FULL', 0, False), ('LITE', 0, False),
-                                      ('LITE', 1, False), ('LITE', 0, True)]:
+                                      ('LITE', 1, False), ('LITE', 0, True),
+                                      ('FULL', 1, False), ('FULL', 0, True)]:
     exe = out / f'test_busy_{profile.lower()}_{scheduled}_{profiling}.exe'
     subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + [
         '-Wall', '-Werror', '-Wno-unused-function', '-std=c11',

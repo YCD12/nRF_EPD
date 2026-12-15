@@ -123,6 +123,8 @@ let lastDeviceConfig = null;
 let deviceCapabilities = 0;
 let deviceCapabilitiesKnown = false;
 let deviceModelId = null;
+let driverInitHasPinAck = null;
+let negotiatedDataLength = 0; // 20 is valid once confirmed by this connection.
 let deviceTimeStatus = null;
 let legacyConfigDirty = false;
 let configReadWaiter = null;
@@ -1015,6 +1017,8 @@ function resetVariables() {
   legacyConfigDirty = false;
   const status = document.getElementById('status');
   if (status?.parentElement) { status.parentElement.style.display = 'none'; status.operation = null; }
+  negotiatedDataLength = 0;
+  driverInitHasPinAck = null;
   document.getElementById('mtusize').value = 20;
 }
 
@@ -1117,7 +1121,7 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
       waiter = { token: (++initToken & 255), generation };
       waiter.promise = new Promise(resolve => { waiter.resolve = resolve; });
       initWaiter = waiter;
-      payload = [cmd, payload.length > 1 ? payload[1] : 0xff, waiter.token];
+      payload = [cmd, payload.length > 1 ? payload[1] : 0xff, waiter.token, ...payload.slice(2)];
     }
     if (!rawPacket && cmd === EpdCmd.SET_MODE && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
       if (payload.length !== 9) return false;
@@ -1184,7 +1188,7 @@ async function writeRawPacket(bytes, owner = null) {
 }
 
 // CRC-verified image transfer; a failed sequential stream restarts its layer.
-async function writeImageCRC(data, step = 'bw', owner = null) {
+async function writeImageCRC(data, step = 'bw', owner = null, blocks = null) {
   const stepName = step === 'bw' ? '黑白' : '颜色';
 
   await BleTransfer.sendImageWithResume(data, step, (sent, total, speedInfo) => {
@@ -1194,17 +1198,64 @@ async function writeImageCRC(data, step = 'bw', owner = null) {
     } else {
       setStatus(`${stepName}块(CRC): ${sent}/${total}`);
     }
-  }, owner);
+  }, owner, blocks);
   return true;
 }
 
 async function setDriver() {
   if (!confirm('确认设置驱动配置？此操作将重新初始化屏幕。')) return;
   return runDeviceOperation('control', async owner => {
-    const ok = await write(EpdCmd.SET_PINS, document.getElementById("epdpins").value, true, true, true, owner) &&
-      await write(EpdCmd.INIT, document.getElementById("epddriver").value, true, true, true, owner);
+    const pinsText = document.getElementById('epdpins').value;
+    const modelText = document.getElementById('epddriver').value;
+    if (!/^(?:[a-f0-9]{2}){7,8}$/i.test(pinsText) || !/^[a-f0-9]{2}$/i.test(modelText)) {
+      addLog('引脚或驱动型号格式错误');
+      return;
+    }
+    const pins = hex2bytes(pinsText);
+    const model = parseInt(modelText, 16);
+    const send = (cmd, data) => write(cmd, data, true, true, true, owner);
+    const matches = actual => pins.every((value, i) => actual[i === 7 ? 10 : i] === value) &&
+      (model === 0xff || actual[7] === model);
+
+    if (!EpdFirmwarePolicy.isNewFirmware(appVersion)) {
+      const sent = await send(EpdCmd.SET_PINS, pins) && await send(EpdCmd.INIT, [model]);
+      addLog(sent ? '驱动配置已发送，旧固件需要重连核对' : '驱动设置失败，请检查连接');
+      return;
+    }
+
+    driverInitHasPinAck = null;
+    const initialized = await send(EpdCmd.INIT, [model, ...pins]);
     DeviceOperations.assert(owner);
-    addLog(ok ? "驱动配置已设置" : "驱动初始化失败，请检查连接和引脚配置");
+    if (driverInitHasPinAck !== false && !initialized) {
+      addLog('驱动初始化失败，请检查连接和引脚配置');
+      return;
+    }
+    try {
+      let actual = await readMigrationConfig(owner);
+      if (driverInitHasPinAck === false && (!initialized || !matches(actual))) {
+        // Older 0x21 firmware ignores the appended pins. Keep its explicit
+        // two-command flow and restore the saved pins after a failed INIT.
+        if (model !== 0xff && actual[7] !== model) {
+          addLog('当前固件不支持所选驱动型号，引脚未修改');
+          return;
+        }
+        const previous = Uint8Array.of(...actual.slice(0, 7), actual[10]);
+        if (!await send(EpdCmd.SET_PINS, pins)) throw new Error('引脚写入失败');
+        if (!await send(EpdCmd.INIT, [model])) {
+          DeviceOperations.assert(owner);
+          const restored = await send(EpdCmd.SET_PINS, previous);
+          const saved = restored ? await readMigrationConfig(owner) : null;
+          const verified = saved && previous.every((value, i) => saved[i === 7 ? 10 : i] === value);
+          addLog(verified ? '驱动初始化失败，已恢复原引脚' : '驱动初始化失败，无法确认原引脚已恢复');
+          return;
+        }
+        actual = await readMigrationConfig(owner);
+      }
+      DeviceOperations.assert(owner);
+      addLog(matches(actual) ? '驱动配置已设置' : '设备回读与请求不一致，请检查引脚冲突和驱动型号');
+    } catch (error) {
+      if (DeviceOperations.current === owner) addLog('未能确认驱动配置已保存，请重新读取');
+    }
   });
 }
 
@@ -1266,7 +1317,11 @@ async function sendModeOperation(mode, modeName, owner) {
   return false;
 }
 
-const EPD_MIN_DATA_LEN_FOR_FULL_PLANE = 110;
+function recordDataLength(value) {
+  if (!Number.isInteger(value) || value < 20 || value > 244) return;
+  negotiatedDataLength = value;
+  document.getElementById('mtusize').value = value;
+}
 
 function currentMtuValue() {
   const mtu = parseInt(document.getElementById('mtusize').value, 10);
@@ -1274,17 +1329,17 @@ function currentMtuValue() {
 }
 
 async function waitForNegotiatedMtu(timeoutMs = 2000) {
-  if (currentMtuValue() >= EPD_MIN_DATA_LEN_FOR_FULL_PLANE) {
+  if (negotiatedDataLength > 0) {
     return true;
   }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 100));
-    if (currentMtuValue() >= EPD_MIN_DATA_LEN_FOR_FULL_PLANE) {
+    if (negotiatedDataLength > 0) {
       return true;
     }
   }
-  return currentMtuValue() >= EPD_MIN_DATA_LEN_FOR_FULL_PLANE;
+  return negotiatedDataLength > 0;
 }
 
 async function syncTimeOnConnect(owner = null) {
@@ -1445,6 +1500,10 @@ async function sendImageOperation(owner) {
   if (!isExactMatch && !isRotatedMatch && selectedOption.getAttribute('data-size') !== canvasSize) {
     if (!confirm("警告：画布尺寸和驱动不匹配，是否继续？")) return;
   }
+  if (deviceIsLite420BW() && ditherMode !== 'blackWhiteColor') {
+    addLog('当前黑白屏不支持红色图层，请先切换为黑白模式');
+    return;
+  }
   if (selectedOption.getAttribute('data-color') !== ditherMode) {
     if (!confirm("警告：颜色模式和驱动不匹配，是否继续？")) return;
   }
@@ -1506,7 +1565,7 @@ async function sendImageOperation(owner) {
       return;
     }
     if (!await waitForNegotiatedMtu()) {
-      addLog("MTU仍为默认20，取消发送以免超过512块上限导致花屏");
+      addLog("未收到有效的蓝牙可用长度，取消发送");
       updateButtonStatus();
       hideStatusBar();
       return;
@@ -1549,7 +1608,10 @@ async function sendImageOperation(owner) {
 
   const transferStartedAt = new Date().getTime();
   try {
-    for (const [data, step] of layers) await writeImageCRC(data, step, owner);
+    // Check every layer before the first RESET. In particular, a highly
+    // compressible black plane does not guarantee that the red one fits.
+    const plans = layers.map(([data, step]) => BleTransfer.planLayer(data, step));
+    for (const [i, [data, step]] of layers.entries()) await writeImageCRC(data, step, owner, plans[i]);
   } catch (e) {
     if (DeviceOperations.current !== owner) return;
     addLog(`传图失败: ${e.message || e}`);
@@ -2280,7 +2342,8 @@ function handleNotify(value) {
   if (data.length >= 5 && data[0] === 0xA6) {
     if (initWaiter && initWaiter.generation === connectionGeneration &&
         initWaiter.token === data[1]) {
-      if (data[2] === 0) document.getElementById('mtusize').value = data[3] | (data[4] << 8);
+      driverInitHasPinAck = data.length === 6 && data[5] === 1;
+      if (data[2] === 0) recordDataLength(data[3] | (data[4] << 8));
       initWaiter.resolve(data[2] === 0);
     }
     return;
@@ -2333,7 +2396,7 @@ function handleNotify(value) {
     addLog(msg, '⇓');
     const mtuSize = parseInt(msg.substring(4), 10);
     if (Number.isFinite(mtuSize)) {
-      document.getElementById('mtusize').value = mtuSize;
+      recordDataLength(mtuSize);
       addLog(`MTU 已更新为: ${mtuSize}`);
     }
     // 新固件 INIT 后发送 "mtu=<n> rle=1" 表示支持按块 RLE 压缩；旧固件只有

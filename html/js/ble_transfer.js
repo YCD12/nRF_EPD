@@ -143,6 +143,7 @@ const BleTransfer = {
             const status = data[3];
             if (status === 0x03) {
                 this.restartRequested = true;
+                if (blockId === 0) this.preparingPanel = true;
                 this.log(2, `Block ${blockId} requested restart from 0`);
             } else {
                 this.log(3, `Block ${blockId} ACK: ${status === 0 ? 'OK' : 'FAIL ' + status}`);
@@ -232,6 +233,7 @@ const BleTransfer = {
 
         this.sessionId = newSessionId !== undefined ? newSessionId : (++this.sessionCounter & 0xFF);
         this.block0Sent = false;
+        this.preparingPanel = false;
         this.restartRequested = false;
 
         // Reset statistics
@@ -390,6 +392,20 @@ const BleTransfer = {
         return blocks;
     },
 
+    planLayer(data, step) {
+        const reported = typeof negotiatedDataLength === 'number' && negotiatedDataLength || 244;
+        const input = parseInt(document.getElementById('mtusize').value, 10);
+        const mtu = Math.min(reported, input >= 20 ? input : 20);
+        const encodePrefix = this.rleSupported ? this.getRleCodec()?.encodePrefix : null;
+        const blocks = this.planBlocks(data, Math.min(mtu - 8, this.MAX_BLOCK_BYTES), encodePrefix);
+        if (!blocks.length) throw new Error('图层没有可发送的数据');
+        if (blocks.length > this.MAX_BLOCKS) {
+            const layer = step === 'bw' ? '黑白' : '颜色';
+            throw new Error(`${layer}图层在可用长度 ${mtu} B 下超过${this.MAX_BLOCKS}块上限`);
+        }
+        return blocks;
+    },
+
     /**
      * Send an image with CRC verification; retries restart the whole layer.
      * @param {Uint8Array} data - Image data to send
@@ -397,26 +413,17 @@ const BleTransfer = {
      * @param {function} onProgress - Progress callback (blocksSent, totalBlocks, speedInfo)
      * @returns {Promise<boolean>} True if successful
      */
-    async sendImageWithResume(data, step = 'bw', onProgress = null, owner = null) {
+    async sendImageWithResume(data, step = 'bw', onProgress = null, owner = null, plan = null) {
         // Check connection before starting
         if (!this.isConnected()) {
             this.log(1, 'Cannot start transfer: BLE disconnected');
             throw new Error('BLE disconnected');
         }
 
-        let mtu = parseInt(document.getElementById('mtusize').value);
-        if (isNaN(mtu) || mtu < 20) {
-            this.log(2, 'Invalid MTU value, using default 20');
-            mtu = 20;
-        }
         // 确认间隔来自 debug 输入（index.html#interleavedcount）：每次传图
         // 开始时读取一次，非法/缺失回退 BATCH_SIZE；夹在 1..100 防止 0 除。
         const fenceInterval = this.getResponseFenceInterval();
         this.log(2, `GATT response fence interval: ${fenceInterval} block(s)`);
-        // RLE 能力由 main.js 从 "mtu=<n> rle=1" 通知设置。每层开始时快照，
-        // 保证本层块格式稳定；能力变化（如重连复位）从下一层生效。
-        const encodePrefix = this.rleSupported ? this.getRleCodec()?.encodePrefix : null;
-        this.log(2, `RLE compression ${encodePrefix ? 'enabled' : 'disabled'} for this layer`);
         const characteristic = epdCharacteristic;
         const generation = typeof connectionGeneration === 'number' ? connectionGeneration : 0;
         const check = () => {
@@ -425,15 +432,8 @@ const BleTransfer = {
                 throw new Error('传图已取消：蓝牙连接已变化');
             if (owner) DeviceOperations.assert(owner);
         };
-        // Plan the entire layer before RESET_TRANSFER. Every retry reuses the
-        // same block boundaries and total, including mixed raw/RLE layers.
-        const payloadLimit = Math.min(mtu - 8, this.MAX_BLOCK_BYTES);
-        const blocks = this.planBlocks(data, payloadLimit, encodePrefix);
+        const blocks = plan || this.planLayer(data, step);
         const totalBlocks = blocks.length;
-        if (totalBlocks > this.MAX_BLOCKS) {
-            this.log(1, `Too many blocks (MTU=${mtu}, payload limit=${payloadLimit})`);
-            throw new Error(`MTU过小(${mtu})，传图块数超过${this.MAX_BLOCKS}上限`);
-        }
 
         // Set current layer based on step
         this.currentLayer = (step === 'bw') ? 0x0F : 0x00;
@@ -486,6 +486,12 @@ const BleTransfer = {
             check();
 
             if (this.restartRequested) {
+                // Block 0 can arrive while the controller is still resetting.
+                // Leave a full 1 s BUSY window before the final attempt.
+                if (this.preparingPanel && retryRound + 2 === this.MAX_RETRIES) {
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    check();
+                }
                 continue;
             }
 
@@ -528,6 +534,7 @@ const BleTransfer = {
     init() {
         this.cancel();
         this.block0Sent = false;
+        this.preparingPanel = false;
         this.restartRequested = false;
         this.rleSupported = false;
         this.transferStats = {

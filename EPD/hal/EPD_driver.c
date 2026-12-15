@@ -5,6 +5,9 @@
  */
 #include "EPD_driver.h"
 
+#include <stddef.h>
+#include <string.h>
+
 #include "app_error.h"
 #include "app_timer.h"
 #include "nrf_drv_spi.h"
@@ -13,22 +16,19 @@
 #include "nrf_soc.h"
 #include "main.h"
 #include "epd_features.h"
-#if EPD_IS_LITE
 #include "nrf_pwr_mgmt.h"
-#endif
 
 #define BUFFER_SIZE 128  // 缓冲区大小(用于填充显存)
 
-// GPIO引脚定义(这些值会从配置文件中加载)
-static uint32_t EPD_MOSI_PIN = 5;  // SPI主出从入引脚
-static uint32_t EPD_SCLK_PIN = 8;  // SPI时钟引脚
-static uint32_t EPD_CS_PIN = 9;  // SPI片选引脚
-static uint32_t EPD_DC_PIN = 10;  // 数据/命令选择引脚
-static uint32_t EPD_RST_PIN = 11;  // 复位引脚
-static uint32_t EPD_BUSY_PIN = 12;  // 忙状态引脚
-static uint32_t EPD_BS_PIN = 13;  // 字节选择引脚
-static uint32_t EPD_EN_PIN = 0xFF;  // 使能引脚(0xFF表示未使用)
-static uint32_t EPD_LED_PIN = 0xFF;  // LED引脚(0xFF表示未使用)
+/* The first seven entries follow the signal order in epd_config_t. EN is
+ * kept separate when releasing signals because it must hold panel power off. */
+enum {
+    PANEL_MOSI, PANEL_SCLK, PANEL_CS, PANEL_DC, PANEL_RST, PANEL_BUSY, PANEL_BS,
+    PANEL_LED, PANEL_EN, PANEL_PIN_COUNT
+};
+static uint8_t s_panel_pins[PANEL_PIN_COUNT] = {
+    5, 8, 9, 10, 11, 12, 13, 0xFF, 0xFF
+};
 
 #define SPI_INSTANCE 0                                               /**< SPI 实例索引 */
 static const nrf_drv_spi_t spi = NRF_DRV_SPI_INSTANCE(SPI_INSTANCE); /**< SPI 实例 */
@@ -87,20 +87,14 @@ static uint16_t m_driver_refs = 0;  // 驱动引用计数(用于支持多次初�
  */
 void EPD_GPIO_Load(epd_config_t* cfg) {
     if (cfg == NULL) return;
-    if (EPD_EN_PIN != cfg->en_pin) pinMode(EPD_EN_PIN, DEFAULT);
+    if (s_panel_pins[PANEL_EN] != cfg->en_pin) pinMode(s_panel_pins[PANEL_EN], DEFAULT);
 
-    EPD_MOSI_PIN = cfg->mosi_pin;
-    EPD_SCLK_PIN = cfg->sclk_pin;
-    EPD_CS_PIN = cfg->cs_pin;
-    EPD_DC_PIN = cfg->dc_pin;
-    EPD_RST_PIN = cfg->rst_pin;
-    EPD_BUSY_PIN = cfg->busy_pin;
-    EPD_BS_PIN = cfg->bs_pin;
-    EPD_EN_PIN = cfg->en_pin;
-    EPD_LED_PIN = cfg->led_pin;
-    if (!m_driver_refs && EPD_EN_PIN != 0xFFU) {
-        digitalWrite(EPD_EN_PIN, LOW);
-        pinMode(EPD_EN_PIN, OUTPUT);
+    memcpy(s_panel_pins, cfg, offsetof(epd_config_t, model_id));
+    s_panel_pins[PANEL_LED] = cfg->led_pin;
+    s_panel_pins[PANEL_EN] = cfg->en_pin;
+    if (!m_driver_refs && s_panel_pins[PANEL_EN] != 0xFFU) {
+        digitalWrite(s_panel_pins[PANEL_EN], LOW);
+        pinMode(s_panel_pins[PANEL_EN], OUTPUT);
     }
 }
 
@@ -115,39 +109,39 @@ void EPD_GPIO_Init(void) {
     if (m_driver_refs++ > 0) return;  // 如果已初始化则直接返回
 
     // 配置基本GPIO引脚
-    pinMode(EPD_DC_PIN, OUTPUT);  // 数据/命令选择引脚设为输出
-    pinMode(EPD_RST_PIN, OUTPUT);  // 复位引脚设为输出
-    pinMode(EPD_BUSY_PIN, INPUT);  // 忙状态引脚设为输入
+    pinMode(s_panel_pins[PANEL_DC], OUTPUT);  // 数据/命令选择引脚设为输出
+    pinMode(s_panel_pins[PANEL_RST], OUTPUT);  // 复位引脚设为输出
+    pinMode(s_panel_pins[PANEL_BUSY], INPUT);  // 忙状态引脚设为输入
 
     // 配置SPI接口
     nrf_drv_spi_config_t spi_config = NRF_DRV_SPI_DEFAULT_CONFIG;
-    spi_config.sck_pin = EPD_SCLK_PIN;  // SPI时钟引脚
-    spi_config.mosi_pin = EPD_MOSI_PIN;  // SPI数据输出引脚
-    spi_config.ss_pin = EPD_CS_PIN;  // SPI片选引脚
+    spi_config.sck_pin = s_panel_pins[PANEL_SCLK];  // SPI时钟引脚
+    spi_config.mosi_pin = s_panel_pins[PANEL_MOSI];  // SPI数据输出引脚
+    spi_config.ss_pin = s_panel_pins[PANEL_CS];  // SPI片选引脚
     spi_config.frequency = EPD_SPI_FREQUENCY;  // 默认 8 MHz（见文件上方说明）
     APP_ERROR_CHECK(nrf_drv_spi_init(&spi, &spi_config, NULL, NULL));
 
     // 配置可选的BS引脚
-    if (EPD_BS_PIN != 0xFF) {
-        pinMode(EPD_BS_PIN, OUTPUT);
-        digitalWrite(EPD_BS_PIN, LOW);  // 设置为低电平
+    if (s_panel_pins[PANEL_BS] != 0xFF) {
+        pinMode(s_panel_pins[PANEL_BS], OUTPUT);
+        digitalWrite(s_panel_pins[PANEL_BS], LOW);  // 设置为低电平
     }
     // 配置可选的使能引脚
-    if (EPD_EN_PIN != 0xFF) {
-        pinMode(EPD_EN_PIN, OUTPUT);
-        digitalWrite(EPD_EN_PIN, HIGH);  // 设置为高电平(使能)
+    if (s_panel_pins[PANEL_EN] != 0xFF) {
+        pinMode(s_panel_pins[PANEL_EN], OUTPUT);
+        digitalWrite(s_panel_pins[PANEL_EN], HIGH);  // 设置为高电平(使能)
         delay(50);  // 等待电压轨稳定
     }
 
     // 设置初始状态
-    digitalWrite(EPD_DC_PIN, LOW);  // DC引脚设为低电平
-    digitalWrite(EPD_RST_PIN, HIGH);  // RST引脚设为高电平(未复位)
+    digitalWrite(s_panel_pins[PANEL_DC], LOW);  // DC引脚设为低电平
+    digitalWrite(s_panel_pins[PANEL_RST], HIGH);  // RST引脚设为高电平(未复位)
 
     // 配置LED引脚(如果存在)
-    if (EPD_LED_PIN != 0xFF) {
+    if (s_panel_pins[PANEL_LED] != 0xFF) {
         // 在配置为输出前先设为高电平(LED熄灭),防止短暂闪烁
-        nrf_gpio_pin_set(EPD_LED_PIN);
-        nrf_gpio_cfg_output(EPD_LED_PIN);
+        nrf_gpio_pin_set(s_panel_pins[PANEL_LED]);
+        nrf_gpio_cfg_output(s_panel_pins[PANEL_LED]);
     }
 }
 
@@ -174,68 +168,40 @@ void EPD_GPIO_Uninit(void) {
     nrf_drv_spi_uninit(&spi);  // 反初始化SPI
 
     // 将所有控制引脚设为低电平
-    digitalWrite(EPD_DC_PIN, LOW);
-    digitalWrite(EPD_CS_PIN, LOW);
-    digitalWrite(EPD_RST_PIN, LOW);
-    if (EPD_EN_PIN != 0xFF) digitalWrite(EPD_EN_PIN, LOW);
+    digitalWrite(s_panel_pins[PANEL_DC], LOW);
+    digitalWrite(s_panel_pins[PANEL_CS], LOW);
+    digitalWrite(s_panel_pins[PANEL_RST], LOW);
+    if (s_panel_pins[PANEL_EN] != 0xFF) digitalWrite(s_panel_pins[PANEL_EN], LOW);
 
     // 恢复信号引脚为默认状态(断开连接)，保持 EN 低电平关断电源
-    pinMode(EPD_MOSI_PIN, DEFAULT);
-    pinMode(EPD_SCLK_PIN, DEFAULT);
-    pinMode(EPD_CS_PIN, DEFAULT);
-    pinMode(EPD_DC_PIN, DEFAULT);
-    pinMode(EPD_RST_PIN, DEFAULT);
-    pinMode(EPD_BUSY_PIN, DEFAULT);
-    /* 可选引脚不单独判断 0xFF：pinMode() 内部有 nrf_gpio_pin_present_check()，
-     * 对无效 pin 直接返回；C-06 实测加判断后反而 +12 B（pin 是运行期变量）。 */
-    pinMode(EPD_BS_PIN, DEFAULT);
-    pinMode(EPD_LED_PIN, DEFAULT);
-    if (EPD_EN_PIN != 0xFFU) pinMode(EPD_EN_PIN, OUTPUT);
+    for (unsigned i = PANEL_MOSI; i < PANEL_EN; ++i) {
+        pinMode(s_panel_pins[i], DEFAULT);
+    }
+    if (s_panel_pins[PANEL_EN] != 0xFFU) pinMode(s_panel_pins[PANEL_EN], OUTPUT);
 }
 
-// SPI通信函数
-/**
- * SPI写入数据
- *
- * @param value 要写入的数据指针(必须在 RAM 中，EasyDMA 限制)
- * @param len 数据长度
- *
- * 自动检测并配置MOSI引脚为输出模式
- */
-void EPD_SPI_Write(uint8_t* value, uint8_t len) {
-    // 检查MOSI引脚方向,如果不是输出则重新配置
-    nrf_gpio_pin_dir_t dir = nrf_gpio_pin_dir_get(EPD_MOSI_PIN);
-    if (dir != NRF_GPIO_PIN_DIR_OUTPUT) {
-        pinMode(EPD_MOSI_PIN, OUTPUT);
-        // 设置SPI引脚: SCK, MOSI, 禁用MISO
-        nrf_spi_pins_set(HAL_SPI_INSTANCE, EPD_SCLK_PIN, EPD_MOSI_PIN, NRF_SPI_PIN_NOT_CONNECTED);
-    }
+/* The display uses a single bidirectional SPI data pin. Switch it only
+ * when changing direction; data buffers must be in RAM for EasyDMA. */
+static void epd_spi_select_direction(nrf_gpio_pin_dir_t direction)
+{
+    uint8_t pin = s_panel_pins[PANEL_MOSI];
+    if (nrf_gpio_pin_dir_get(pin) == direction) return;
+    bool write = direction == NRF_GPIO_PIN_DIR_OUTPUT;
+    pinMode(pin, write ? OUTPUT : INPUT);
+    nrf_spi_pins_set(HAL_SPI_INSTANCE, s_panel_pins[PANEL_SCLK],
+                     write ? pin : NRF_SPI_PIN_NOT_CONNECTED,
+                     write ? NRF_SPI_PIN_NOT_CONNECTED : pin);
+}
 
-    /* EasyDMA 只能直接访问 RAM：所有传进来的 buffer 必须在 RAM 中，
-     * 不得传入 Flash（const 全局/字符串常量等）指针。
-     * 现有调用点均为 RAM：EPD_WriteCmd 的 &cmd、EPD_Write 宏的栈数组、
-     * EPD_FillRAM 的栈缓冲区、UC8179 的 LUT/栈/GFX 页缓冲、BLE payload。
-     * 原先按地址 < 0x20000000 判定 Flash 再 memcpy 到栈缓冲的分支没有
-     * 任何调用者，已删除。 */
+void EPD_SPI_Write(uint8_t *value, uint8_t len)
+{
+    epd_spi_select_direction(NRF_GPIO_PIN_DIR_OUTPUT);
     APP_ERROR_CHECK(nrf_drv_spi_transfer(&spi, value, len, NULL, 0));
 }
 
-/**
- * SPI读取数据
- *
- * @param value 存储读取数据的缓冲区指针
- * @param len 要读取的数据长度
- *
- * 将MOSI引脚切换为输入模式作为MISO使用(半双工SPI)
- */
-void EPD_SPI_Read(uint8_t* value, uint8_t len) {
-    // 检查MOSI引脚方向,如果不是输入则重新配置
-    nrf_gpio_pin_dir_t dir = nrf_gpio_pin_dir_get(EPD_MOSI_PIN);
-    if (dir != NRF_GPIO_PIN_DIR_INPUT) {
-        pinMode(EPD_MOSI_PIN, INPUT);
-        // 设置SPI引脚: SCK, 禁用MOSI, MOSI作为MISO使用
-        nrf_spi_pins_set(HAL_SPI_INSTANCE, EPD_SCLK_PIN, NRF_SPI_PIN_NOT_CONNECTED, EPD_MOSI_PIN);
-    }
+void EPD_SPI_Read(uint8_t *value, uint8_t len)
+{
+    epd_spi_select_direction(NRF_GPIO_PIN_DIR_INPUT);
     APP_ERROR_CHECK(nrf_drv_spi_transfer(&spi, NULL, 0, value, len));
 }
 
@@ -248,7 +214,7 @@ void EPD_SPI_Read(uint8_t* value, uint8_t len) {
  * DC引脚拉低表示传输的是命令
  */
 void EPD_WriteCmd(uint8_t cmd) {
-    digitalWrite(EPD_DC_PIN, LOW);  // DC=LOW: 命令模式
+    digitalWrite(s_panel_pins[PANEL_DC], LOW);  // DC=LOW: 命令模式
     EPD_SPI_Write(&cmd, 1);
 }
 
@@ -261,7 +227,7 @@ void EPD_WriteCmd(uint8_t cmd) {
  * DC引脚拉高表示传输的是数据
  */
 void EPD_WriteData(uint8_t* value, uint8_t len) {
-    digitalWrite(EPD_DC_PIN, HIGH);  // DC=HIGH: 数据模式
+    digitalWrite(s_panel_pins[PANEL_DC], HIGH);  // DC=HIGH: 数据模式
     EPD_SPI_Write(value, len);
 }
 
@@ -272,7 +238,7 @@ void EPD_WriteData(uint8_t* value, uint8_t len) {
  * @param len 要读取的数据长度
  */
 void EPD_ReadData(uint8_t* value, uint8_t len) {
-    digitalWrite(EPD_DC_PIN, HIGH);  // DC=HIGH: 数据模式
+    digitalWrite(s_panel_pins[PANEL_DC], HIGH);  // DC=HIGH: 数据模式
     EPD_SPI_Read(value, len);
 }
 
@@ -282,8 +248,7 @@ void EPD_ReadData(uint8_t* value, uint8_t len) {
  * @param value 要写入的字节
  */
 void EPD_WriteByte(uint8_t value) {
-    digitalWrite(EPD_DC_PIN, HIGH);  // DC=HIGH: 数据模式
-    EPD_SPI_Write(&value, 1);
+    EPD_WriteData(&value, 1);
 }
 
 /**
@@ -293,8 +258,7 @@ void EPD_WriteByte(uint8_t value) {
  */
 uint8_t EPD_ReadByte(void) {
     uint8_t value;
-    digitalWrite(EPD_DC_PIN, HIGH);  // DC=HIGH: 数据模式
-    EPD_SPI_Read(&value, 1);
+    EPD_ReadData(&value, 1);
     return value;
 }
 
@@ -331,11 +295,11 @@ void EPD_FillRAM(uint8_t cmd, uint8_t value, uint32_t len) {
  * 执行标准的复位时序: 初始电平 -> 反转 -> 初始电平
  */
 void EPD_Reset(uint32_t value, uint16_t duration) {
-    digitalWrite(EPD_RST_PIN, value);
+    digitalWrite(s_panel_pins[PANEL_RST], value);
     delay(duration);
-    digitalWrite(EPD_RST_PIN, (value == LOW) ? HIGH : LOW);  // 反转电平
+    digitalWrite(s_panel_pins[PANEL_RST], (value == LOW) ? HIGH : LOW);  // 反转电平
     delay(duration);
-    digitalWrite(EPD_RST_PIN, value);
+    digitalWrite(s_panel_pins[PANEL_RST], value);
     delay(duration);
 }
 
@@ -386,7 +350,6 @@ bool EPD_PanelBusyError(void)
     return m_panel_busy_error;
 }
 
-#if EPD_IS_LITE
 APP_TIMER_DEF(m_busy_poll_timer);
 static bool m_busy_poll_created;
 static bool m_busy_poll_unavailable;
@@ -402,10 +365,11 @@ static bool epd_busy_sleep_start(void)
     /* Match main's profiling mode: sleep stops DWT's cycle counter. */
     return false;
 #endif
-    /* Do not sleep inside an ISR/critical region, or with deferred timer
+    /* Full uses the smaller polling path to fit the application partition.
+     * Do not sleep inside an ISR/critical region, or with deferred timer
      * callbacks. Arm before the next BUSY check; a periodic wake also bounds
      * the check-to-sleep race, timeout and cancellation latency to 10 ms. */
-    if (m_busy_poll_unavailable || __get_IPSR() || __get_PRIMASK() ||
+    if (!EPD_IS_LITE || m_busy_poll_unavailable || __get_IPSR() || __get_PRIMASK() ||
         __get_BASEPRI() || __get_FAULTMASK() || APP_TIMER_CONFIG_USE_SCHEDULER) return false;
     if (!m_busy_poll_created) {
         if (app_timer_create(&m_busy_poll_timer, APP_TIMER_MODE_REPEATED,
@@ -420,7 +384,6 @@ static bool epd_busy_sleep_start(void)
     m_busy_poll_unavailable = true;
     return false;
 }
-#endif
 
 bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
     /* Multiply before dividing: APP_TIMER_CLOCK_FREQ/(prescaler+1) is 16384
@@ -433,7 +396,7 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
     if (m_busy_abort) {
         return false;
     }
-    if (digitalRead(EPD_BUSY_PIN) != value) {
+    if (digitalRead(s_panel_pins[PANEL_BUSY]) != value) {
         NRF_LOG_DEBUG("[EPD]: busy release\n");
         return true;
     }
@@ -442,40 +405,26 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
     uint32_t last_wdt_ticks = start_ticks;
     uint32_t timeout_ticks  = ((uint32_t)timeout * ticks_per_second) / 1000UL;
     const uint32_t wdt_feed_ticks = (500UL * ticks_per_second) / 1000UL;
-#if EPD_IS_LITE
     bool sleeping = epd_busy_sleep_start();
     bool released = true;
-#endif
 
-    while (digitalRead(EPD_BUSY_PIN) == value) {
+    while (digitalRead(s_panel_pins[PANEL_BUSY]) == value) {
         if (m_busy_abort) {
             NRF_LOG_INFO("[EPD]: busy wait aborted for picture transfer\n");
-#if EPD_IS_LITE
             released = false;
             break;
-#else
-            return false;
-#endif
         }
-#if EPD_IS_LITE
         if (sleeping) nrf_pwr_mgmt_run();
         else delay(1);
-#else
-        delay(1);
-#endif
 
         uint32_t now_ticks = app_timer_cnt_get();
         if (app_timer_cnt_diff_compute(now_ticks, start_ticks) >= timeout_ticks) {
-            if (digitalRead(EPD_BUSY_PIN) != value) {
+            if (digitalRead(s_panel_pins[PANEL_BUSY]) != value) {
                 break;  // BUSY 在最后一次 delay 期间释放，非真超时
             }
             NRF_LOG_WARNING("[EPD]: busy timeout!\n");
-#if EPD_IS_LITE
             released = false;
             break;
-#else
-            return false;
-#endif
         }
         if (app_timer_cnt_diff_compute(now_ticks, last_wdt_ticks) >= wdt_feed_ticks) {
             app_feed_wdt();
@@ -483,12 +432,10 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
         }
     }
 
-#if EPD_IS_LITE
     if (sleeping && app_timer_stop(m_busy_poll_timer) != NRF_SUCCESS)
         m_busy_poll_unavailable = true;
     /* RESET_TRANSFER wins even when BUSY released in the same wakeup. */
     if (!released || m_busy_abort) return false;
-#endif
     NRF_LOG_DEBUG("[EPD]: busy release\n");
     return true;
 }
@@ -507,7 +454,7 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
  * 保留给显式/手动LED控制使用。正常刷新路径保持LED熄灭。
  */
 void EPD_LED_ON(void) {
-    if (EPD_LED_PIN != 0xFF) digitalWrite(EPD_LED_PIN, LOW);  // LOW=点亮 - LOW=ON
+    if (s_panel_pins[PANEL_LED] != 0xFF) digitalWrite(s_panel_pins[PANEL_LED], LOW);  // LOW=点亮 - LOW=ON
 }
 
 /**
@@ -516,7 +463,7 @@ void EPD_LED_ON(void) {
  * 刷新路径防御性调用此函数以保持LED熄灭。
  */
 void EPD_LED_OFF(void) {
-    if (EPD_LED_PIN != 0xFF) digitalWrite(EPD_LED_PIN, HIGH);  // HIGH=熄灭 - HIGH=OFF
+    if (s_panel_pins[PANEL_LED] != 0xFF) digitalWrite(s_panel_pins[PANEL_LED], HIGH);  // HIGH=熄灭 - HIGH=OFF
 }
 
 /**
@@ -527,13 +474,13 @@ void EPD_LED_OFF(void) {
  * 闪烁时序: 点亮100ms -> 熄灭100ms -> 恢复默认状态
  */
 void EPD_LED_BLINK(void) {
-    if (EPD_LED_PIN != 0xFF) {
-        pinMode(EPD_LED_PIN, OUTPUT);  // 配置为输出
-        digitalWrite(EPD_LED_PIN, LOW);  // 点亮
+    if (s_panel_pins[PANEL_LED] != 0xFF) {
+        pinMode(s_panel_pins[PANEL_LED], OUTPUT);  // 配置为输出
+        digitalWrite(s_panel_pins[PANEL_LED], LOW);  // 点亮
         delay(100);
-        digitalWrite(EPD_LED_PIN, HIGH);  // 熄灭
+        digitalWrite(s_panel_pins[PANEL_LED], HIGH);  // 熄灭
         delay(100);
-        pinMode(EPD_LED_PIN, DEFAULT);  // 恢复默认状态
+        pinMode(s_panel_pins[PANEL_LED], DEFAULT);  // 恢复默认状态
     }
 }
 

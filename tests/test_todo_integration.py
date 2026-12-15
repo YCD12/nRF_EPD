@@ -114,8 +114,8 @@ static bool epd_resources_load_pending(void) { return false; }
 static bool calendar_annotations_rx_active(void) { return false; }
 static uint32_t app_uptime_seconds(void) { return now; }
 bool app_time_valid(void) { return true; }
-static void epd_display_request(ble_epd_t *p, uint32_t ts)
-{ assert(p==current); requests++; requested_timestamp=ts; }
+static void epd_display_request(ble_epd_t *p)
+{ assert(p==current); requests++; requested_timestamp=now; }
 static void app_feed_wdt(void) {}
 static void test_log(const char *format, ...) { (void)format; }
 static uint32_t app_timer_cnt_get(void) { return 0U; }
@@ -170,6 +170,7 @@ static bool refresh_at(ble_epd_t *p, uint32_t ts)
     p->is_refreshing=true;
     now=ts;
     bool result=epd_perform_full_refresh(p,&panel,&data);
+    if (!result) p->force_full_refresh=true; /* Same failure handling as the GUI worker. */
     p->is_refreshing=false;
     return result;
 }

@@ -68,7 +68,7 @@ static bool UC8179_PowerOff(void) /* POF + 100 ms 放电 */
 int8_t UC8179_Read_Temp(const epd_model_t * epd) {
     (void)epd;
     EPD_WriteCmd(UC81xx_TSC);  // 发送温度传感器控制命令
-    UC8179_WaitBusy(1000);  // 等待温度转换完成
+    if (!UC8179_WaitBusy(1000)) return 0;
     return (int8_t)EPD_ReadByte();  // 读取温度值
 }
 

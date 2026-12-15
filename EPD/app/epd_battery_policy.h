@@ -41,14 +41,12 @@ static inline bool epd_battery_allows_clock_partial(uint16_t voltage_mv)
     return !epd_battery_is_low(voltage_mv);
 }
 
-/* 低电量保持空闲时，每个间隔闪一次 LED。 */
-static inline bool epd_battery_should_blink_led(bool low_battery_hold, bool force_update,
-                                                uint32_t timestamp)
+/* Uptime is monotonic across wall-clock syncs. A late tick runs at most once. */
+static inline bool epd_battery_due(uint32_t now, uint32_t *last, uint32_t interval)
 {
-    if (!low_battery_hold || force_update) {
-        return false;
-    }
-    return (timestamp % (uint32_t)LOW_BATTERY_LED_BLINK_INTERVAL_S) == 0U;
+    if ((uint32_t)(now - *last) < interval) return false;
+    *last = now;
+    return true;
 }
 
 #endif

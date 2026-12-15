@@ -168,6 +168,17 @@ int main(void)
     GFX_drawFastHLine(&gfx, -3, 4, 39, GFX_BLACK);
     GFX_drawFastVLine(&gfx, 9, -3, 39, GFX_BLACK);
     assert(memcmp(expected, gfx.buffer, sizeof(expected)) == 0);
+#if !GFX_FIXED_FONT_DIRECTION_0
+    for (uint8_t dir = 0; dir < 4; ++dir) {
+        GFX_fillScreen(&gfx, GFX_WHITE);
+        gfx.u8g2.draw_hv_line(&gfx.u8g2, 16, 16, 5, dir, GFX_BLACK);
+        memcpy(expected, gfx.buffer, sizeof(expected));
+        GFX_fillScreen(&gfx, GFX_WHITE);
+        if (dir & 1U) GFX_drawFastVLine(&gfx, 16, (dir & 2U) ? 12 : 16, 5, GFX_BLACK);
+        else GFX_drawFastHLine(&gfx, (dir & 2U) ? 12 : 16, 16, 5, GFX_BLACK);
+        assert(memcmp(expected, gfx.buffer, sizeof(expected)) == 0);
+    }
+#endif
     GFX_end(&gfx);
     test_pixel_planes();
     test_circle_pixels();

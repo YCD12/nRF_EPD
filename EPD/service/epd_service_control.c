@@ -26,87 +26,29 @@
 #include "resource_protocol.h"
 #endif
 
-/* 拼 t=/v=/mtu= 通知串。 */
-static size_t epd_append_char(char* out, size_t out_size, size_t pos, char value) {
-    if (out_size > 0 && pos < out_size - 1) {
-        out[pos] = value;
-    }
-    return pos + 1;
-}
-
-/* 追加无前导零的十进制，超长时只计长度、不再写入。 */
-static size_t epd_append_uint(char* out, size_t out_size, size_t pos, uint32_t value) {
-    char digits[10];
-    uint8_t len = 0;
-
-    do {
-        digits[len++] = (char)('0' + (value % 10));
-        value /= 10;
-    } while (value != 0 && len < sizeof(digits));
-
-    while (len > 0) {
-        pos = epd_append_char(out, out_size, pos, digits[--len]);
-    }
-    return pos;
-}
-
-/* 生成 "t=123" / "v=3300" 这类前缀+数字串。 */
-static size_t epd_make_prefixed_uint(char* out, size_t out_size, const char* prefix, uint32_t value) {
-    size_t pos = 0;
-
-    while (*prefix != '\0') {
-        pos = epd_append_char(out, out_size, pos, *prefix++);
-    }
-    pos = epd_append_uint(out, out_size, pos, value);
-
-    if (out_size > 0) {
-        out[(pos < out_size) ? pos : (out_size - 1)] = '\0';
-    }
-    return (pos < out_size) ? pos : (out_size - 1);
-}
-
-/* 生成 "mtu=<n> rle=1" 能力串：网页按 parseInt(...,10) 取 MTU、按
- * includes('rle=1') 判定支持压缩块。输出上限 16B（"mtu=65535 rle=1" 为
- * 15 字符 + NUL），调用方缓冲须 >= 16B；超长时安全截断并保证 NUL。 */
-static size_t epd_make_mtu_string(char* out, size_t out_size, uint16_t mtu) {
-    static const char suffix[] = " rle=1";
-    size_t pos = epd_make_prefixed_uint(out, out_size, "mtu=", mtu);
-
-    for (size_t i = 0; suffix[i] != '\0'; i++) {
-        pos = epd_append_char(out, out_size, pos, suffix[i]);
-    }
-    if (out_size > 0) {
-        out[(pos < out_size) ? pos : (out_size - 1)] = '\0';
-    }
-    return (pos < out_size) ? pos : (out_size - 1);
-}
-
-static void epd_send_prefixed_uint(ble_epd_t *p_epd, const char *prefix, uint32_t value)
+/* The three notification formats fit the 16-byte control buffer, including
+ * NUL. The longest unsigned decimal representation has ten digits. */
+static size_t epd_make_prefixed_uint(char *out, const char *prefix, uint32_t value)
 {
-    /* Longest prefix (mtu=), uint32 decimal and terminator fit in 15 bytes. */
-    char buf[16];
-    size_t len = epd_make_prefixed_uint(buf, sizeof(buf), prefix, value);
-    ble_epd_string_send(p_epd, (uint8_t *)buf, len);
+    char digits[10];
+    size_t n = 0;
+    char *pos = out;
+    do {
+        digits[n++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value);
+    while (*prefix) *pos++ = *prefix++;
+    while (n) *pos++ = digits[--n];
+    *pos = '\0';
+    return (size_t)(pos - out);
 }
 
-/**@brief 发送当前时间到BLE对端
- *
- * @param[in] p_epd  EPD服务结构指针
- */
-
-void epd_send_time(ble_epd_t* p_epd) {
-    epd_send_prefixed_uint(p_epd, "t=", timestamp());
-}
-
-/**@brief 发送MTU大小与 RLE 能力到BLE对端
- *
- * @param[in] p_epd  EPD服务结构指针
- */
-void epd_send_mtu(ble_epd_t* p_epd) {
-    /* "mtu=65535 rle=1" 共 15 字符 + NUL，16B 缓冲刚好。 */
-    char buf[16];
-    size_t len = epd_make_mtu_string(buf, sizeof(buf), p_epd->max_data_len);
-    ble_epd_string_send(p_epd, (uint8_t *)buf, len);
+static size_t epd_make_mtu_string(char *out, uint16_t mtu)
+{
+    static const char suffix[] = " rle=1";
+    size_t pos = epd_make_prefixed_uint(out, "mtu=", mtu);
+    memcpy(out + pos, suffix, sizeof(suffix));
+    return pos + sizeof(suffix) - 1U;
 }
 
 /* MODE and display completion share one reliable control-notification slot.
@@ -118,11 +60,14 @@ void epd_command_ack(ble_epd_t *p_epd, const uint8_t *data, uint16_t length,
         data[0] != EPD_CMD_CLEAR && data[0] != EPD_CMD_REFRESH)) return;
     bool mode = data[0] == EPD_CMD_SET_MODE;
     CRITICAL_REGION_ENTER();
-    p_epd->mode_ack[0] = mode ? EPD_RSP_MODE : EPD_RSP_DISPLAY;
-    p_epd->mode_ack[1] = data[2];
-    p_epd->mode_ack[2] = result;
-    p_epd->mode_ack[3] = mode ? data[1] : data[0];
-    p_epd->mode_ack_pending = true;
+    /* An IRQ reporting a full queue must not overwrite an earlier token. */
+    if (!p_epd->mode_ack_pending) {
+        p_epd->mode_ack[0] = mode ? EPD_RSP_MODE : EPD_RSP_DISPLAY;
+        p_epd->mode_ack[1] = data[2];
+        p_epd->mode_ack[2] = result;
+        p_epd->mode_ack[3] = mode ? data[1] : data[0];
+        p_epd->mode_ack_pending = true;
+    }
     CRITICAL_REGION_EXIT();
 }
 
@@ -283,18 +228,16 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
         p_epd->force_full_refresh = true;
 #if EPD_FEATURE_LITE_TODO
         if (changed_record != EPD_EXT_RECORD_HOLIDAY && changed_record != EPD_EXT_RECORD_CALENDAR)
-            epd_display_request(p_epd, timestamp());
+            epd_display_request(p_epd);
         else
 #endif
             ble_epd_on_timer(p_epd, timestamp(), true);
     }
 #endif
     uint8_t reply[sizeof(epd_config_t) + 2U];
-    uint8_t ack[sizeof(p_epd->mode_ack)];
     uint16_t length;
     uint8_t pending = p_epd->initial_notify;
     uint32_t generation = p_epd->connection_generation;
-    bool ack_pending;
     if (!p_epd->is_notification_enabled || p_epd->disconnect_pending ||
         p_epd->conn_handle == BLE_CONN_HANDLE_INVALID) {
 #if EPD_IS_LITE
@@ -306,6 +249,7 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
         return;
     }
     if (pending && !p_epd->init_ack_pending) {
+        uint16_t mtu = p_epd->max_data_len;
         uint8_t sent;
         if (pending & EPD_NOTIFY_CONFIG) {
             sent = EPD_NOTIFY_CONFIG;
@@ -314,19 +258,19 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
         } else if (pending & EPD_NOTIFY_MTU) {
             sent = EPD_NOTIFY_MTU;
             /* "mtu=<n> rle=1"：reply 16B 缓冲刚好容纳最大长度。 */
-            length = epd_make_mtu_string((char *)reply, sizeof(reply),
-                                         p_epd->max_data_len);
+            length = epd_make_mtu_string((char *)reply, mtu);
         } else if (pending & EPD_NOTIFY_TIME) {
             sent = EPD_NOTIFY_TIME;
-            length = epd_make_prefixed_uint((char *)reply, sizeof(reply), "t=", timestamp());
+            length = epd_make_prefixed_uint((char *)reply, "t=", timestamp());
         } else {
             sent = EPD_NOTIFY_VOLTAGE;
-            length = epd_make_prefixed_uint((char *)reply, sizeof(reply), "v=",
+            length = epd_make_prefixed_uint((char *)reply, "v=",
                                             EPD_ReadVoltageAndCache());
         }
         if (resource_notification_send(p_epd, generation, reply, length) == NRF_SUCCESS) {
             CRITICAL_REGION_ENTER();
-            if (generation == p_epd->connection_generation && p_epd->initial_notify == pending)
+            if (generation == p_epd->connection_generation && p_epd->initial_notify == pending &&
+                (sent != EPD_NOTIFY_MTU || mtu == p_epd->max_data_len))
                 p_epd->initial_notify &= (uint8_t)~sent;
             CRITICAL_REGION_EXIT();
         }
@@ -364,16 +308,12 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
         }
     }
 #endif
-    CRITICAL_REGION_ENTER();
-    ack_pending = p_epd->mode_ack_pending;
-    if (ack_pending) memcpy(ack, p_epd->mode_ack, sizeof(ack));
-    CRITICAL_REGION_EXIT();
-    if (ack_pending && resource_notification_send(p_epd, generation, ack,
-                                                   sizeof(ack)) == NRF_SUCCESS) {
+    /* A pending control slot is immutable until sent or disconnected. */
+    if (p_epd->mode_ack_pending &&
+        resource_notification_send(p_epd, generation, p_epd->mode_ack,
+                                   sizeof(p_epd->mode_ack)) == NRF_SUCCESS) {
         CRITICAL_REGION_ENTER();
-        if (generation == p_epd->connection_generation && p_epd->mode_ack_pending &&
-            memcmp(ack, p_epd->mode_ack, sizeof(ack)) == 0)
-            p_epd->mode_ack_pending = false;
+        if (generation == p_epd->connection_generation) p_epd->mode_ack_pending = false;
         CRITICAL_REGION_EXIT();
     }
 }

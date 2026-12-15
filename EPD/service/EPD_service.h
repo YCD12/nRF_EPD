@@ -95,6 +95,10 @@ typedef struct {
     uint8_t  session_id;      /**< 会话 ID */
     uint16_t total_blocks;    /**< 总块数 */
     uint16_t received_blocks; /**< 已成功接收块数 */
+    uint16_t remaining;       /**< 当前图层尚未写入的解压后字节数 */
+    uint8_t continuation;     /**< 本层续块的 cfg */
+    uint8_t incomplete_planes; /**< 已写入 RAM 且尚未完成的黑层或红层 */
+    volatile bool prepared;        /**< 保留全刷模式，跨同一图片的图层 RESET */
     volatile bool transfer_active; /**< 是否有进行中的传输 */
 } image_transfer_ctx_t;
 
@@ -107,7 +111,7 @@ typedef struct {
 
     // BLE 连接
     volatile uint16_t conn_handle; /**< 当前连接句柄；未连接为 BLE_CONN_HANDLE_INVALID */
-    uint16_t max_data_len;        /**< 可发给对端的最大数据长度（字节） */
+    volatile uint16_t max_data_len;        /**< 可发给对端的最大数据长度（字节） */
     bool is_notification_enabled; /**< 对端是否已开启 RX 特性通知 */
     volatile uint8_t initial_notify; /**< EPD_NOTIFY_* pending bits, retried from main. */
     volatile bool mode_ack_pending;
@@ -126,7 +130,7 @@ typedef struct {
     bool force_full_refresh;        /**< 下次 GUI 更新强制全刷（模式切换，避免残影） */
     uint32_t last_full_clear;       /**< 上次全屏清除/刷新时间戳（秒）。0 表示从未全刷 */
     volatile bool is_refreshing;    /**< 面板操作进行中；中断不得重入 */
-    bool low_battery_screen_active; /**< 低电量保持：暂停周期刷新，仍显示月历/时钟 */
+    volatile bool low_battery_screen_active; /**< 低电量保持：暂停周期刷新，仍显示月历/时钟 */
     volatile bool battery_poll_pending; /**< Timer requests; main owns ADC/GPIO. */
     volatile bool battery_blink_pending;
     volatile bool gpio_connection_ref; /**< full: connection; lite: main-owned panel operation lease */
@@ -137,11 +141,13 @@ typedef struct {
     volatile bool init_ack_pending;
     volatile uint8_t init_model;
     volatile uint8_t init_token;
+    uint8_t init_pin_count;
+    uint8_t init_pins[EPD_INIT_PINS_MAX];
     volatile uint8_t init_prior_commands; /**< INIT 前已排队的命令必须先完成 */
     uint8_t init_ack_token;
     uint8_t init_status;
     volatile uint32_t image_last_activity;
-    /* 首块 WRITE_BLOCK 已在中断登记，面板 init/切图片模式交给主循环完成。 */
+    /* 首块 WRITE_BLOCK 已在中断登记，主循环准备面板，刷新成功后才切换模式。 */
     volatile bool picture_entry_pending;
 
     epd_display_queue_t display_queue;
@@ -189,7 +195,7 @@ typedef struct {
 void ble_epd_idle_process(ble_epd_t *p_epd);
 #endif
 
-/**@brief GUI 更新事件（经 app_scheduler 传递实例和时间戳） */
+/**@brief GUI 更新事件（经 app_scheduler 传递实例，绘制时读取时间） */
 #define EPD_GUI_SCHD_EVENT_DATA_SIZE sizeof(void *)
 
 /**@brief 进入睡眠前准备：关 LED、配置唤醒脚；lite 在主循环最终收尾时

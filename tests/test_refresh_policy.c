@@ -56,13 +56,14 @@ static void test_low_battery_keeps_calendar_clock_layout(void)
 static void test_low_battery_led_blinks_every_30s(void)
 {
     assert(LOW_BATTERY_LED_BLINK_INTERVAL_S == 30U);
-    assert(!epd_battery_should_blink_led(false, false, 30U));
-    assert(!epd_battery_should_blink_led(true, true, 30U));
-    assert(!epd_battery_should_blink_led(true, false, 29U));
-    assert(!epd_battery_should_blink_led(true, false, 31U));
-    assert(epd_battery_should_blink_led(true, false, 0U));
-    assert(epd_battery_should_blink_led(true, false, 30U));
-    assert(epd_battery_should_blink_led(true, false, 60U));
+    uint32_t last = 0;
+    assert(!epd_battery_due(29U, &last, 30U));
+    assert(epd_battery_due(31U, &last, 30U));
+    assert(!epd_battery_due(60U, &last, 30U));
+    assert(epd_battery_due(61U, &last, 30U));
+    last = UINT32_MAX - 15U;
+    assert(!epd_battery_due(13U, &last, 30U));
+    assert(epd_battery_due(14U, &last, 30U));
 }
 
 static void test_schedule_skips_low_battery_hold(void)

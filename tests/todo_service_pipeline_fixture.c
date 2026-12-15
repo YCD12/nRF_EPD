@@ -71,7 +71,7 @@ static uint32_t now = 1001U;
 static uint32_t uptime = 1001U;
 static uint16_t changed;
 static bool entered, notifications_blocked, timer_active, render_valid, clock_valid;
-static bool fail_panel, panel_timeout;
+static bool fail_panel, fail_temperature, panel_timeout;
 static bool fail_font_frame;
 static bool fail_open_once;
 static unsigned todo_read_failures;
@@ -148,13 +148,19 @@ rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t
 }
 static void panel_init(const epd_model_t *p) { (void)p; assert(refs); panel_inits++; tick(); }
 static void panel_sleep(const epd_model_t *p) { (void)p; assert(refs); panel_sleeps++; tick(); }
+static int8_t panel_temperature(const epd_model_t *p)
+{
+    assert(p && refs);
+    panel_timeout = fail_temperature;
+    return fail_temperature ? 0 : 23;
+}
 static void panel_refresh(const epd_model_t *p)
 { (void)p; assert(refs); full_refreshes++; panel_timeout=fail_panel; for (unsigned i = 0; i < 15U; i++) tick(); }
 static void panel_write(void *ctx, uint8_t *black, uint8_t *color, uint16_t x,
                         uint16_t y, uint16_t width, uint16_t height)
 { (void)ctx;(void)black;(void)color;(void)x;(void)y;(void)width;(void)height; }
 static const driver_t driver = {.ic=EPD_DRIVER_IC_UC8179, .sleep=panel_sleep,
-    .init=panel_init, .write_image=panel_write, .refresh=panel_refresh};
+    .init=panel_init, .write_image=panel_write, .refresh=panel_refresh, .read_temp=panel_temperature};
 static const epd_model_t panel = {&driver, 2U, 800U, 480U};
 static const epd_model_t *epd_get_model(epd_model_id_t id) { (void)id; tick(); return &panel; }
 static void EPD_GPIO_Init(void) { refs++; gpio_inits++; }
@@ -183,6 +189,7 @@ static uint32_t resource_notification_send(void *context, uint32_t generation,
                                            uint8_t *data, uint16_t length)
 {
     assert(context == current && generation == current->connection_generation);
+    if (data[0] == 't' || data[0] == 'm') return NRF_SUCCESS;
     assert(length == 4U && !current->is_refreshing);
     if (notifications_blocked) return NRF_ERROR_RESOURCES;
     if (data[0] == EPD_RSP_RESOURCE) { resource_acks++; last_resource_result = data[3]; }
@@ -224,8 +231,6 @@ static void sleep_mode_enter(void)
 static uint32_t timestamp(void) { return now; }
 bool app_time_valid(void) { return time_valid; }
 static void set_timestamp(uint32_t value) { now = value; time_valid = true; }
-static void epd_send_time(ble_epd_t *e) { (void)e; }
-static void epd_send_mtu(ble_epd_t *e) { (void)e; }
 static uint32_t app_uptime_seconds(void) { return uptime; }
 static uint32_t app_timer_cnt_get(void) { return now; }
 static uint32_t epd_elapsed_ms(uint32_t start) { return (now - start) * 1000U; }
@@ -288,7 +293,7 @@ int main(int argc, char **argv)
     assert(epd_is_todo_mode(mode));
     ble_epd_t p = {.conn_handle=1U, .connection_generation=1U,
         .is_notification_enabled=true, .max_data_len=244U,
-        .config={.model_id=7U, .display_mode=mode}};
+        .config={20,19,6,5,4,3,2,7,255,18,7,mode,0,0}};
     current = &p;
     put32(payload, TODO_ITEMS_MAGIC);
     payload[4]=1U; payload[5]=80U; payload[6]=1U; payload[8]=5U; payload[9]=12U;
@@ -556,7 +561,7 @@ int main(int argc, char **argv)
     assert(full_refreshes == before_panel);
     uint8_t sync[] = {EPD_CMD_SYNC_TIME_SILENT, (uint8_t)(now >> 24), (uint8_t)(now >> 16),
                       (uint8_t)(now >> 8), (uint8_t)now, 0U};
-    cmd_sync_time_silent(&p, sync, sizeof(sync)); main_turn();
+    cmd_sync_time_silent(&p, sync, sizeof(sync)); main_turn(); main_turn();
     assert(time_valid && full_refreshes == before_panel+1U);
     assert(rendered_selection.count == 1U && rendered_selection.phase[0] == TODO_PHASE_ACTIVE);
     cmd_sync_time_silent(&p, sync, sizeof(sync)); tick(); main_turn();
@@ -618,6 +623,19 @@ int main(int argc, char **argv)
     assert(last_resource_result == RS_OK && todo_items_ready() && todo_items_display_limit() == 6U);
     assert(full_refreshes == before_panel + 3U);
     puts("PASS: layout-only LEAVE revalidates TODO capacity and rejects the shorter layout");
+
+    /* A temperature timeout stops this attempt before drawing any pixels. */
+    unsigned before_temperature = p.last_full_clear;
+    before_draw = draw_attempts;
+    before_panel = full_refreshes;
+    fail_temperature = true;
+    ble_epd_on_timer(&p, now, true); main_turn();
+    assert(panel_timeout && p.force_full_refresh && epd_display_retry_scheduled());
+    assert(draw_attempts == before_draw && full_refreshes == before_panel);
+    assert(p.last_full_clear == before_temperature);
+    fail_temperature = false;
+    ble_epd_on_timer(&p, now, true); main_turn();
+    assert(full_refreshes == before_panel + 1U && !panel_timeout && !epd_display_retry_scheduled());
 
     /* Activation can fail before a display retry exists. The next tick runs
      * the preflight and checks voltage without acquiring the panel GPIO. */

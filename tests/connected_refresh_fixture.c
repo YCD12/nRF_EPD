@@ -104,7 +104,8 @@ static void epd_clock_refresh_invalidate(void) { clock_valid = false; }
 static bool epd_clock_refresh_is_valid(void) { return clock_valid; }
 static void app_feed_wdt(void) {}
 static void nrf_delay_ms(unsigned ms) { (void)ms; }
-static void sleep_mode_enter(void) { assert(!"unexpected system sleep"); }
+static unsigned shutdown_calls;
+static void sleep_mode_enter(void) { ++shutdown_calls; }
 static uint32_t timestamp(void) { return now; }
 bool app_time_valid(void) { return true; }
 bool ui_resources_use_calendar(uint8_t mode_mask) { (void)mode_mask; return false; }
@@ -207,30 +208,30 @@ int main(void)
 
     before = full_refreshes + partial_refreshes;
     /* A refresh already queued before ENTER must not read resources during upload. */
-    epd_display_request(&p, now);
+    epd_display_request(&p);
     entered = true;
     drain();
     assert(full_refreshes + partial_refreshes == before && refs == 1);
     entered = false;
     resources_ready = false;
-    epd_display_request(&p, now); drain();
+    epd_display_request(&p); drain();
     assert(full_refreshes + partial_refreshes == before + 1);
     before++;
     resources_ready = true;
     p.transfer_ctx.transfer_active = true;
-    epd_display_request(&p, now); drain();
+    epd_display_request(&p); drain();
     assert(full_refreshes + partial_refreshes == before);
     p.transfer_ctx.transfer_active = false;
     p.init_pending = true;
-    epd_display_request(&p, now); drain();
+    epd_display_request(&p); drain();
     assert(full_refreshes + partial_refreshes == before);
     p.init_pending = false;
     p.init_ack_pending = true;
-    epd_display_request(&p, now); drain();
+    epd_display_request(&p); drain();
     assert(full_refreshes + partial_refreshes == before);
     p.init_ack_pending = false;
     p.disconnect_pending = true;
-    epd_display_request(&p, now); drain();
+    epd_display_request(&p); drain();
     assert(full_refreshes + partial_refreshes == before);
     p.disconnect_pending = false;
     select_mode(&p, MODE_PICTURE);
@@ -411,7 +412,7 @@ int main(void)
     p.config.display_mode = MODE_CALENDAR;
     p.low_battery_screen_active = true;
     adc_voltage = 2800U;
-    now = (now / 30U + 1U) * 30U;
+    now += 31U; /* No wall-clock phase alignment required. */
     timer_active = true;
     ble_epd_on_timer(&p, now, false);
     timer_active = false;
@@ -438,6 +439,23 @@ int main(void)
     epd_battery_process(&p);
     assert(adc_reads == 4U && p.low_battery_screen_active && p.display_queue.pending);
     drain();
+    assert(!shutdown_calls);
+    p.config.display_mode = MODE_PICTURE;
+    p.low_battery_screen_active = false;
+    for (unsigned i = 0; i < 4; i++) {
+        const uint16_t samples[] = {2800, 2700, 0, 2650};
+        adc_voltage = samples[i];
+        now += i ? 10 : 60;
+        ble_epd_on_timer(&p, 0, false);
+        assert(p.battery_poll_pending);
+        epd_battery_process(&p);
+        assert(!p.display_queue.pending && p.low_battery_screen_active);
+        assert(shutdown_calls == (i == 3));
+    }
+    adc_voltage = 2801;
+    p.battery_poll_pending = true;
+    epd_battery_process(&p);
+    assert(!p.low_battery_screen_active && !p.display_queue.pending);
     /* An accepted same-day calendar request survives transient main-loop
      * blockers. Draining the scheduler while blocked must neither consume it
      * nor reschedule itself forever; clearing the blocker applies it once. */
@@ -449,7 +467,7 @@ int main(void)
                        &resource_reply_pending};
     for (unsigned blocker = 0U; blocker < sizeof(blockers) / sizeof(blockers[0]); ++blocker) {
         unsigned attempts = full_refreshes;
-        epd_display_request(&p, now);
+        epd_display_request(&p);
         *blockers[blocker] = true;
         drain();
         assert(p.display_queue.pending && !p.display_queue.processing);
@@ -467,6 +485,23 @@ int main(void)
         drain();
         assert(full_refreshes == attempts + 1U && !scheduled_worker && refs == 0U);
     }
+    /* Same mode and maintenance interval, only the week layout changes. */
+    now = 1767606000U;
+    select_mode(&p, MODE_CLOCK_CALENDAR);
+    unsigned before_week = full_refreshes;
+    now += 60;
+    uint8_t week[] = {EPD_CMD_SET_MODE, MODE_CLOCK_CALENDAR, 39, 1,
+                      now >> 24, now >> 16, now >> 8, now, 0};
+    cmd_set_mode(&p, week, sizeof(week));
+    p.mode_ack_pending = false;
+    drain();
+    assert(full_refreshes == before_week + 1 && displayed.week_start == 1);
+    p.transfer_ctx.transfer_active = true;
+    week[1] = MODE_CALENDAR;
+    cmd_set_mode(&p, week, sizeof(week));
+    assert(p.mode_ack[2] == RS_BUSY && !p.display_queue.pending);
+    assert(p.config.display_mode == MODE_CLOCK_CALENDAR);
+    puts("PASS: week change requires full redraw, transfer rejects competing mode");
     puts("PASS: deferred calendar requests survive INIT/resource/disconnect blockers and resume once");
     puts("PASS: all display modes retry failed frames with backoff; ADC/LED polling runs only in main");
     puts("PASS: low-voltage failed last frames retry with backoff and stop after one successful frame");

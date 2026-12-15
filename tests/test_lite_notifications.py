@@ -60,11 +60,11 @@ static int resource_notification_send(ble_epd_t *p, uint32_t gen, uint8_t *data,
     lengths[count]=len;first[count++]=data[0];return 0;
 }
 static uint16_t EPD_ReadVoltageAndCache(void) { return 3000; }
-static unsigned epd_make_mtu_string(char *p, unsigned n, unsigned mtu) {
-    (void)n;(void)mtu;memcpy(p,"mtu=23",6);return 6;
+static unsigned epd_make_mtu_string(char *p, unsigned mtu) {
+    (void)mtu;memcpy(p,"mtu=23",6);return 6;
 }
-static unsigned epd_make_prefixed_uint(char *p, unsigned n, const char *prefix, unsigned v) {
-    (void)n;(void)v;memcpy(p,prefix,2);return 2;
+static unsigned epd_make_prefixed_uint(char *p, const char *prefix, unsigned v) {
+    (void)v;memcpy(p,prefix,2);return 2;
 }
 static uint16_t time_generation = 1;
 static uint16_t lite_time_generation(void) { return time_generation; }

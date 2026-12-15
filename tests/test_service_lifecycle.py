@@ -75,27 +75,25 @@ def board_default_config():
 retry_reset = ('static volatile uint8_t s_display_retry_step;\n' +
                function(source, 'epd_display_retry_reset') + '\n')
 handlers = retry_reset + '\n'.join(function(source, name) for name in (
-    'epd_append_char', 'epd_append_uint', 'epd_make_prefixed_uint',
+    'epd_make_prefixed_uint',
     'epd_make_mtu_string',
-    'epd_send_prefixed_uint', 'epd_send_mtu', 'epd_send_time',
     'resource_notification_send', 'epd_control_notifications_process',
-    'on_connect', 'on_disconnect', 'cmd_init', 'epd_init_checked', 'epd_init_process',
-    'epd_connection_process', 'cmd_reset_transfer', 'epd_config_pins_valid',
-    'epd_config_validate', 'epd_config_apply', 'cmd_set_pins',
+    'on_connect', 'on_disconnect', 'epd_panel_acquire', 'epd_panel_retire', 'epd_config_pins_valid',
+    'epd_config_validate', 'epd_config_apply', 'epd_config_set_pins',
+    'cmd_init', 'epd_init_checked', 'epd_init_process', 'epd_connection_process',
+    'cmd_reset_transfer', 'cmd_set_pins',
     'epd_process_next_command', 'epd_todo_font_valid', 'epd_resource_event', 'epd_shutdown_critical_battery',
     # S-1/S-3: 图片模式主循环入口 + 0xA0/0xA1 单槽重发
     'epd_bulk_reply_send', 'crc16_compute', 'send_block_response',
     'send_transfer_status', 'epd_bulk_reply_process',
-    'epd_ensure_display', 'epd_update_display_mode', 'epd_switch_from_clock_mode',
-    'epd_prepare_picture_mode', 'epd_commit_picture_mode',
-    'epd_enter_picture_mode', 'epd_picture_entry_process', 'cmd_write_block'))
+    'epd_ensure_display',
+    'epd_prepare_picture_mode', 'epd_picture_entry_process', 'cmd_write_block'))
 start = source.index('finish_refresh:') + len('finish_refresh:')
 end = source.index('\n}\n', start)
-finish = 'static void finish_refresh(ble_epd_t *p_epd) {\n' + '''
+finish = 'static void finish_refresh(ble_epd_t *p_epd, bool refresh_succeeded) {\n' + '''
     const epd_model_t *epd = p_epd->epd;
     display_mode_t mode = p_epd->config.display_mode;
     bool critical_battery = false;
-    bool refresh_succeeded = true;
     /* 生产代码在 epd_gui_update() 顶部声明；抽取后的 finish_refresh
      * 只有刷新收尾段，需要在这里补同样的局部变量。 */
     bool ble_disconnected;
@@ -127,7 +125,7 @@ init_handlers += '\n' + function(
 init_handlers += '\n' + 'static ble_epd_t *s_anno_epd;\n' + '\n'.join(
     function(source, name) for name in ('epd_annotations_set_service',))
 init_handlers += '\n' + '\n'.join(function(source, name) for name in (
-    'epd_append_char', 'epd_append_uint', 'epd_make_prefixed_uint',
+    'epd_make_prefixed_uint',
     'epd_make_mtu_string',
     'epd_config_pins_valid', 'epd_config_validate', 'epd_config_defaults', 'ble_epd_init',
     'ble_epd_notification_try_send', 'ble_epd_string_send',
@@ -144,9 +142,9 @@ subprocess.run([str(exe.resolve())], check=True)
 
 config_handlers = board_default_config()
 config_handlers += retry_reset + '\n'.join(function(source, name) for name in (
-    'epd_config_pins_valid', 'epd_config_validate', 'epd_config_defaults', 'epd_config_apply',
+    'epd_config_pins_valid', 'epd_config_validate', 'epd_config_defaults', 'epd_panel_retire', 'epd_config_apply',
     'epd_resource_idle', 'epd_config_restore', 'epd_update_display_mode', 'cmd_set_week_start',
-    'cmd_set_pins', 'cmd_set_config', 'epd_todo_font_valid', 'epd_resource_event'))
+    'epd_config_set_pins', 'cmd_set_pins', 'cmd_set_config', 'epd_todo_font_valid', 'epd_resource_event'))
 fixture = (ROOT / 'tests/service_config_fixture.c').read_text(encoding='utf-8')
 generated = out / 'service_config_generated.c'
 generated.write_text(fixture.replace('/* PRODUCTION_SERVICE_TYPES */', service_types)
@@ -162,7 +160,7 @@ refresh_handlers = ('static volatile uint32_t s_display_retry_at;\n' + retry_res
     'epd_display_retry_failed',
     'epd_display_retry_scheduled', 'epd_display_retry_waiting',
     'epd_parse_time_payload', 'epd_display_request', 'epd_display_complete', 'epd_shutdown_critical_battery',
-    'epd_update_display_mode', 'epd_switch_from_clock_mode', 'epd_command_ack',
+    'epd_update_display_mode', 'epd_command_ack',
     'epd_todo_font_valid', 'cmd_set_mode', 'ble_epd_on_timer', 'epd_gui_update',
     'epd_battery_process')))
 refresh_fixture = (ROOT / 'tests/connected_refresh_fixture.c').read_text(encoding='utf-8')

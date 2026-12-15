@@ -7,7 +7,6 @@
 #include "epd_work_queue.h"
 
 typedef struct {
-    volatile uint32_t timestamp;
     volatile bool pending;
     volatile bool scheduled;
     volatile bool processing;
@@ -15,17 +14,14 @@ typedef struct {
 
 static inline void epd_display_queue_init(epd_display_queue_t *queue)
 {
-    queue->timestamp = 0U;
     queue->pending = false;
     queue->scheduled = false;
     queue->processing = false;
 }
 
-static inline void epd_display_queue_request(epd_display_queue_t *queue,
-                                             uint32_t timestamp)
+static inline void epd_display_queue_request(epd_display_queue_t *queue)
 {
     CRITICAL_REGION_ENTER();
-    queue->timestamp = timestamp;
     queue->pending = true;
     CRITICAL_REGION_EXIT();
 }
@@ -44,14 +40,12 @@ static inline void epd_display_queue_schedule(epd_display_queue_t *queue,
     if (post) epd_work_post(&queue->scheduled, context, worker);
 }
 
-static inline bool epd_display_queue_begin(epd_display_queue_t *queue,
-                                           uint32_t *timestamp)
+static inline bool epd_display_queue_begin(epd_display_queue_t *queue)
 {
     bool ready = false;
     CRITICAL_REGION_ENTER();
     queue->scheduled = false;
     if (queue->pending && !queue->processing) {
-        *timestamp = queue->timestamp;
         queue->pending = false;
         queue->processing = true;
         ready = true;

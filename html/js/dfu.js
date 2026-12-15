@@ -93,6 +93,7 @@
   let packageReady = false;
   let appHandoff = null;
   let verificationDevice = null;
+  let expectedApplication = null;
   const pendingNames = new Map();
 
   function getDfuPageState() {
@@ -270,7 +271,7 @@
     if (!profile || !profileMatches) {
       throw new Error('固件包的产品标识与能力位不一致');
     }
-    return profile;
+    return { profile, protocol: new DataView(image.imageData).getUint8(offset) };
   }
 
   async function readApplicationIdentity(server) {
@@ -1314,6 +1315,7 @@
     dfuPackage = null;
     packageReady = false;
     verificationDevice = null;
+    expectedApplication = null;
     notifyDfuPageStateChange();
     setDfuProgress(null);
     setDfuPrecheck('');
@@ -1329,7 +1331,8 @@
       const appImage = pkg.getAppImage();
       const baseImage = pkg.getBaseImage();
       if (!appImage && !baseImage) throw new Error('固件包中未找到可升级镜像');
-      pkg.profile = appImage ? readPackageProfile(appImage) : null;
+      pkg.application = appImage ? readPackageProfile(appImage) : null;
+      pkg.profile = pkg.application?.profile || null;
       const precheck = updateVersionPrecheck(baseImage, appImage, pkg.profile);
       dfuPackage = pkg;
       packageReady = !precheck.sizeError;
@@ -1457,6 +1460,7 @@
     }
 
     verificationDevice = session.matchedApplication ? session.appDevice : null;
+    expectedApplication = verificationDevice ? dfuPackage.application : null;
     dfuPackage = null;
     packageReady = false;
     const input = document.getElementById('dfuPackageFile');
@@ -1510,9 +1514,14 @@
     try {
       const server = await withTimeout(device.gatt.connect(), CONNECT_TIMEOUT_MS, '设备仍在重启或暂时无法连接');
       const { identity } = await readApplicationIdentity(server);
+      if (expectedApplication && (applicationProfile(identity) !== expectedApplication.profile ||
+          identity.getUint8(0) !== expectedApplication.protocol)) {
+        throw new Error('重连后的型号或协议版本与固件包不一致，请核对设备和升级包');
+      }
       setDfuStatus(`升级完成，已确认 ${device.name || '原设备'} 恢复运行。应用协议版本 ${formatVersionValue(identity.getUint8(0))}。`);
       emitLog('升级后已读取原设备的应用协议版本');
       verificationDevice = null;
+      expectedApplication = null;
     } catch (error) {
       setDfuStatus(`固件写入已确认，应用暂未验证：${getErrorMessage(error)}。可稍后重试。`);
     } finally {

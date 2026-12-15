@@ -27,6 +27,7 @@ def function(name, code=source):
 
 fixture = (ROOT / 'tests/service_lifecycle_fixture.c').read_text(encoding='utf-8')
 fixture = fixture[:fixture.index('/* PRODUCTION_HANDLERS */')]
+fixture = fixture.replace('800, 480', '8, 1')  # One-byte test plane.
 fixture = fixture.replace('bool config_read_pending;', '''bool config_read_pending;
     unsigned lite_annotations_offset;
     bool time_status_pending, time_status_subscribed, annotations_incompatible_pending;''')
@@ -34,7 +35,7 @@ fixture = fixture.replace('assert(refs); sleeps++;',
                           '''assert(refs && current->is_refreshing); sleeps++;
     if (inject_sleep_block) {
         inject_sleep_block=false; unsigned before=ram_writes;
-        block(0,1,0x10,true);
+        block(0,1,0x0F,true);
         assert(ram_writes==before && last_ack[3]==EPD_BLOCK_STATUS_RESTART);
     }''')
 fixture = fixture.replace('static void panel_sleep(', '''static bool inject_sleep_block;
@@ -49,10 +50,6 @@ static void panel_clear(const epd_model_t *p, bool refresh) {
     assert(p && refs); ++clears; if (refresh) panel_refresh(p);
 }
 static const driver_t driver = { .clear=panel_clear, .refresh=panel_refresh,''')
-fixture = fixture.replace('if (init_busy_timeout) {', '''if (entry_init_disconnect) {
-        entry_init_disconnect=false; on_disconnect(current,NULL);
-    }
-    if (init_busy_timeout) {''')
 fixture += '''
 static void lite_broadcast_disconnect(void) {}
 static void lite_holiday_disconnected(void) {}
@@ -64,9 +61,10 @@ static void epd_command_ack(ble_epd_t *p, uint8_t *data, uint16_t n, rs_result_t
 '''
 fixture += '\n'.join(function(name) for name in (
     'epd_lite_control_cancel', 'epd_panel_acquire', 'epd_panel_retire', 'on_connect', 'on_disconnect',
+    'epd_config_pins_valid', 'epd_config_validate', 'epd_config_apply', 'epd_config_set_pins',
     'cmd_init', 'epd_init_checked', 'resource_notification_send', 'epd_init_process', 'epd_connection_process',
-    'epd_ensure_display', 'epd_update_display_mode', 'epd_switch_from_clock_mode',
-    'epd_prepare_picture_mode', 'epd_commit_picture_mode', 'epd_enter_picture_mode',
+    'epd_ensure_display', 'epd_update_display_mode',
+    'epd_prepare_picture_mode',
     'epd_picture_entry_process', 'cmd_reset_transfer', 'epd_bulk_reply_send',
     'crc16_compute', 'send_block_response', 'cmd_write_block', 'cmd_display', 'cmd_sleep'))
 fixture += r'''
@@ -74,7 +72,9 @@ static ble_epd_t service;
 static void reset(void) {
     memset(&service,0,sizeof(service)); current=&service;
     service.conn_handle=1; service.max_data_len=244; service.is_notification_enabled=true;
-    service.config.model_id=7; service.config.display_mode=MODE_CALENDAR;
+    service.config = (epd_config_t){.mosi_pin=20,.sclk_pin=19,.cs_pin=6,.dc_pin=5,.rst_pin=4,
+        .busy_pin=3,.bs_pin=2,.wakeup_pin=255,.led_pin=18,.en_pin=7,
+        .model_id=7,.display_mode=MODE_CALENDAR};
     refs=init_calls=driver_init_calls=ram_writes=sleeps=requests=now=ack_error=0;
     refreshes=clears=0; busy_timeout=busy_abort=interrupt_init=init_busy_timeout=false;
     entry_init_abort=entry_init_disconnect=false; picture_entry_init_expected=false;
@@ -87,33 +87,70 @@ static void block(unsigned id, unsigned total, unsigned cfg, bool good_crc) {
 }
 static void enter_picture(void) {
     unsigned before=init_calls;
-    block(0,1,0x10,true);
+    unsigned original_mode=current->config.display_mode;
+    block(0,1,0x0F,true);
     assert(init_calls==before && !refs && current->picture_entry_pending);
     assert(last_ack[3]==EPD_BLOCK_STATUS_RESTART);
+    uint8_t retry[]={EPD_CMD_RESET_TRANSFER,2};
+    cmd_reset_transfer(current,retry,sizeof(retry));
+    assert(!busy_abort && current->picture_entry_pending);
     picture_entry_init_expected=true;
     epd_picture_entry_process(current);
     picture_entry_init_expected=false;
     assert(refs==1 && current->gpio_connection_ref && !current->picture_entry_pending);
-    assert(current->config.display_mode==MODE_PICTURE && !current->is_refreshing);
+    assert(current->config.display_mode==original_mode && !current->is_refreshing);
 }
 int main(void) {
     reset(); ble_evt_t event={.evt={.gap_evt={.conn_handle=1}}};
     on_connect(current,&event); epd_connection_process(current);
     assert(!refs && !init_calls); /* Connecting/reading metadata does not power the panel. */
-    block(1,2,0x10,true); assert(!refs && !current->picture_entry_pending);
-    block(0,0,0x10,true); assert(last_ack[3]==EPD_BLOCK_STATUS_INVALID);
-    block(0,1,0x10,false); assert(last_ack[3]==EPD_BLOCK_STATUS_CRC);
+    block(1,2,0x0F,true); assert(!refs && !current->picture_entry_pending);
+    block(0,0,0x0F,true); assert(last_ack[3]==EPD_BLOCK_STATUS_INVALID);
+    block(0,1,0x0F,false); assert(last_ack[3]==EPD_BLOCK_STATUS_CRC);
     assert(!refs && !current->picture_entry_pending);
     enter_picture();
+    now=31;
+    epd_connection_process(current);
+    assert(!refs && requests==1 && current->config.display_mode==MODE_CALENDAR);
+    reset(); enter_picture();
+    uint8_t refresh[]={EPD_CMD_REFRESH,0,7};
+    epd_model_t wide = panel;
+    wide.width = 16;
+    current->epd = &wide;
+    uint8_t empty[] = {EPD_CMD_WRITE_BLOCK,0,0,1,0,0x0F,0xff,0xff};
+    cmd_write_block(current,empty,sizeof(empty));
+    assert(last_ack[3]==EPD_BLOCK_STATUS_INVALID && !ram_writes);
+    block(0,1,0x0F,true); /* Short final packet cannot be counted. */
+    assert(last_ack[3]==EPD_BLOCK_STATUS_INVALID && !ram_writes);
+    block(0,2,0x0F,true);
+    cmd_display(current,refresh,sizeof(refresh));
+    assert(result_ack==RS_INVALID && !refreshes && current->transfer_ctx.transfer_active);
+    block(1,2,0xF0,true);
+    assert(last_ack[3]==EPD_BLOCK_STATUS_RESTART);
+    block(0,2,0x0F,true);
+    block(1,2,0xFF,true);
+    block(1,2,0xFF,true); /* Duplicate continuation must not write twice. */
+    assert(last_ack[3]==EPD_BLOCK_STATUS_OK && ram_writes==3 && !current->transfer_ctx.remaining);
+    cmd_display(current,refresh,sizeof(refresh));
+    assert(refreshes==1 && current->battery_poll_pending && current->config.display_mode==MODE_PICTURE);
+    reset(); enter_picture();
     unsigned inits=init_calls+driver_init_calls;
-    block(0,1,0x10,true); assert(ram_writes==1 && last_ack[3]==EPD_BLOCK_STATUS_OK);
+    block(0,1,0x0F,true); assert(ram_writes==1 && last_ack[3]==EPD_BLOCK_STATUS_OK);
     uint8_t reset_packet[]={EPD_CMD_RESET_TRANSFER,3};
     cmd_reset_transfer(current,reset_packet,sizeof(reset_packet));
     assert(refs==1 && current->epd==&panel && !sleeps);
-    block(0,1,0x13,true); assert(ram_writes==2 && last_ram_cfg==0x13);
+    block(0,1,0x00,true);
+#if EPD_FEATURE_MONO_PANEL
+    assert(ram_writes==1 && last_ack[3]==EPD_BLOCK_STATUS_INVALID);
+    block(0,1,0x0F,true);
+    assert(ram_writes==2 && last_ram_cfg==0x0F);
+#else
+    assert(ram_writes==2 && last_ram_cfg==0x00);
+#endif
     assert(init_calls+driver_init_calls==inits && !sleeps); /* Both planes stay in RAM. */
-    uint8_t refresh[]={EPD_CMD_REFRESH,0,7};
+    assert(current->config.display_mode==MODE_CALENDAR);
     cmd_display(current,refresh,sizeof(refresh));
+    assert(current->config.display_mode==MODE_PICTURE);
     assert(result_ack==RS_OK && refreshes==1 && sleeps==1 && !refs && !current->epd);
     epd_connection_process(current); assert(!refs); /* A live link cannot reopen it. */
     enter_picture(); /* A second upload on the same connection starts afresh. */
@@ -132,26 +169,92 @@ int main(void) {
     ack_error=NRF_ERROR_RESOURCES; epd_init_process(current);
     assert(!refs && !current->epd && current->init_ack_pending && last_ack[2]==1);
     ack_error=0; epd_init_process(current); assert(!current->init_ack_pending);
-    reset(); block(0,1,0x10,true); init_busy_timeout=true;
+    reset(); block(0,1,0x0F,true); init_busy_timeout=true;
     picture_entry_init_expected=true; epd_picture_entry_process(current);
     picture_entry_init_expected=false;
     assert(!refs && !current->epd && !current->picture_entry_pending);
     inits=init_calls; epd_picture_entry_process(current); assert(init_calls==inits);
     assert(current->config.display_mode==MODE_CALENDAR); /* Failed init cannot change mode. */
-    enter_picture(); block(0,1,0x10,true); now=30;
-    epd_connection_process(current); assert(!refs && !current->epd && !requests);
-    reset(); enter_picture(); block(0,1,0x10,true);
+    enter_picture(); block(0,1,0x0F,true); now=30;
+    epd_connection_process(current); assert(!refs && !current->epd && requests==1);
+    reset(); enter_picture(); block(0,1,0x0F,true);
     on_disconnect(current,NULL); assert(refs==1); /* No hardware work in the IRQ. */
-    epd_connection_process(current); assert(!refs && !current->epd && !requests);
+    epd_connection_process(current); assert(!refs && !current->epd && requests==1);
     on_connect(current,&event); epd_connection_process(current); assert(!refs);
     enter_picture(); cmd_sleep(current,NULL,0); assert(!refs && !current->epd);
     cmd_sleep(current,NULL,0); assert(!refs); /* Idempotent cleanup. */
-    reset(); block(0,1,0x10,true); entry_init_disconnect=true;
+    reset(); block(0,1,0x0F,true); entry_init_disconnect=true;
     picture_entry_init_expected=true; epd_picture_entry_process(current);
     picture_entry_init_expected=false;
     assert(current->config.display_mode==MODE_CALENDAR && current->disconnect_pending);
     epd_connection_process(current); assert(!refs && !current->epd);
-    puts("PASS: lite operation lease, ISR deferral, two planes, expiry, failure and reconnect");
+#if !EPD_FEATURE_MONO_PANEL
+    reset(); enter_picture(); current->epd = &wide;
+    block(0,2,0x0F,true);
+    cmd_reset_transfer(current,reset_packet,sizeof(reset_packet));
+    block(0,2,0x00,true);
+    block(1,2,0xF0,true);
+    cmd_display(current,refresh,sizeof(refresh));
+    assert(result_ack==RS_INVALID && !refreshes && current->config.display_mode==MODE_CALENDAR);
+    cmd_reset_transfer(current,reset_packet,sizeof(reset_packet));
+    block(0,2,0x0F,true);
+    block(1,2,0xFF,true);
+    cmd_display(current,refresh,sizeof(refresh));
+    assert(result_ack==RS_OK && refreshes==1 && current->config.display_mode==MODE_PICTURE);
+#endif
+
+    reset(); uint8_t driver_config[] = {EPD_CMD_INIT, 7, 42, 21,19,6,5,4,3,2,7};
+    unsigned writes_before = config_writes;
+    init_busy_timeout = true;
+    cmd_init(current, driver_config, sizeof(driver_config));
+    epd_init_process(current);
+    assert(last_ack[2]==1 && last_ack[5]==EPD_INIT_ATOMIC_PINS && !refs);
+    assert(current->config.mosi_pin==20 && loaded_config.mosi_pin==20 && config_writes==writes_before);
+
+    driver_config[1] = 99;
+    cmd_init(current, driver_config, sizeof(driver_config));
+    epd_init_process(current);
+    assert(last_ack[2]==1 && init_calls==1 && !refs && config_writes==writes_before);
+    driver_config[1] = 7;
+
+    entry_init_disconnect = true;
+    cmd_init(current, driver_config, sizeof(driver_config));
+    epd_init_process(current);
+    assert(!current->init_ack_pending && current->disconnect_pending && !refs);
+    assert(current->config.mosi_pin==20 && loaded_config.mosi_pin==20 && config_writes==writes_before);
+    on_connect(current,&event);
+    current->is_notification_enabled = true;
+    epd_connection_process(current);
+
+    cmd_init(current, driver_config, sizeof(driver_config));
+    epd_init_process(current);
+    assert(last_ack[2]==0 && last_ack[5]==EPD_INIT_ATOMIC_PINS);
+    assert(current->config.mosi_pin==21 && loaded_config.mosi_pin==21 && config_writes==writes_before+1);
+
+    /* Stream a physical plane, with a second independent session for red. */
+    reset(); enter_picture();
+    epd_model_t real = panel;
+    real.width = EPD_FEATURE_LITE_PERSONAL ? 400 : 800;
+    real.height = EPD_FEATURE_LITE_PERSONAL ? 300 : 480;
+    current->epd = &real;
+    unsigned total = real.width / 8U * real.height / 120U;
+    for (unsigned layer=0; layer < (EPD_FEATURE_MONO_PANEL ? 1U : 2U); ++layer) {
+        reset_packet[1]++;
+        cmd_reset_transfer(current,reset_packet,sizeof(reset_packet));
+        uint8_t packet[]={EPD_CMD_WRITE_BLOCK,0,0,total,0x80U|(total>>8),0,0xf5,0xff,0,0};
+        uint16_t crc=crc16_compute(packet+6,2);
+        packet[8]=crc; packet[9]=crc>>8;
+        for (unsigned id=0; id<total; ++id) {
+            packet[1]=id; packet[2]=id>>8;
+            packet[5]=(id ? 0xf0 : 0) | (layer ? 0 : 0x0f);
+            cmd_write_block(current,packet,sizeof(packet));
+            assert(last_ack[3]==EPD_BLOCK_STATUS_OK && last_ram_len==120);
+        }
+        assert(!current->transfer_ctx.remaining && current->config.display_mode==MODE_CALENDAR);
+    }
+    cmd_display(current,refresh,sizeof(refresh));
+    assert(result_ack==RS_OK && refreshes==1 && current->config.display_mode==MODE_PICTURE);
+    puts("PASS: lite operation lease, ISR deferral, full-size RLE planes, expiry, failure and reconnect");
 }
 '''
 out = ROOT / '_build/host_tests'
@@ -159,25 +262,27 @@ out.mkdir(parents=True, exist_ok=True)
 generated = out / 'lite_panel_lease_generated.c'
 generated.write_text(fixture, encoding='utf-8')
 exe = out / 'test_lite_panel_lease.exe'
-subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + [
-    '-Wall', '-Werror', '-Wno-unused-function', '-Wno-unused-variable', '-std=c11',
-    '-DEPD_PROFILE_LITE=1', '-Itests/font_transfer_stubs', '-I.', '-IEPD/hal',
-    '-IEPD/driver', '-IEPD/board', '-IEPD/storage', '-IEPD/app', '-IEPD/service',
-    '-IGUI', str(generated), 'EPD/service/epd_rle.c', '-o', str(exe)], cwd=ROOT, check=True)
-subprocess.run([str(exe)], check=True)
+ssd_flags = ['-DEPD_PROFILE_SSD1619_420=1']
+for panel_flags in ([], ssd_flags, ssd_flags + ['-DEPD_PROFILE_SSD1619_420_BW=1']):
+    subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + panel_flags + [
+        '-Wall', '-Werror', '-Wno-unused-function', '-Wno-unused-variable', '-std=c11',
+        '-DEPD_PROFILE_LITE=1', '-Itests/font_transfer_stubs', '-I.', '-IEPD/hal',
+        '-IEPD/driver', '-IEPD/board', '-IEPD/storage', '-IEPD/app', '-IEPD/service',
+        '-IGUI', str(generated), 'EPD/service/epd_rle.c', '-o', str(exe)], cwd=ROOT, check=True)
+    subprocess.run([str(exe)], check=True)
 
 hal = (ROOT / 'EPD/hal/EPD_driver.c').read_text(encoding='utf-8')
 parking = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include <stdio.h>
 #include "epd_features.h"
 #include "EPD_config.h"
 enum { DEFAULT, OUTPUT, LOW=0 };
 static unsigned modes[32], levels[32], writes, uninits, en_releases;
-static unsigned EPD_MOSI_PIN, EPD_SCLK_PIN, EPD_CS_PIN, EPD_DC_PIN, EPD_RST_PIN;
-static unsigned EPD_BUSY_PIN, EPD_BS_PIN, EPD_EN_PIN=255, EPD_LED_PIN;
+/* PANEL PINS */
 static unsigned m_driver_refs, spi;
 static void pinMode(unsigned pin,unsigned mode) {
     if (pin==7 && mode==DEFAULT) ++en_releases;
@@ -207,6 +312,8 @@ int main(void) {
     puts("PASS: EN held off, balanced references, pin reassignment and optional EN");
 }
 '''
+pins = hal[hal.index('enum {\n    PANEL_MOSI'):hal.index('#define SPI_INSTANCE')]
+parking = parking.replace('/* PANEL PINS */', pins)
 parking = parking.replace('/* HAL */', '\n'.join(function(name, hal) for name in (
     'EPD_GPIO_Load', 'EPD_GPIO_Uninit')))
 generated = out / 'lite_panel_parking_generated.c'

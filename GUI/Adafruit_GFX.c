@@ -83,20 +83,10 @@ static void GFX_u8g2_draw_hv_line(u8g2_font_t* u8g2, int16_t x, int16_t y, int16
     if (dir == 1U) GFX_drawFastVLine(gfx, x, y, len, color);
     else GFX_drawFastHLine(gfx, x, y, len, color);
 #else
-    switch (dir) {
-        case 0:  // 向右画水平线 | Draw horizontal line to the right
-            GFX_drawFastHLine(gfx, x, y, len, color);
-            break;
-        case 1:  // 向下画垂直线 | Draw vertical line downward
-            GFX_drawFastVLine(gfx, x, y, len, color);
-            break;
-        case 2:  // 向左画水平线 | Draw horizontal line to the left
-            GFX_drawFastHLine(gfx, x - len + 1, y, len, color);
-            break;
-        case 3:  // 向上画垂直线 | Draw vertical line upward
-            GFX_drawFastVLine(gfx, x, y - len + 1, len, color);
-            break;
-    }
+    if (dir > 3U) return;
+    int offset = (dir & 2U) ? len - 1 : 0;
+    if (dir & 1U) GFX_drawFastVLine(gfx, x, y - offset, len, color);
+    else GFX_drawFastHLine(gfx, x - offset, y, len, color);
 #endif
 }
 

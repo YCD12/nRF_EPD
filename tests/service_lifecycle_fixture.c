@@ -40,11 +40,13 @@ typedef struct {
     void (*init)(const epd_model_t *);
     void (*write_ram)(const epd_model_t *, uint8_t, uint8_t *, uint8_t);
 } driver_t;
-struct epd_model { unsigned id; const driver_t *drv; };
+struct epd_model { unsigned id; const driver_t *drv; uint16_t width,height; };
 typedef struct {
     bool transfer_active;
     uint8_t session_id;
-    uint16_t total_blocks, received_blocks;
+    uint16_t total_blocks, received_blocks, remaining;
+    uint8_t continuation, incomplete_planes;
+    bool prepared;
 } image_transfer_ctx_t;
 typedef struct {
     unsigned conn_handle, connection_generation, max_data_len;
@@ -60,8 +62,9 @@ typedef struct {
     uint8_t bulk_reply_len;
     bool bulk_reply_pending;
     uint8_t init_model, init_token, init_ack_token, init_status, init_prior_commands;
+    uint8_t init_pin_count, init_pins[EPD_INIT_PINS_MAX];
     unsigned image_last_activity;
-    bool picture_entry_pending;
+    bool picture_entry_pending, battery_poll_pending;
     const epd_model_t *epd;
     epd_config_t config;
     epd_cmd_queue_t cmd_queue;
@@ -81,7 +84,7 @@ static bool init_busy_timeout;
 static bool entry_init_abort, entry_init_disconnect;
 static uint8_t last_ack[16];
 static unsigned ack_len;
-static uint8_t last_ram[16];
+static uint8_t last_ram[EPD_RLE_MAX_BLOCK];
 static uint8_t last_ram_cfg, last_ram_len;
 /* 与 EPD_service.c 的文件级 RLE 输出缓冲对应（静态量不随函数抽取）。 */
 static uint8_t s_rle_out[EPD_RLE_MAX_BLOCK];
@@ -98,14 +101,7 @@ static void panel_init(const epd_model_t *p) {
     (void)p;
     assert(refs);
     driver_init_calls++;
-    if (entry_init_abort) {
-        entry_init_abort = false;
-        EPD_RequestBusyAbort(); /* 模拟 RESET_TRANSFER 打断 UC8179 BUSY 等待 */
-        busy_timeout = true;    /* WaitBusy 提前返回：驱动置 BUSY 错误 */
-    } else if (entry_init_disconnect) {
-        entry_init_disconnect = false;
-        on_disconnect(current, NULL); /* 断连发生在主循环阻塞 init 期间 */
-    }
+
 }
 static void panel_write_ram(const epd_model_t *p, uint8_t cfg, uint8_t *data, uint8_t len) {
     (void)p;
@@ -118,13 +114,21 @@ static void panel_write_ram(const epd_model_t *p, uint8_t cfg, uint8_t *data, ui
 static const driver_t driver = {
     .sleep = panel_sleep, .init = panel_init, .write_ram = panel_write_ram,
 };
-static const epd_model_t panel = {7, &driver};
+static const epd_model_t panel = {7, &driver, 800, 480};
 static const epd_model_t *epd_init(epd_model_id_t model) {
     (void)model;
     /* epd_init_process 在 INIT 状态机里；S-1 的图片模式入口在主循环直接 init。 */
-    assert(refs && ((current->init_running && current->is_refreshing) ||
-                    picture_entry_init_expected));
+    assert(refs && ((current->is_refreshing && (current->init_running ||
+                    current->picture_entry_pending)) || picture_entry_init_expected));
     init_calls++;
+    if (entry_init_abort) {
+        entry_init_abort = false;
+        EPD_RequestBusyAbort(); /* 模拟 RESET_TRANSFER 打断 UC8179 BUSY 等待 */
+        busy_timeout = true;    /* WaitBusy 提前返回：驱动置 BUSY 错误 */
+    } else if (entry_init_disconnect) {
+        entry_init_disconnect = false;
+        on_disconnect(current, NULL); /* 断连发生在主循环阻塞 init 期间 */
+    }
     if (init_busy_timeout) {
         init_busy_timeout = false;
         busy_timeout = true; /* 模拟 epd_init -> UC8179 WaitBusy 超时 */
@@ -133,14 +137,15 @@ static const epd_model_t *epd_init(epd_model_id_t model) {
         interrupt_init = false;
         on_disconnect(current, NULL);
         current->conn_handle = 2;
-        uint8_t request[] = {1, 9, 43};
+        uint8_t request[] = {1, 7, 43};
         cmd_init(current, request, sizeof(request));
     }
     return &panel;
 }
 static void EPD_GPIO_Init(void) { refs++; }
 static void EPD_GPIO_Ensure(void) { if (!refs) EPD_GPIO_Init(); }
-static void EPD_GPIO_Load(epd_config_t *cfg) { (void)cfg; }
+static epd_config_t loaded_config;
+static void EPD_GPIO_Load(epd_config_t *cfg) { loaded_config = *cfg; }
 static void EPD_GPIO_Uninit(void) { assert(refs); refs--; }
 /* S-1 入口在主循环检查资源会话；主机 fixture 无资源传输，恒空闲。 */
 bool resource_protocol_entered(void) { return false; }
@@ -158,10 +163,11 @@ static bool epd_service_busy_error(const ble_epd_t *p_epd)
 static bool epd_model_supported(uint8_t id) { return id == EPD_UC8179_750_BWR; }
 static void epd_clock_refresh_invalidate(void) {}
 static void epd_display_retry_failed(void) { assert(!"unexpected refresh failure"); }
-#define epd_config_write(p) ((void)(p))
+static unsigned config_writes;
+void epd_config_write(epd_config_t *cfg) { (void)cfg; ++config_writes; }
 static unsigned app_uptime_seconds(void) { return now; }
 static unsigned timestamp(void) { return 1000U + now; }
-static void epd_display_request(ble_epd_t *p, unsigned ts) { (void)p; (void)ts; requests++; }
+static void epd_display_request(ble_epd_t *p) { (void)p; requests++; }
 static void calendar_annotations_tx_cancel(unsigned *p) { *p = 0; }
 static bool calendar_annotations_rx_active(void) { return true; }
 static unsigned ble_epd_notification_try_send(ble_epd_t *p, uint8_t *data, unsigned len) {
@@ -174,13 +180,6 @@ static unsigned ble_epd_notification_try_send(ble_epd_t *p, uint8_t *data, unsig
 static char last_text[16];
 static uint16_t voltage_mv = 3300U;
 static uint16_t EPD_ReadVoltageAndCache(void) { return voltage_mv; }
-static unsigned ble_epd_string_send(ble_epd_t *p, uint8_t *data, uint16_t length) {
-    (void)p;
-    assert(length < sizeof(last_text));
-    memcpy(last_text, data, length);
-    last_text[length] = '\0';
-    return 0;
-}
 static void app_feed_wdt(void) {}
 static bool resources_ready;
 static unsigned resource_reloads;
@@ -233,16 +232,16 @@ int main(void) {
     current = &service;
     /* Exact legacy text protocol, including the largest field values. */
     now = 0U;
-    epd_send_time(current); assert(strcmp(last_text, "t=1000") == 0);
+    epd_make_prefixed_uint(last_text, "t=", timestamp()); assert(strcmp(last_text, "t=1000") == 0);
     now = UINT32_MAX - 1000U;
-    epd_send_time(current); assert(strcmp(last_text, "t=4294967295") == 0);
+    epd_make_prefixed_uint(last_text, "t=", timestamp()); assert(strcmp(last_text, "t=4294967295") == 0);
     now = UINT32_MAX - 999U;
-    epd_send_time(current); assert(strcmp(last_text, "t=0") == 0);
+    epd_make_prefixed_uint(last_text, "t=", timestamp()); assert(strcmp(last_text, "t=0") == 0);
     now = 0U;
     current->max_data_len = UINT16_MAX;
-    epd_send_mtu(current); assert(strcmp(last_text, "mtu=65535 rle=1") == 0);
+    epd_make_mtu_string(last_text, current->max_data_len); assert(strcmp(last_text, "mtu=65535 rle=1") == 0);
     current->max_data_len = 244U;
-    epd_send_mtu(current); assert(strcmp(last_text, "mtu=244 rle=1") == 0);
+    epd_make_mtu_string(last_text, current->max_data_len); assert(strcmp(last_text, "mtu=244 rle=1") == 0);
     ble_evt_t event = {.evt = {.gap_evt = {.conn_handle = 1}}};
     on_connect(current, &event);
     assert(current->max_data_len == 20U); /* Never reuse a previous connection's MTU. */
@@ -253,6 +252,11 @@ int main(void) {
         .dc_pin=4, .rst_pin=5, .busy_pin=6, .bs_pin=255, .en_pin=255,
         .led_pin=255, .wakeup_pin=255, .model_id=7, .display_mode=MODE_CLOCK};
     assert(epd_config_pins_valid(&current->config));
+    current->config.cs_pin=4;
+    assert(!epd_config_pins_valid(&current->config));
+    current->config.cs_pin=12;
+    assert(!epd_config_pins_valid(&current->config));
+    current->config.cs_pin=3;
     epd_config_t original = current->config;
     uint8_t pins[] = {0, 255, 2, 3, 4, 5, 6, 255};
     cmd_set_pins(current, pins, sizeof(pins));
@@ -265,7 +269,7 @@ int main(void) {
     current->config.led_pin = 32;
     assert(!epd_config_pins_valid(&current->config));
     current->config = original;
-    uint8_t init[] = {1, 9, 42};
+    uint8_t init[] = {1, 7, 42};
     cmd_init(current, init, sizeof(init));
     assert(init_calls == 0 && current->init_pending);
     current->is_refreshing = true;
@@ -301,6 +305,10 @@ int main(void) {
     epd_control_notifications_process(current);
     assert(ack_len == 7 && !memcmp(last_ack, "v=65535", ack_len) && !current->initial_notify);
     voltage_mv = 3300U;
+    uint8_t unsupported[] = {EPD_CMD_INIT, 9, 44};
+    cmd_init(current, unsupported, sizeof(unsupported));
+    epd_init_process(current);
+    assert(init_calls == 1 && current->config.model_id == 7 && last_ack[1] == 44 && last_ack[2] == 1);
     uint8_t queued[] = {0};
     assert(epd_cmd_queue_push(&current->cmd_queue, queued, sizeof(queued)));
     cmd_init(current, init, sizeof(init));
@@ -322,7 +330,7 @@ int main(void) {
     uint8_t reset[] = {EPD_CMD_RESET_TRANSFER, 7};
     cmd_reset_transfer(current, reset, sizeof(reset));
     assert(busy_abort && current->transfer_ctx.transfer_active);
-    finish_refresh(current);
+    finish_refresh(current, true);
     assert(refs == 1 && sleeps == 0 && !current->is_refreshing);
     current->cmd_queue.count = 2;
     on_disconnect(current, NULL);
@@ -373,7 +381,7 @@ int main(void) {
     on_connect(current, &event);
     cmd_reset_transfer(current, reset, sizeof(reset));
     on_disconnect(current, NULL);
-    finish_refresh(current);
+    finish_refresh(current, true);
     assert(refs == 0 && current->epd == NULL);
     epd_connection_process(current); /* Must not issue SPI after GPIO release. */
     assert(refs == 0 && !current->transfer_ctx.transfer_active);
@@ -471,7 +479,7 @@ int main(void) {
     block0[0] = EPD_CMD_WRITE_BLOCK;
     block0[1] = 0U;
     block0[2] = 0U;
-    block0[3] = 1U;   /* total_blocks = 1 */
+    block0[3] = 2U;   /* first of two, incomplete plane */
     block0[4] = 0U;
     block0[5] = 0x0FU; /* 块 0 的 DTM1 起始标志 */
     block0[6] = 0xAAU;
@@ -479,6 +487,10 @@ int main(void) {
     block0[7] = block_crc & 0xFFU;
     block0[8] = block_crc >> 8;
 
+    block0[7] ^= 1U;
+    cmd_write_block(current, block0, sizeof(block0));
+    assert(!current->picture_entry_pending && last_ack[3] == EPD_BLOCK_STATUS_CRC);
+    block0[7] ^= 1U;
     /* 非 0 块先到：只回 RESTART，不登记入口（避免误 init），也不写 RAM。 */
     uint8_t block1[9];
     memcpy(block1, block0, sizeof(block1));
@@ -508,14 +520,14 @@ int main(void) {
     assert(last_ack[0] == EPD_RSP_BLOCK_ACK && last_ack[1] == 1U &&
            last_ack[3] == EPD_BLOCK_STATUS_RESTART);
 
-    /* 主循环 tick 完成面板 init 并切图片模式。 */
+    /* 主循环只准备面板，保留原模式。 */
     picture_entry_init_expected = true;
     epd_picture_entry_process(current);
     picture_entry_init_expected = false;
     assert(!current->picture_entry_pending);
     assert(init_calls == init_before + 1U);            /* epd_ensure_display -> epd_init */
-    assert(driver_init_calls == drv_init_before + 1U); /* 时钟模式 -> drv->init */
-    assert(current->epd == &panel && current->config.display_mode == MODE_PICTURE);
+    assert(driver_init_calls == drv_init_before); /* Cold init already selected full mode. */
+    assert(current->epd == &panel && current->config.display_mode == MODE_CLOCK);
 
     /* 网页从块 0 重传：ACK，且面板 write_ram 收到数据。 */
     unsigned ram_before_ok = ram_writes;
@@ -535,12 +547,13 @@ int main(void) {
     current->transfer_ctx = (image_transfer_ctx_t){0};
     current->transfer_ctx.transfer_active = true;
     current->transfer_ctx.session_id = 9U;
+    current->transfer_ctx.prepared = true;
     uint8_t rle_block[10];
     rle_block[0] = EPD_CMD_WRITE_BLOCK;
     rle_block[1] = 0U;
     rle_block[2] = 0U;   /* block 0 */
-    rle_block[3] = 0x01U;
-    rle_block[4] = 0x80U; /* total_field = 0x8001：RLE 标志 + 真实块数 1 */
+    rle_block[3] = 0x02U;
+    rle_block[4] = 0x80U; /* total_field = 0x8002：RLE 标志 + 真实块数 2 */
     rle_block[5] = 0x0FU;
     rle_block[6] = 0x82U; /* repeat：count = 5 */
     rle_block[7] = 0xAAU; /* value */
@@ -553,14 +566,32 @@ int main(void) {
     assert(ram_writes == ram_before + 1U);
     assert(last_ram_cfg == 0x0FU && last_ram_len == 5U);
     for (unsigned i = 0U; i < 5U; i++) assert(last_ram[i] == 0xAAU);
-    assert(current->transfer_ctx.total_blocks == 1U); /* 已剥掉 bit15 */
+    assert(current->transfer_ctx.total_blocks == 2U); /* 已剥掉 bit15 */
+    assert(current->transfer_ctx.remaining == 48000U - 5U);
     assert(current->transfer_ctx.received_blocks == 1U);
     assert(ack_calls == replies_before + 1U && ack_len == 4U);
     assert(last_ack[0] == EPD_RSP_BLOCK_ACK && last_ack[3] == EPD_BLOCK_STATUS_OK);
-    send_transfer_status(current); /* 0xA1：真实 total，不是 0x8001 */
-    assert(last_ack[0] == EPD_RSP_STATUS && last_ack[1] == 1U && last_ack[2] == 0U);
+    send_transfer_status(current); /* 0xA1：真实 total，不是 0x8002 */
+    assert(last_ack[0] == EPD_RSP_STATUS && last_ack[1] == 2U && last_ack[2] == 0U);
     assert(last_ack[3] == 1U && last_ack[4] == 0U);
     assert(last_ack[5] == 9U && last_ack[6] == 1U);
+
+    /* Exercise a full UC8179 plane across the 8-bit block ID boundary. */
+    rle_block[3] = 400U & 0xffU;
+    rle_block[4] = 0x80U | (400U >> 8);
+    rle_block[6] = 0x80U | (120U - 3U);
+    rle_crc = crc16_compute(&rle_block[6], 2U);
+    rle_block[8] = rle_crc & 0xffU;
+    rle_block[9] = rle_crc >> 8;
+    for (unsigned id = 0; id < 400U; ++id) {
+        rle_block[1] = id;
+        rle_block[2] = id >> 8;
+        rle_block[5] = id ? 0xffU : 0x0fU;
+        cmd_write_block(current, rle_block, sizeof(rle_block));
+        assert(last_ack[3] == EPD_BLOCK_STATUS_OK && last_ram_len == 120U);
+    }
+    assert(current->transfer_ctx.received_blocks == 400U && !current->transfer_ctx.remaining);
+    assert(current->config.display_mode == MODE_CLOCK);
 
     /* 非法 RLE（repeat 缺 value 字节）：回 0xA0 CRC(0x01)，不写 RAM、不计已收块。 */
     current->transfer_ctx = (image_transfer_ctx_t){0};
@@ -588,7 +619,7 @@ int main(void) {
 
     /* =====================================================================
      * S-1 回归 1：入口 init 被 RESET_TRANSFER/BUSY 打断时不得提交图片模式。
-     * 保留 pending（块 0 继续 RESTART、不写 RAM），下一轮重试成功后才 ACK。
+     * 清除 pending，收到合法块 0 后才尝试下一次初始化。
      * ===================================================================== */
     current->config.display_mode = MODE_CLOCK;
     current->epd = &panel;
@@ -596,12 +627,13 @@ int main(void) {
     current->transfer_ctx = (image_transfer_ctx_t){0};
     current->transfer_ctx.transfer_active = true;
     current->transfer_ctx.session_id = 12U;
-    unsigned entry_drv_before = driver_init_calls;
+    unsigned entry_init_before = init_calls;
     entry_init_abort = true;
     epd_picture_entry_process(current);
-    assert(current->picture_entry_pending);
+    assert(!current->picture_entry_pending);
+    for (unsigned i = 0; i < 45U; ++i) epd_picture_entry_process(current);
     assert(current->config.display_mode == MODE_CLOCK);
-    assert(driver_init_calls == entry_drv_before + 1U);
+    assert(init_calls == entry_init_before + 1U);
     assert(busy_abort && busy_timeout);
     /* 入口未完成：块 0 仍只回 RESTART，不写面板 RAM。 */
     ram_before = ram_writes;
@@ -612,10 +644,10 @@ int main(void) {
     assert(ack_calls == replies_before + 1U && ack_len == 4U);
     assert(last_ack[0] == EPD_RSP_BLOCK_ACK && last_ack[1] == 0U &&
            last_ack[3] == EPD_BLOCK_STATUS_RESTART);
-    /* 下一轮主循环先清 BUSY 中断/错误再重试，成功后提交 MODE_PICTURE。 */
+    /* 下一轮主循环先清 BUSY 中断/错误再重试，成功后仅允许写入。 */
     epd_picture_entry_process(current);
     assert(!current->picture_entry_pending);
-    assert(current->config.display_mode == MODE_PICTURE);
+    assert(current->config.display_mode == MODE_CLOCK);
     assert(!busy_abort && !busy_timeout);
     ram_before = ram_writes;
     replies_before = ack_calls;
@@ -654,7 +686,7 @@ int main(void) {
 
     /* =====================================================================
      * S-1 回归 3：MODE_PICTURE 且 epd == NULL（传图结束休眠后再次传图）。
-     * 首次 BUSY 超时必须使失败实例失效并保留 pending；下一轮重试成功后才
+     * 首次 BUSY 超时必须使失败实例失效并清除 pending；首块触发重试成功后才
      * 允许块 0 ACK/写 RAM，不能被“已有实例且非时钟模式”分支绕过。
      * ===================================================================== */
     current->config.display_mode = MODE_PICTURE;
@@ -667,7 +699,9 @@ int main(void) {
     init_busy_timeout = true;
     picture_entry_init_expected = true;
     epd_picture_entry_process(current);
-    assert(current->picture_entry_pending);
+    assert(!current->picture_entry_pending);
+    epd_picture_entry_process(current);
+    assert(init_calls == picture_retry_init_before + 1U);
     assert(current->epd == NULL); /* 失败实例必须失效，下一轮保持可重试 */
     assert(current->config.display_mode == MODE_PICTURE);
     assert(init_calls == picture_retry_init_before + 1U && busy_timeout);
@@ -740,7 +774,33 @@ int main(void) {
     epd_connection_process(current);
     assert(refs == 0 && !current->disconnect_pending);
 
+    /* RESET can interrupt a connected calendar refresh inside panel init.
+     * The model pointer alone must not authorize an ISR RAM write. */
+    on_connect(current, &event);
+    epd_connection_process(current);
+    current->is_notification_enabled = true;
+    current->config.display_mode = MODE_CALENDAR;
+    current->epd = &panel;
+    current->is_refreshing = true;
+    EPD_GPIO_Init();
+    cmd_reset_transfer(current, reset, sizeof(reset));
+    finish_refresh(current, false);
+    assert(refs == 1 && !current->is_refreshing);
+    ack_error = 0;
+    ram_before = ram_writes;
+    init_before = init_calls;
+    cmd_write_block(current, block0, sizeof(block0));
+    assert(ram_writes == ram_before && last_ack[3] == EPD_BLOCK_STATUS_RESTART);
+    assert(current->picture_entry_pending && current->epd == NULL);
+    epd_picture_entry_process(current);
+    assert(init_calls == init_before + 1 && current->epd == &panel);
+    cmd_write_block(current, block0, sizeof(block0));
+    assert(ram_writes == ram_before + 1 && last_ack[3] == EPD_BLOCK_STATUS_OK);
+    on_disconnect(current, NULL);
+    epd_connection_process(current);
+    assert(!refs);
+
     puts("PASS: real INIT/disconnect/timeout/refresh cleanup and optional GPIO handlers");
-    puts("PASS: first WRITE_BLOCK enters picture mode in main; 0xA0/0xA1 retry after HVX full");
+    puts("PASS: first WRITE_BLOCK prepares panel in main without committing picture mode; 0xA0/0xA1 retry after HVX full");
     return 0;
 }

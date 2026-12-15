@@ -152,6 +152,7 @@ static void epd_lite_control_cancel(void)
     lite_broadcast_disconnect();
     lite_holiday_disconnected();
 }
+#endif
 
 EPD_SERVICE_NOINLINE
 void epd_panel_acquire(ble_epd_t *p_epd)
@@ -160,7 +161,7 @@ void epd_panel_acquire(ble_epd_t *p_epd)
         EPD_GPIO_Init();
         p_epd->gpio_connection_ref = true;
     }
-    p_epd->image_last_activity = app_uptime_seconds();
+    if (EPD_IS_LITE) p_epd->image_last_activity = app_uptime_seconds();
 }
 
 EPD_SERVICE_NOINLINE
@@ -178,7 +179,6 @@ void epd_panel_retire(ble_epd_t *p_epd)
     p_epd->gpio_connection_ref = false;
     p_epd->is_refreshing = was_refreshing;
 }
-#endif
 
 /* epd_init() 即使在 BUSY 超时或被 RESET_TRANSFER 打断时也会返回模型别名，
  * 但面板并未配置完成。实例若保留，后续“已有实例”分支会跳过重试并允许写图
@@ -188,7 +188,7 @@ EPD_SERVICE_NOINLINE
 static bool epd_init_checked(ble_epd_t *p_epd, epd_model_id_t model)
 {
     p_epd->epd = epd_init(model);
-    if (p_epd->epd != NULL && epd_service_busy_error(p_epd)) {
+    if (epd_service_busy_error(p_epd)) {
         p_epd->epd = NULL;
     }
     return p_epd->epd != NULL;
@@ -208,21 +208,17 @@ bool epd_ensure_display(ble_epd_t *p_epd)
     return epd_init_checked(p_epd, (epd_model_id_t)p_epd->config.model_id);
 }
 
-/* 面板 BUSY 错误标志：实例存在时走驱动虚表（新面板可自定义状态）；睡眠后
- * 实例为 NULL、初始化前也要能清理/查询，此时回退 HAL 全局标志（历史语义）。
- * 当前 UC8179 的虚表项与 HAL 标志指向同一状态，两种路径完全等价。 */
+/* Both controller drivers publish the same latched HAL BUSY error. Keep
+ * checking it even when the failed initialization has discarded its model. */
 void epd_service_busy_error_clear(ble_epd_t *p_epd)
 {
-    if (p_epd->epd != NULL) {
-        epd_panel_clear_busy_error(p_epd->epd); /* 空指针安全的驱动虚表包装 */
-    } else {
-        EPD_PanelBusyErrorClear();              /* 未实例化：HAL 全局兜底 */
-    }
+    (void)p_epd;
+    EPD_PanelBusyErrorClear();
 }
 
 bool epd_service_busy_error(const ble_epd_t *p_epd)
 {
-    if (p_epd->epd != NULL) return epd_panel_busy_error(p_epd->epd);
+    (void)p_epd;
     return EPD_PanelBusyError();
 }
 
@@ -322,66 +318,32 @@ static void on_disconnect(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
 
 }
 
-/* S-1：首块 WRITE_BLOCK 登记后的图片模式入口，只在主循环执行。
- * 中断里只置 picture_entry_pending 并回 RESTART，避免 UC8179 复位/BUSY
- * 等待（最长 1000 ms，未初始化时还会二次 init）占用 SoftDevice 事件中断。
- * 有刷新/INIT/资源会话/断连时保留 pending，下一轮主循环再试；网页此时
- * 会按 RESTART 语义从块 0 重传。入口执行后成功回 ACK，失败保留可重试。
- * 规则：只有面板 init 成功、且连接 generation/入口归属仍有效时才提交
- * MODE_PICTURE 并结束入口；任何一步失败都保持时钟模式，避免半初始化面板
- * 被后续块写入，也避免断连后的旧请求把时钟停掉。 */
+/* A validated block zero authorizes one main-context preparation attempt.
+ * Keep the original GUI mode until a successful, connected REFRESH. */
 EPD_SERVICE_NOINLINE
 static void epd_picture_entry_process(ble_epd_t *p_epd)
 {
-    uint32_t generation;
-    bool committed = false;
+    if (!p_epd->picture_entry_pending || p_epd->conn_handle == BLE_CONN_HANDLE_INVALID ||
+        p_epd->disconnect_pending || (!EPD_IS_LITE && !p_epd->gpio_connection_ref) ||
+        p_epd->is_refreshing || p_epd->init_pending || p_epd->init_running ||
+        p_epd->init_ack_pending || resource_protocol_entered() || resource_transfer_running()) return;
 
-    if (!p_epd->picture_entry_pending) return;
-    if (p_epd->conn_handle == BLE_CONN_HANDLE_INVALID || p_epd->disconnect_pending ||
-        (!EPD_IS_LITE && !p_epd->gpio_connection_ref) || p_epd->is_refreshing ||
-        p_epd->init_pending || p_epd->init_running || p_epd->init_ack_pending ||
-        resource_protocol_entered() || resource_transfer_running()) {
-        return; /* 保留 pending，等主循环下一次 tick；中断已回 RESTART。 */
-    }
-    if (p_epd->epd != NULL &&
-        !epd_is_clock_mode((display_mode_t)p_epd->config.display_mode)) {
-        p_epd->picture_entry_pending = false;
-        return; /* 已由其它主循环路径完成入口（幂等），无需重复 init。 */
-    }
-    generation = p_epd->connection_generation;
-#if EPD_IS_LITE
     p_epd->is_refreshing = true;
-#endif
     EPD_ClearBusyAbort();
     epd_service_busy_error_clear(p_epd);
-    if (!epd_prepare_picture_mode(p_epd)) {
-        /* init 被 RESET_TRANSFER 的 BUSY 打断或超时：保留 pending 与时钟
-         * 模式，下一轮主循环重试；期间块 0 继续回 RESTART，不会误写面板。 */
+    bool ready = epd_prepare_picture_mode(p_epd);
+    if (!ready) {
         p_epd->force_full_refresh = true;
 #if EPD_IS_LITE
-        /* One main-context attempt per validated request, not an autonomous
-         * init loop after the sender has already abandoned its upload. */
-        p_epd->picture_entry_pending = false;
         epd_panel_retire(p_epd);
-        p_epd->is_refreshing = false;
 #endif
-        return;
     }
-    /* 上面的 init 是阻塞操作（最长约 1 s），期间可能已断连/重连，断连清理
-     * 也会清除本入口。提交与归属校验放在同一临界区：旧连接 generation 的
-     * 请求绝不能把新连接/离线状态切到图片模式。 */
     CRITICAL_REGION_ENTER();
-    if (generation == p_epd->connection_generation && p_epd->picture_entry_pending &&
-        !p_epd->disconnect_pending) {
-        epd_commit_picture_mode(p_epd);
-        p_epd->picture_entry_pending = false;
-        committed = true;
-    }
-    CRITICAL_REGION_EXIT();
-#if EPD_IS_LITE
+    /* on_disconnect cancels pending before the next connection can write. */
+    p_epd->transfer_ctx.prepared = ready && p_epd->picture_entry_pending && !p_epd->disconnect_pending;
+    p_epd->picture_entry_pending = false;
     p_epd->is_refreshing = false;
-#endif
-    if (!committed) return; /* 断连清理已接管：保持时钟模式并等待刷新调度。 */
+    CRITICAL_REGION_EXIT();
 }
 
 /* The sole INIT worker runs in main, after a refresh returns. */
@@ -394,12 +356,16 @@ static void epd_init_process(ble_epd_t *p_epd)
         !p_epd->init_ack_pending && !p_epd->is_refreshing) {
         uint32_t generation;
         bool connected;
-        uint8_t model, token;
+        uint8_t model, token, pin_count;
+        epd_config_t candidate = p_epd->config;
         CRITICAL_REGION_ENTER();
         generation = p_epd->connection_generation;
         connected = !p_epd->disconnect_pending && p_epd->conn_handle != BLE_CONN_HANDLE_INVALID;
         model = p_epd->init_model;
         token = p_epd->init_token;
+        pin_count = p_epd->init_pin_count;
+        if (pin_count >= EPD_INIT_PINS_MIN)
+            epd_config_set_pins(&candidate, p_epd->init_pins, pin_count);
         p_epd->init_running = true;
         p_epd->init_pending = false;
         p_epd->is_refreshing = true;
@@ -409,36 +375,56 @@ static void epd_init_process(ble_epd_t *p_epd)
             p_epd->is_refreshing = false;
             return;
         }
-        EPD_ClearBusyAbort();
-        epd_service_busy_error_clear(p_epd);
-#if EPD_IS_LITE
-        epd_panel_acquire(p_epd);
-#endif
-        bool init_ok = epd_init_checked(p_epd, (epd_model_id_t)model);
-        p_epd->init_status = init_ok ? 0U : 1U;
+        bool init_ok = false;
+        bool trial = false;
+        bool attempted = false;
+        if (!p_epd->transfer_ctx.transfer_active) {
+            if (pin_count >= EPD_INIT_PINS_MIN) {
+                candidate.model_id = model;
+                trial = epd_config_validate(&candidate);
+                if (trial) {
+                    epd_panel_retire(p_epd);
+                    EPD_GPIO_Load(&candidate);
+                }
+            }
+            attempted = trial || (!pin_count && (model == 0xFFU || epd_model_supported(model)));
+            if (attempted) {
+                EPD_ClearBusyAbort();
+                epd_service_busy_error_clear(p_epd);
+                epd_panel_acquire(p_epd);
+                init_ok = epd_init_checked(p_epd, (epd_model_id_t)model);
+            }
+        }
         p_epd->force_full_refresh = true;
         epd_clock_refresh_invalidate();
-        if (init_ok && p_epd->epd->id != p_epd->config.model_id) {
-            p_epd->config.model_id = p_epd->epd->id;
-            epd_config_write(&p_epd->config);
-        }
-#if EPD_IS_LITE
-        if (!init_ok) epd_panel_retire(p_epd);
-#endif
-        p_epd->is_refreshing = false;
-        p_epd->init_running = false;
         CRITICAL_REGION_ENTER();
-        if (generation == p_epd->connection_generation) {
+        connected = generation == p_epd->connection_generation;
+        if (connected) {
+            if (init_ok && (trial || p_epd->epd->id != p_epd->config.model_id)) {
+                if (trial) p_epd->config = candidate;
+                p_epd->config.model_id = p_epd->epd->id;
+                epd_config_write(&p_epd->config);
+            }
+            p_epd->init_status = (init_ok ? 0U : 1U) | (pin_count ? EPD_INIT_EXTENDED : 0U);
             p_epd->init_ack_token = token;
             p_epd->init_ack_pending = true;
         }
         CRITICAL_REGION_EXIT();
+        if (!init_ok || !connected) {
+            if (attempted && (trial || EPD_IS_LITE)) epd_panel_retire(p_epd);
+            if (trial) EPD_GPIO_Load(&p_epd->config);
+        }
+        p_epd->is_refreshing = false;
+        p_epd->init_running = false;
     }
     if (p_epd->init_ack_pending) {
         uint32_t generation = p_epd->connection_generation;
-        uint8_t response[] = {EPD_RSP_INIT, p_epd->init_ack_token, p_epd->init_status,
-                             (uint8_t)p_epd->max_data_len, (uint8_t)(p_epd->max_data_len >> 8)};
-        uint32_t err = resource_notification_send(p_epd, generation, response, sizeof(response));
+        uint16_t mtu = p_epd->max_data_len;
+        uint8_t status = p_epd->init_status;
+        uint8_t response[] = {EPD_RSP_INIT, p_epd->init_ack_token, status & 1U,
+                             (uint8_t)mtu, (uint8_t)(mtu >> 8), EPD_INIT_ATOMIC_PINS};
+        uint32_t err = resource_notification_send(p_epd, generation, response,
+            (status & EPD_INIT_EXTENDED) ? sizeof(response) : sizeof(response) - 1U);
         if (err == NRF_ERROR_RESOURCES || err == NRF_ERROR_BUSY) return;
         CRITICAL_REGION_ENTER();
         if (generation == p_epd->connection_generation) {
@@ -453,62 +439,39 @@ static void epd_init_process(ble_epd_t *p_epd)
 /* Full connection / lite operation references retire in main only. */
 static void epd_connection_process(ble_epd_t *p_epd)
 {
-    bool refresh = false;
-    bool retire = false;
-    if (p_epd->disconnect_pending) {
-#if EPD_IS_LITE
-        epd_panel_retire(p_epd);
-#else
-        if (p_epd->epd != NULL) {
-            EPD_ClearBusyAbort();
-            p_epd->epd->drv->sleep(p_epd->epd);
-            p_epd->epd = NULL;
-        }
-        if (p_epd->gpio_connection_ref) {
-            EPD_GPIO_Uninit();
-            p_epd->gpio_connection_ref = false;
-        }
-#endif
-        CRITICAL_REGION_ENTER();
-#if EPD_IS_LITE
-        /* Visible changes already enqueue a display request; the queue and
-         * failed-frame retry survive disconnect. Only abandoned image work
-         * may require an additional calendar recovery. Read-only connections
-         * and frames already displayed must not cause another full refresh. */
-        refresh = p_epd->transfer_ctx.transfer_active;
-#else
-        refresh = true; /* Apply time/mode/resource changes after maintenance. */
-#endif
+    bool disconnect, retire, refresh;
+    CRITICAL_REGION_ENTER();
+    disconnect = p_epd->disconnect_pending;
+    bool transfer = p_epd->transfer_ctx.transfer_active;
+    bool preparing = p_epd->picture_entry_pending;
+    retire = disconnect ||
+        ((transfer || preparing || (EPD_IS_LITE && p_epd->gpio_connection_ref)) &&
+         (uint32_t)(app_uptime_seconds() - p_epd->image_last_activity) >= EPD_IMAGE_RX_TIMEOUT_S);
+    /* A read-only connection does not change panel RAM or the visible screen. */
+    refresh = transfer || (!disconnect && preparing);
+    if (retire) {
+        p_epd->is_refreshing = true; /* Block new image writes until RAM is retired. */
         memset(&p_epd->transfer_ctx, 0, sizeof(p_epd->transfer_ctx));
         p_epd->picture_entry_pending = false;
-        p_epd->bulk_reply_pending = false;
-        p_epd->disconnect_pending = false;
-        CRITICAL_REGION_EXIT();
-    }
-    CRITICAL_REGION_ENTER();
-    if ((p_epd->transfer_ctx.transfer_active ||
-         (EPD_IS_LITE && (p_epd->gpio_connection_ref || p_epd->picture_entry_pending))) &&
-        (uint32_t)(app_uptime_seconds() - p_epd->image_last_activity) >= EPD_IMAGE_RX_TIMEOUT_S) {
-        refresh = !EPD_IS_LITE || p_epd->transfer_ctx.transfer_active || p_epd->picture_entry_pending;
-        memset(&p_epd->transfer_ctx, 0, sizeof(p_epd->transfer_ctx));
-        if (EPD_IS_LITE) p_epd->picture_entry_pending = false;
-        retire = true;
+        if (disconnect) p_epd->bulk_reply_pending = false;
     }
     CRITICAL_REGION_EXIT();
-#if EPD_IS_LITE
-    if (retire) epd_panel_retire(p_epd);
-#else
-    (void)retire;
-#endif
-    if (refresh) {
-        EPD_ClearBusyAbort();
-        epd_clock_refresh_invalidate();
-        p_epd->force_full_refresh = true;
-        if (p_epd->config.display_mode != MODE_PICTURE) epd_display_request(p_epd, timestamp());
+    if (retire) {
+        epd_panel_retire(p_epd);
+        CRITICAL_REGION_ENTER();
+        if (disconnect) p_epd->disconnect_pending = false;
+        p_epd->is_refreshing = false;
+        CRITICAL_REGION_EXIT();
+        if (refresh) {
+            EPD_ClearBusyAbort();
+            epd_clock_refresh_invalidate();
+            p_epd->force_full_refresh = true;
+            if (p_epd->config.display_mode != MODE_PICTURE) epd_display_request(p_epd);
+        }
     }
-    if (!EPD_IS_LITE && p_epd->conn_handle != BLE_CONN_HANDLE_INVALID && !p_epd->gpio_connection_ref) {
-        EPD_GPIO_Init();
-        p_epd->gpio_connection_ref = true;
+    if (!EPD_IS_LITE && !p_epd->disconnect_pending &&
+        p_epd->conn_handle != BLE_CONN_HANDLE_INVALID && !p_epd->gpio_connection_ref) {
+        epd_panel_acquire(p_epd);
         EPD_LED_BLINK();
     }
 }
@@ -594,7 +557,7 @@ static void epd_config_restore(ble_epd_t *p_epd)
         p_epd->force_full_refresh = true;
         epd_display_retry_reset();
         if (p_epd->config.display_mode != MODE_PICTURE)
-            epd_display_request(p_epd, timestamp());
+            epd_display_request(p_epd);
     }
     p_epd->is_refreshing = false;
 }
@@ -650,7 +613,7 @@ static rs_result_t epd_resource_event(void *context, resource_event_t event, uin
         epd_display_retry_reset();
         p_epd->force_full_refresh = true;
         epd_clock_refresh_invalidate();
-        if (p_epd->config.display_mode != MODE_PICTURE) epd_display_request(p_epd, timestamp());
+        if (p_epd->config.display_mode != MODE_PICTURE) epd_display_request(p_epd);
     }
     /* Direct picture operation does not require installed GUI resources. */
     return !changed && p_epd->config.display_mode == MODE_PICTURE ? RS_OK : result;
@@ -681,7 +644,7 @@ static void epd_lite_todo_process(ble_epd_t *p_epd)
 
     uint32_t now = timestamp();
     if (lite_personal_todo_selection(now, true) != p_epd->lite_todo_rendered)
-        epd_display_request(p_epd, now);
+        epd_display_request(p_epd);
 }
 #endif
 
@@ -1162,24 +1125,18 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
         p_epd->annotations_rx_abort_requested = true;
     }
 
-    if (p_epd->low_battery_screen_active && !force_update) {
-#if EPD_IS_LITE
-        static uint32_t last_poll_bucket = UINT32_MAX;
-        uint32_t poll_bucket = app_uptime_seconds() / LOW_BATTERY_POLL_INTERVAL_S;
-        if (poll_bucket != last_poll_bucket) {
-            last_poll_bucket = poll_bucket;
+    /* Pictures have no periodic GUI worker to sample the battery. */
+    if ((p_epd->low_battery_screen_active && !force_update) || p_epd->config.display_mode == MODE_PICTURE) {
+        static uint32_t last_poll, last_blink;
+        uint32_t uptime = app_uptime_seconds();
+        if (epd_battery_due(uptime, &last_poll, p_epd->low_battery_screen_active ?
+                            LOW_BATTERY_POLL_INTERVAL_S : 60U) || force_update)
             p_epd->battery_poll_pending = true;
-        }
-#else
-        if (timestamp % LOW_BATTERY_POLL_INTERVAL_S == 0) {
-            p_epd->battery_poll_pending = true;
-        }
-#endif
-
-        if (epd_battery_should_blink_led(true, false, timestamp)) {
+        if (p_epd->low_battery_screen_active && !force_update &&
+            epd_battery_due(uptime, &last_blink, LOW_BATTERY_LED_BLINK_INTERVAL_S))
             p_epd->battery_blink_pending = true;
-        }
-
+    }
+    if (p_epd->low_battery_screen_active && !force_update) {
         // 低电量模式下不进行周期刷新，避免屏幕刷新占用SPI导致资源写入失败
         /* A failed last frame is still outstanding work. Its uptime backoff
          * below limits retries; a successful frame restores the battery hold. */
@@ -1301,5 +1258,5 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
     if (decision.force_full) {
         p_epd->force_full_refresh = true;
     }
-    epd_display_request(p_epd, timestamp);
+    epd_display_request(p_epd);
 }

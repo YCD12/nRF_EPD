@@ -279,13 +279,50 @@ test('INIT handles an early completion, device failure, and disconnect', async (
   assert.equal(run('initWaiter'), null);
 });
 
-test('driver setup does not report success after a failed INIT', async () => {
-  const { run, context, logs } = setup();
+test('driver setup sends a single extended INIT even if the firmware rejects it', async () => {
+  const {run, context, logs} = setup();
+  const writes = [];
   context.confirm = () => true;
-  run('write = async cmd => cmd !== EpdCmd.INIT;');
+  context.document.getElementById('epdpins').value = '1413060504030207';
+  context.document.getElementById('epddriver').value = '07';
+  context.capture = bytes => writes.push(Array.from(bytes));
+  run(`appVersion = NEW_WEB_MIN_FIRMWARE_VERSION;
+    epdCharacteristic = {writeValueWithResponse: async data => {
+      capture(data);
+      handleNotify(new DataView(Uint8Array.of(0xa6, data[2], 1, 244, 0, 1).buffer));
+    }};`);
   await run('setDriver()');
-  assert.equal(logs.some(message => message.includes('驱动配置已设置')), false);
-  assert.equal(logs.some(message => message.includes('驱动初始化失败')), true);
+  assert.equal(writes.length, 1);
+  assert.deepEqual([writes[0][0], writes[0][1], ...writes[0].slice(3)],
+                   [1, 7, 20, 19, 6, 5, 4, 3, 2, 7]);
+  assert.match(logs.at(-1), /驱动初始化失败/);
+});
+
+test('driver setup restores saved pins after legacy 0x21 initialization fails', async () => {
+  const {run, context, logs} = setup();
+  const writes = [];
+  context.confirm = () => true;
+  context.document.getElementById('epdpins').value = '1513060504030207';
+  context.document.getElementById('epddriver').value = '07';
+  context.capture = bytes => writes.push(Array.from(bytes));
+  run(`appVersion = NEW_WEB_MIN_FIRMWARE_VERSION;
+    let saved = Uint8Array.of(20,19,6,5,4,3,2,7,255,18,7,1,0,0);
+    readMigrationConfig = async () => saved.slice();
+    epdCharacteristic = {writeValueWithResponse: async data => {
+      capture(data);
+      if (data[0] === EpdCmd.SET_PINS) {
+        saved.set(data.slice(1,8), 0);
+        saved[10] = data[8];
+        return;
+      }
+      const status = data.length > 3 ? 0 : 1;
+      handleNotify(new DataView(Uint8Array.of(0xa6, data[2], status, 244, 0).buffer));
+    }};`);
+  await run('setDriver()');
+  assert.deepEqual(writes.map(packet => packet[0]), [1, 0, 1, 0]);
+  assert.equal(writes[1][1], 21);
+  assert.equal(writes[3][1], 20);
+  assert.match(logs.at(-1), /已恢复原引脚/);
 });
 
 test('system restart sends only SYS_RESET, holds the operation until disconnect and allows reconnect', async () => {
@@ -877,4 +914,43 @@ test('internal connection retries do not show an idle disconnect prompt', () => 
   const { run, logs } = setup();
   run('deviceCapabilities=0x7e03; internalDisconnectInProgress=true; disconnect();');
   assert(!logs.some(line => line.includes('空闲省电断连')));
+});
+
+test('image preflight rejects an oversized second layer before the first write', async () => {
+  const {run, layers, writes, context, logs} = setupTimedImageSend();
+  run('recordDataLength(20); BleTransfer.rleSupported = true;');
+  context.RleCodec = { encodePrefix: bytes => bytes[0] === 255 ?
+    {rawBytes: bytes.length, payload: Uint8Array.of(0xff, 0xff)} : null };
+  context.processImageData = () => new Uint8Array(30000).fill(255, 0, 15000);
+  await run('sendimg()');
+  assert.equal(layers.length, 0);
+  assert.equal(writes.length, 0);
+  assert.ok(logs.some(message => /颜色图层.*20 B.*超过512/.test(message)));
+});
+
+test('4.2 monochrome refuses a three-color upload before negotiation', async () => {
+  const {run, layers, writes, logs} = setupTimedImageSend();
+  run('deviceCapabilitiesKnown=true; deviceCapabilities=0x7f1b; deviceModelId=4;');
+  await run('sendimg()');
+  assert.equal(layers.length + writes.length, 0);
+  assert.ok(logs.some(message => message.includes('不支持红色图层')));
+});
+
+test('driver setup verifies saved model, signal pins and enable pin', async () => {
+  const {run, context, logs} = setup();
+  context.confirm = () => true;
+  context.document.getElementById('epdpins').value = '1413060504030207';
+  context.document.getElementById('epddriver').value = '07';
+  run(`appVersion = NEW_WEB_MIN_FIRMWARE_VERSION;
+    write = async () => { driverInitHasPinAck = true; return true; };
+    let savedPins = [20,19,6,5,4,3,2,7,255,18,7,1,0,0];
+    readMigrationConfig = async () => Uint8Array.from(savedPins);`);
+  for (const index of [2, 7, 10]) {
+    run('savedPins[' + index + '] ^= 1');
+    await run('setDriver()');
+    assert.match(logs.at(-1), /回读与请求不一致/);
+    run('savedPins[' + index + '] ^= 1');
+  }
+  await run('setDriver()');
+  assert.match(logs.at(-1), /驱动配置已设置/);
 });

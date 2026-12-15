@@ -24,7 +24,7 @@ static bool valid(const uint8_t *data)
 bool lite_broadcast_wakeup_valid(const epd_config_t *config)
 {
     uint8_t pin = config->wakeup_pin;
-    if (pin > 31U || (pin >= 12U && pin <= 15U)) return false;
+    if (pin > 31U || (EPD_BOARD_RESERVED_PINS & (1UL << pin))) return false;
     const uint8_t *pins = (const uint8_t *)config;
     for (unsigned i = 0; i < 11U; ++i) {
         if (i != 7U && i != 8U && pins[i] == pin) return false;
