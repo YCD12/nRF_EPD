@@ -55,6 +55,7 @@ class PaintManager {
     this.historyStep = -1;
     this.MAX_HISTORY = 25;
     this.workspaceRevision = 0;
+    this.pendingCanvasRestore = null;
     this.renderOrder = 0;
     this.touchActive = false;
     this.suppressMouseUntil = 0;
@@ -303,7 +304,7 @@ class PaintManager {
       };
       const imageUrl = data.version === 2 ? data.baseDataUrl : data.imageDataUrl;
       if (imageUrl) {
-        return new Promise(resolve => {
+        const pending = new Promise(resolve => {
           const image = new Image();
           image.onload = () => {
             if (revision !== this.workspaceRevision) { resolve(false); return; }
@@ -319,6 +320,13 @@ class PaintManager {
           };
           image.onerror = () => resolve(false);
           image.src = imageUrl;
+        });
+        this.pendingCanvasRestore = pending;
+        if (typeof updateImageActions === 'function') updateImageActions();
+        return pending.finally(() => {
+          if (this.pendingCanvasRestore !== pending) return;
+          this.pendingCanvasRestore = null;
+          if (typeof updateImageActions === 'function') updateImageActions();
         });
       }
       if (data.imageData) {
@@ -349,6 +357,7 @@ class PaintManager {
   restoreFromHistory() {
     const state = this.historyStack[this.historyStep];
     if (!state) return;
+    if (typeof cancelImageLoad === 'function') cancelImageLoad();
     this.workspaceRevision++;
     this.canvas.width = state.width;
     this.canvas.height = state.height;
@@ -657,6 +666,11 @@ class PaintManager {
     const size = this.currentTool === 'eraser' ? this.eraserSize : this.brushSize;
     const segment = this.lastX === null ? { type: 'dot', x, y, color, size }
       : { type: 'line', x1: this.lastX, y1: this.lastY, x2: x, y2: y, color, size };
+    if (segment.type === 'dot') {
+      const frame = this.photoFrame;
+      segment.onPhoto = frame ? x >= frame.x && x < frame.x + frame.width &&
+        y >= frame.y && y < frame.y + frame.height : !!this.baseImageData;
+    }
     this.lineSegments.push(segment);
     segment.renderOrder = ++this.renderOrder;
     this.drawSegment(segment);
@@ -1339,20 +1353,20 @@ class PaintManager {
       return { a: 1, b: 0, c: 0, d: 1 };
     })();
 
+    // A crop can hide part of a stroke. Keep its off-screen coordinates so
+    // mirroring and then zooming out brings it back in the correct place.
     const transformPoint = (x, y) => {
+      if (transformType === 'rotate90') return { x: oldHeight - 1 - y, y: x };
+      if (transformType === 'mirror') return { x: oldWidth - 1 - x, y };
+      if (transformType === 'flip') return { x, y: oldHeight - 1 - y };
+      return { x, y };
+    };
+
+    const transformAnchor = (x, y) => {
       const maxX = Math.max(0, newWidth - 1);
       const maxY = Math.max(0, newHeight - 1);
       const clamp = (value, max) => Math.max(0, Math.min(value, max));
-      let mapped;
-      if (transformType === 'rotate90') {
-        mapped = { x: oldHeight - 1 - y, y: x };
-      } else if (transformType === 'mirror') {
-        mapped = { x: oldWidth - 1 - x, y: y };
-      } else if (transformType === 'flip') {
-        mapped = { x: x, y: oldHeight - 1 - y };
-      } else {
-        mapped = { x, y };
-      }
+      const mapped = transformPoint(x, y);
       return {
         x: clamp(mapped.x, maxX),
         y: clamp(mapped.y, maxY)
@@ -1375,7 +1389,7 @@ class PaintManager {
     const todoItemMap = new Map();
 
     this.textElements = this.textElements.map((item) => {
-      const p = transformPoint(item.x, item.y);
+      const p = transformAnchor(item.x, item.y);
       const currentMatrix = this.getItemTransformMatrix(item);
       const transformedMatrix = multiplyMatrix(transformMatrix, currentMatrix);
       const transformed = { ...item, x: p.x, y: p.y, ...transformedMatrix };
@@ -1384,7 +1398,7 @@ class PaintManager {
     });
 
     this.todoItems = this.todoItems.map((item) => {
-      const p = transformPoint(item.x, item.y);
+      const p = transformAnchor(item.x, item.y);
       const currentMatrix = this.getItemTransformMatrix(item);
       const transformedMatrix = multiplyMatrix(transformMatrix, currentMatrix);
       const transformed = {
@@ -1420,8 +1434,46 @@ class PaintManager {
     this.syncUI();
   }
 
-  resizeElements(oldWidth, oldHeight, newWidth, newHeight) {
+  resizeInk(scaleX, scaleY, oldPhoto, newPhoto) {
+    const canvasMap = { sx: scaleX, sy: scaleY, dx: 0, dy: 0 };
+    const penScale = Math.sqrt(scaleX * scaleY);
+    let photoMap = canvasMap;
+    if (oldPhoto && newPhoto) {
+      const sx = newPhoto.w / oldPhoto.w;
+      const sy = newPhoto.h / oldPhoto.h;
+      photoMap = { sx, sy, dx: newPhoto.x - oldPhoto.x * sx, dy: newPhoto.y - oldPhoto.y * sy };
+    }
+    let strokeMap;
+    for (const segment of this.lineSegments) {
+      const dot = segment.type === 'dot';
+      // Older drafts have no anchor flag. Infer it once at the start of
+      // each stroke so crossing the image edge cannot split a continuous line.
+      if (dot || !strokeMap) {
+        const x = dot ? segment.x : segment.x1;
+        const y = dot ? segment.y : segment.y1;
+        segment.onPhoto ??= !!oldPhoto && x >= oldPhoto.x && x < oldPhoto.x + oldPhoto.w &&
+          y >= oldPhoto.y && y < oldPhoto.y + oldPhoto.h;
+        strokeMap = segment.onPhoto ? photoMap : canvasMap;
+      }
+      const { sx, sy, dx, dy } = strokeMap;
+      if (dot) {
+        segment.x = segment.x * sx + dx;
+        segment.y = segment.y * sy + dy;
+      } else {
+        segment.x1 = segment.x1 * sx + dx;
+        segment.x2 = segment.x2 * sx + dx;
+        segment.y1 = segment.y1 * sy + dy;
+        segment.y2 = segment.y2 * sy + dy;
+      }
+      segment.size *= penScale;
+    }
+  }
+
+  resizeElements(oldWidth, oldHeight, newWidth, newHeight, oldPhoto, newPhoto) {
     const scaleX = newWidth / oldWidth, scaleY = newHeight / oldHeight;
+    this.resizeInk(scaleX, scaleY, oldPhoto, newPhoto);
+    if (oldWidth === newWidth && oldHeight === newHeight) return;
+    this.resizeSchedule?.(oldWidth, oldHeight);
     const swapped = newWidth === oldHeight && newHeight === oldWidth;
     // On the same panel, keep glyphs and stroke widths at their original size.
     // Distribute free space around each label so edge-aligned text stays visible.
@@ -1446,11 +1498,6 @@ class PaintManager {
     };
     this.textElements.forEach(item => resizeLabel(item, false));
     this.todoItems.forEach(item => resizeLabel(item, true));
-    this.lineSegments.forEach(segment => {
-      if (segment.type === 'dot') { segment.x *= scaleX; segment.y *= scaleY; }
-      else { segment.x1 *= scaleX; segment.x2 *= scaleX; segment.y1 *= scaleY; segment.y2 *= scaleY; }
-      if (!swapped) segment.size *= (scaleX + scaleY) / 2;
-    });
     this.workspaceRevision++;
     this.updateSelectionOverlay();
   }

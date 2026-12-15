@@ -78,6 +78,13 @@ function fixture() {
   const input = (id, value, event) => { const control = document.getElementById(id); control.value = String(value); if (event) control.dispatch(event); };
   return { sandbox, run, paint, canvas, ctx, document, input, nodes, storage, images, cached, frames,
     setCrop: value => { crop = value; }, cropFinishes: () => cropFinishes,
+    selectPhoto(name, width = 32, height = 8) {
+      const picker = document.getElementById('imageFile');
+      picker.value = name;
+      picker.files = [{ name }];
+      run('updateImage()');
+      return Object.assign(images.at(-1), { width, height, pixels: picture(32, 8) });
+    },
     renderFrames() { for (const [id, callback] of frames) { frames.delete(id); callback(); } },
     load(image = picture()) { ctx.putImageData(image); paint.captureBaseImage(); run('convertDithering()'); } };
 }
@@ -192,6 +199,61 @@ test('parameter changes keep crop mode open until completion and no-dither disab
   f.run('applyDither(true)'); assert.equal(f.cropFinishes(), 1);
 });
 
+test('only the most recent image decode can unlock sending and both export paths', async () => {
+  const f = fixture();
+  f.run('gattServer = { connected: true }');
+  f.selectPhoto('first.png').onload();
+  const stale = f.selectPhoto('second.png');
+  const latest = f.selectPhoto('third.png');
+  stale.onload();
+  const actions = ['sendimgbutton', 'downloadPreviewButton', 'downloadDataArrayButton'];
+  for (const id of actions) assert.equal(f.nodes.get(id).disabled, true, id);
+  assert.equal(f.run('prepareCanvasExport()'), false);
+  f.run('panelImageData = () => { throw new Error("packed a stale frame"); }');
+  await f.run('sendImageOperation({})');
+  f.run('downloadDataArray()');
+  latest.onload();
+  assert.equal(f.paint.photo.source, latest);
+  for (const id of actions) assert.equal(f.nodes.get(id).disabled, false, id);
+  assert.equal(f.run('prepareCanvasExport()'), true);
+  const pending = f.selectPhoto('late.png');
+  f.run('gattServer.connected = false');
+  f.paint.undo();
+  pending.onload();
+  assert.equal(f.nodes.get('sendimgbutton').disabled, true);
+  assert.equal(f.nodes.get('downloadPreviewButton').disabled, false);
+  assert.equal(f.nodes.get('imageFile').value, '');
+  assert.notEqual(f.paint.photo.source, pending);
+});
+
+test('cache restore and an incoming file can finish in either order, even on decode failure', async () => {
+  for (const cacheFirst of [true, false]) for (const success of [true, false]) {
+    const f = fixture();
+    f.load();
+    const data = JSON.parse(f.storage.get('canvasState'));
+    f.paint.resetBaseImage();
+    const restoring = f.paint.loadCanvasFromLocalStorage();
+    const cached = f.images.at(-1);
+    cached.pixels = f.cached.get(data.baseDataUrl);
+    const incoming = f.selectPhoto('incoming.jpg', 8, 32);
+    if (cacheFirst) {
+      cached.onload();
+      assert.equal(f.run('prepareCanvasExport()'), false);
+    }
+    if (success) incoming.onload();
+    else incoming.onerror();
+    if (!cacheFirst && !success) {
+      assert.equal(f.nodes.get('downloadPreviewButton').disabled, true);
+      assert.equal(f.run('prepareCanvasExport()'), false);
+    }
+    if (!cacheFirst) cached.onload();
+    assert.equal(await restoring, cacheFirst || !success);
+    assert.equal(f.run('prepareCanvasExport()'), true);
+    if (success) assert.equal(f.paint.photo.source, incoming);
+    else assert.deepEqual(f.paint.baseImageData.data, cached.pixels.data);
+  }
+});
+
 test('canvas resize keeps the current source instead of rereading the selected file', () => {
   const f = fixture(); f.load(); f.document.getElementById('imageFile').files = [{ name: 'old.png' }];
   f.paint.textElements.push({ text: '标题', x: 16, y: 4, font: '12px Arial' });
@@ -231,6 +293,81 @@ test('contrast and dithering cannot put ink in white margins on either axis', ()
   }
 });
 
+test('ink on a landscape photo follows the picture through portrait placement and cropping', () => {
+  const f = fixture();
+  f.input('canvasSize', '7.5_800_480');
+  f.input('ditherAlg', 'none');
+  f.run('updateCanvasSize()');
+  f.selectPhoto('landscape.png', 800, 480).onload();
+  // Simulate an older draft without stroke anchors.
+  const mark = { type: 'dot', x: 400, y: 80, size: 6, color: '#000000' };
+  const line = { type: 'line', x1: 400, y1: 80, x2: 500, y2: 180, size: 6, color: '#000000' };
+  f.paint.lineSegments.push(mark, line);
+  f.input('screenOrientation', 3);
+  f.run('updateScreenOrientation()');
+  assert.deepEqual([mark.x, mark.y, mark.size], [240, 304, 6]);
+  assert.deepEqual([line.x1, line.y1, line.x2, line.y2], [240, 304, 300, 364]);
+  f.paint.currentTool = 'brush';
+  f.paint.startPaint({ clientX: 20, clientY: 40, button: 0 });
+  f.paint.endPaint();
+  const margin = f.paint.lineSegments.at(-1);
+  f.input('imageFit', 'cover');
+  f.run('updateImageFit()');
+  assert.ok(Math.abs(mark.y - 800 / 6) < 1e-6);
+  assert.deepEqual([margin.x, margin.y], [20, 40]);
+  f.input('imageFit', 'contain');
+  f.run('updateImageFit()');
+  f.input('screenOrientation', 0);
+  f.run('updateScreenOrientation()');
+  assert.ok(Math.abs(mark.x - 400) < 1e-6 && Math.abs(mark.y - 80) < 1e-6);
+  assert.equal(margin.onPhoto, false);
+});
+
+test('a stroke beyond the crop edge returns after mirroring and switching back to contain', () => {
+  const f = fixture();
+  f.input('canvasSize', '4.2_400_300');
+  f.input('screenOrientation', 3);
+  f.input('ditherAlg', 'none');
+  f.run('updateScreenOrientation()');
+  f.selectPhoto('landscape.png', 400, 300).onload();
+  f.paint.currentTool = 'brush';
+  f.paint.startPaint({ clientX: 15, clientY: 200, button: 0 });
+  f.paint.paint({ clientX: 135, clientY: 200 });
+  f.paint.endPaint();
+  f.input('imageFit', 'cover');
+  f.run('updateImageFit()');
+  assert.ok(f.paint.lineSegments[0].x < 0);
+  f.run('mirrorCanvas()');
+  assert.ok(f.paint.lineSegments[0].x > f.canvas.width);
+  f.input('imageFit', 'contain');
+  f.run('updateImageFit()');
+  const [dot, line] = f.paint.lineSegments;
+  assert.equal(dot.x, line.x1);
+  assert.equal(Math.round(dot.x), 284);
+  assert.equal(Math.round(line.x2), 164);
+});
+
+test('native portrait and square panels label the actual canvas shape in both orientations', () => {
+  const f = fixture();
+  const select = f.document.getElementById('screenOrientation');
+  select.options = ['0', '3', '1', '2'].map(value => ({ value }));
+  for (const [preset, native, turned] of [
+    ['7.3E6', '竖屏', '横屏'], ['4.2_400_300', '横屏', '竖屏'], ['1.54_152_152', '方屏', '方屏']
+  ]) {
+    f.input('canvasSize', preset);
+    f.run('updateCanvasSize()');
+    assert.equal(select.options[0].textContent, native);
+    assert.ok(f.nodes.get('orientationBadge').innerText.startsWith(native));
+    f.input('screenOrientation', 3);
+    f.run('updateScreenOrientation()');
+    assert.equal(select.options[1].textContent, turned + '向左 ↶');
+    assert.equal(select.options[2].textContent, turned + '向右 ↷');
+    assert.ok(f.nodes.get('orientationBadge').innerText.startsWith(turned + '向左'));
+    f.input('screenOrientation', 0);
+    f.run('updateScreenOrientation()');
+  }
+});
+
 test('switching panel orientation preserves edge-aligned text, font proportions and pen width', () => {
   const f = fixture();
   f.input('canvasSize', '4.2_400_300');
@@ -251,6 +388,31 @@ test('switching panel orientation preserves edge-aligned text, font proportions 
     assert.deepEqual([line.x2, line.y2], [f.canvas.width / 2, f.canvas.height / 2]);
   }
   assert.deepEqual([line.x1, line.y1, label.x, label.y], [40, 30, 384, 20]);
+});
+
+test('manual schedule position, scale and mirroring survive a change of panel orientation and undo', () => {
+  const f = fixture(), { paint, run } = f;
+  run(fs.readFileSync('html/js/paint_schedule.js', 'utf8'));
+  f.input('canvasSize', '4.2_400_300');
+  run('updateCanvasSize()');
+  paint.buildScheduleGrid(5, 6);
+  paint.calculateScheduleDimensions();
+  paint.scheduleData[1][1] = '数学';
+  Object.assign(paint, { scheduleStartX: 90, scheduleStartY: 45, scheduleCellWidth: 36, scheduleCellHeight: 24 });
+  const layout = () => [paint.scheduleStartX, paint.scheduleStartY, paint.scheduleCellWidth, paint.scheduleCellHeight];
+  paint.saveToHistory();
+  f.input('screenOrientation', 1);
+  run('updateScreenOrientation()');
+  assert.deepEqual(layout(), [67.5, 60, 27, 32]);
+  paint.undo();
+  assert.deepEqual(layout(), [90, 45, 36, 24]);
+  paint.redo();
+  run('mirrorCanvas()');
+  f.input('screenOrientation', 0);
+  run('updateScreenOrientation()');
+  assert.deepEqual(layout(), [310, 45, 36, 24]);
+  assert.equal(paint.scheduleTransformMatrix.a, -1);
+  assert.equal(paint.scheduleData[1][1], '数学');
 });
 
 test('a partially clipped title stays reachable when the panel becomes wider', () => {

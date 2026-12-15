@@ -763,7 +763,7 @@ async function saveLiteIdleTimeout() {
 }
 let configReadToken = 0;
 let migrationExport = null;
-let imageLoadToken = 0;
+let pendingImage = null;
 let imageAdjustmentFrame = null, imageAdjustmentTimer = null, imageAdjustmentPending = false;
 
 // An operation owns the complete request/ACK sequence, across individual GATT writes.
@@ -1468,7 +1468,7 @@ async function sendImageOperation(owner) {
     return;
   }
 
-  prepareCanvasExport();
+  if (!prepareCanvasExport()) return;
 
   const ditherMode = document.getElementById('ditherMode').value;
   if (ditherMode === 'sixColor' || ditherMode === 'fourColor') {
@@ -1640,7 +1640,7 @@ function downloadDataArray() {
     return;
   }
 
-  prepareCanvasExport();
+  if (!prepareCanvasExport()) return;
   const mode = document.getElementById('ditherMode').value;
   const imageData = panelImageData();
   const processedData = processImageData(imageData, mode);
@@ -1713,8 +1713,9 @@ function updateButtonStatus(forceDisabled = false) {
   const status = forceDisabled || DeviceOperations.current ? 'disabled' : (connected ? null : 'disabled');
   const reconnect = document.getElementById('reconnectbutton');
   if (reconnect) reconnect.disabled = !bleDevice || connected || isConnecting;
+  updateImageActions(!!status);
   for (const id of ['sendcmdbutton', 'calendarmodebutton', 'clockmodebutton',
-                    'clearscreenbutton', 'restartbutton', 'sendimgbutton', 'setDriverbutton']) {
+                    'clearscreenbutton', 'restartbutton', 'setDriverbutton']) {
     const button = document.getElementById(id);
     if (button) button.disabled = !!status;
   }
@@ -2858,9 +2859,52 @@ function fillCanvas(style) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
+function canvasLoadMessage() {
+  if (pendingImage) return '正在读取图片';
+  if (paintManager?.pendingCanvasRestore) return '正在恢复画布';
+  return '';
+}
+
+function updateImageActions(deviceDisabled = !gattServer?.connected || !!DeviceOperations.current) {
+  const message = canvasLoadMessage();
+  const send = document.getElementById('sendimgbutton');
+  if (send) {
+    send.disabled = !!message || deviceDisabled;
+    send.textContent = message ? message + '…' : '发送图片';
+  }
+  for (const id of ['downloadPreviewButton', 'downloadDataArrayButton']) {
+    const button = document.getElementById(id);
+    if (button) button.disabled = !!message;
+  }
+}
+
+function finishImageLoad() {
+  if (!pendingImage) return;
+  pendingImage = null;
+  updateImageActions();
+}
+
+function resetImageFile() {
+  const imageFile = document.getElementById('imageFile');
+  if (imageFile) imageFile.value = '';
+  window.ConsoleUI?.refreshImageFileName?.();
+}
+
+function cancelImageLoad() {
+  if (!pendingImage) return;
+  finishImageLoad();
+  resetImageFile();
+}
+
 function prepareCanvasExport() {
+  const message = canvasLoadMessage();
+  if (message) {
+    showToast(message + '，请稍后再试。');
+    return false;
+  }
   flushImageAdjustments();
   if (paintManager && typeof paintManager.prepareExport === 'function') paintManager.prepareExport();
+  return true;
 }
 
 function nativeCanvasSize() {
@@ -2895,7 +2939,6 @@ function captureCanvasOrientation() {
 }
 
 function restoreCanvasOrientation(turns, preset) {
-  imageLoadToken++;
   screenQuarterTurns = [1, 2, 3].includes(turns) ? turns : 0;
   const native = nativeCanvasSize();
   const matches = canvasSizes.filter(size => size.width === native.width && size.height === native.height);
@@ -2917,7 +2960,7 @@ function updateImage() {
   const imageFile = document.getElementById('imageFile');
   if (!imageFile || !canvas || !ctx) return;
   flushImageAdjustments();
-  const token = ++imageLoadToken;
+  finishImageLoad();
   if (!imageFile.files || imageFile.files.length === 0) return;
   const file = imageFile.files[0];
   if (window.ConsoleUI && typeof window.ConsoleUI.validateImageFile === 'function') {
@@ -2925,23 +2968,22 @@ function updateImage() {
     if (validationError) {
       showToast(validationError, 4000);
       addLog(validationError);
-      imageFile.value = '';
-      if (typeof window.ConsoleUI.refreshImageFileName === 'function') window.ConsoleUI.refreshImageFileName();
+      resetImageFile();
       return;
     }
   }
-  // A cache restore that finishes while this file decodes must not replace it.
-  paintManager.workspaceRevision++;
+  // Only captureBaseImage on successful decode supersedes a pending cache restore.
   const image = new Image();
+  pendingImage = image;
+  updateImageActions();
   let imageUrl;
   const releaseImageUrl = () => {
     if (imageUrl) { URL.revokeObjectURL(imageUrl); imageUrl = null; }
   };
   const reportImageError = () => {
     releaseImageUrl();
-    if (token !== imageLoadToken) return;
-    imageFile.value = '';
-    if (window.ConsoleUI && typeof window.ConsoleUI.refreshImageFileName === 'function') window.ConsoleUI.refreshImageFileName();
+    if (pendingImage !== image) return;
+    cancelImageLoad();
     const message = '图片读取失败，请选择有效的 PNG、JPG、BMP 或 WebP 图片。';
     showToast(message, 4000);
     addLog(message);
@@ -2949,14 +2991,18 @@ function updateImage() {
   };
   image.onload = function () {
     releaseImageUrl();
-    if (token !== imageLoadToken) return;
+    if (pendingImage !== image) return;
     if (!image.width || !image.height) { reportImageError(); return; }
-    if (cropManager.isCropMode()) cropManager.exitCropMode();
-    paintManager.photo = { source: image, turns: 0, mirrored: false };
-    renderPhoto();
-    convertDithering();
-    updateOrientationBadge();
-    paintManager.refreshCanvasView();
+    try {
+      if (cropManager.isCropMode()) cropManager.exitCropMode();
+      paintManager.photo = { source: image, turns: 0, mirrored: false };
+      renderPhoto();
+      convertDithering();
+      updateOrientationBadge();
+      paintManager.refreshCanvasView();
+    } finally {
+      finishImageLoad();
+    }
   };
   image.onerror = reportImageError;
   try {
@@ -2971,16 +3017,25 @@ function updateOrientationBadge() {
   if (!canvas || !paintManager) return;
   const orientation = document.getElementById('screenOrientation');
   const fit = document.getElementById('imageFit');
-  if (orientation) orientation.value = String(screenQuarterTurns);
+  const native = nativeCanvasSize();
+  const shape = (w, h) => w === h ? '方屏' : w > h ? '横屏' : '竖屏';
+  const turned = shape(native.height, native.width);
+  const names = [shape(native.width, native.height), turned + '向右', '倒置', turned + '向左'];
+  if (orientation) {
+    const suffixes = ['', ' ↷', ' 180°', ' ↶'];
+    for (const option of orientation.options || []) {
+      option.textContent = names[option.value] + suffixes[option.value];
+    }
+    orientation.value = String(screenQuarterTurns);
+  }
   if (fit) fit.value = paintManager.imageFit;
-  const names = ['横屏', '竖屏向右', '倒置', '竖屏向左'];
   const badge = document.getElementById('orientationBadge');
   if (badge) badge.innerText = `${names[screenQuarterTurns]} · ${canvas.width} × ${canvas.height}`;
   const edit = document.getElementById('editCrop');
   if (edit) edit.hidden = paintManager.imageFit !== 'cover' || !paintManager.baseImageData || cropManager?.isCropMode();
   const hint = document.getElementById('imageLayoutHint');
   if (hint) {
-    const placement = ['按横屏原方向放置', '将屏幕顺时针转 90°，原上边朝右', '将屏幕旋转 180°', '将屏幕逆时针转 90°，原上边朝左'];
+    const placement = ['按屏幕原方向放置', '将屏幕顺时针转 90°，原上边朝右', '将屏幕旋转 180°', '将屏幕逆时针转 90°，原上边朝左'];
     const sizing = {
       contain: '等比居中，空白处可添加文字',
       cover: cropManager?.isCropMode() ? '拖动或缩放照片后点击“完成裁剪”' : '等比铺满，可用“调整裁剪”移动和缩放照片',
@@ -3008,11 +3063,23 @@ function photoPlacement(photo, fit, width, height) {
   return { x, y, w, h, aspect };
 }
 
-function renderPhoto(preview = false) {
+// Use full image bounds, including the part outside a cover crop, to move ink.
+// A crop preview may change many times before the user commits it.
+function reflowImageLayout(oldWidth = canvas.width, oldHeight = canvas.height) {
+  const { width, height } = canvas;
+  const photo = paintManager.photo;
+  const bounds = photo && photoPlacement(photo, paintManager.imageFit, width, height);
+  paintManager.resizeElements(oldWidth, oldHeight, width, height, photo?.bounds, bounds);
+  if (photo) photo.bounds = bounds;
+  renderPhoto(cropManager.isCropMode(), bounds);
+}
+
+function renderPhoto(preview = false, bounds = null) {
   const photo = paintManager.photo;
   if (!photo) return;
   const { width, height } = canvas;
-  const { x, y, w, h, aspect } = photoPlacement(photo, paintManager.imageFit, width, height);
+  const placement = bounds || photoPlacement(photo, paintManager.imageFit, width, height);
+  const { x, y, w, h, aspect } = placement;
   fillCanvas('white');
   ctx.save();
   ctx.translate(x + w / 2, y + h / 2);
@@ -3022,6 +3089,7 @@ function renderPhoto(preview = false) {
   ctx.drawImage(photo.source, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
   if (preview) return;
+  photo.bounds = placement;
   paintManager.captureBaseImage();
   // Persist only the visible region. Strip letterboxing on reload so it is
   // never counted as part of the photo on subsequent changes of orientation.
@@ -3039,7 +3107,8 @@ function ensurePhotoSource() {
     source.width = frame.width;
     source.height = frame.height;
     source.getContext('2d').putImageData(image, -frame.x, -frame.y);
-    paintManager.photo = { source, aspect: frame.aspect, turns: 0, mirrored: false };
+    const bounds = { x: frame.x, y: frame.y, w: frame.width, h: frame.height };
+    paintManager.photo = { source, aspect: frame.aspect, turns: 0, mirrored: false, bounds };
   }
 }
 
@@ -3050,7 +3119,7 @@ function updateImageFit() {
   if (cropManager.isCropMode()) cropManager.exitCropMode();
   ensurePhotoSource();
   paintManager.imageFit = fit;
-  renderPhoto();
+  reflowImageLayout();
   convertDithering();
   updateOrientationBadge();
 }
@@ -3085,9 +3154,7 @@ function updateCanvasSize(layoutChanged = true) {
     ensurePhotoSource();
     canvas.width = width;
     canvas.height = height;
-    paintManager.resizeElements(oldWidth, oldHeight, width, height);
-    paintManager.fitScheduleToCanvas?.(false);
-    renderPhoto(cropManager.isCropMode());
+    reflowImageLayout(oldWidth, oldHeight);
   }
   // A config read after reconnect must not undo the chosen panel orientation
   // or replace an in-progress crop with a resized copy of the preview.
@@ -3181,10 +3248,8 @@ function flipCanvas() {
 function clearCanvas() {
   if (confirm('清除画布内容?')) {
     flushImageAdjustments();
-    imageLoadToken++;
-    const imageFile = document.getElementById('imageFile');
-    if (imageFile) imageFile.value = '';
-    if (window.ConsoleUI && typeof window.ConsoleUI.refreshImageFileName === 'function') window.ConsoleUI.refreshImageFileName();
+    finishImageLoad();
+    resetImageFile();
     fillCanvas('white');
     paintManager.clearElements(); // Clear stored text positions and line segments
     paintManager.clearCanvasCache(); // Clear cached data from localStorage
@@ -3293,7 +3358,7 @@ function applyDither(finishCrop = false) {
     return;
   }
   if (finishCrop) cropManager.finishCrop(() => {
-    renderPhoto();
+    reflowImageLayout();
     convertDithering();
     updateOrientationBadge();
   });

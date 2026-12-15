@@ -296,6 +296,21 @@
       }
     },
 
+    resizeSchedule(oldWidth, oldHeight) {
+      if (!this.scheduleData) return;
+      const scaleX = this.canvas.width / oldWidth;
+      const scaleY = this.canvas.height / oldHeight;
+      // A rotated legacy table has its local rows along the canvas X axis.
+      const rotated = matrix(this.scheduleTransformMatrix).a === 0;
+      const rowScale = rotated ? scaleX : scaleY;
+      this.scheduleStartX *= scaleX;
+      this.scheduleStartY *= scaleY;
+      this.scheduleCellWidth *= rotated ? scaleY : scaleX;
+      this.scheduleCellHeight *= rowScale;
+      if (Number.isFinite(this.scheduleTitleHeight)) this.scheduleTitleHeight *= rowScale;
+      this.constrainScheduleToCanvas();
+    },
+
     transformSchedule(type, oldWidth, oldHeight, newWidth, newHeight) {
       if (!this.scheduleData) return;
       const current = matrix(this.scheduleTransformMatrix);

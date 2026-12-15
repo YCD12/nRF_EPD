@@ -726,7 +726,7 @@
     }
     const filename = `epd-preview-${canvas.width}x${canvas.height}.png`;
     try {
-      if (typeof global.prepareCanvasExport === 'function') global.prepareCanvasExport();
+      if (typeof global.prepareCanvasExport === 'function' && global.prepareCanvasExport() === false) return;
       if (typeof canvas.toBlob === 'function') {
         canvas.toBlob(blob => {
           if (!blob) { notify('预览导出失败，请重试。', true); return; }
