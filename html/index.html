@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261215b">
+	<link rel="stylesheet" href="css/main.css?v=20261216c">
 </head>
 
 <body class="workspace-shell">
@@ -157,6 +157,41 @@
 				<div class="flex-group system-actions">
 					<button id="clearscreenbutton" type="button" class="secondary" onclick="clearScreen()">清除屏幕</button>
 					<button id="restartbutton" type="button" class="secondary" onclick="restartDevice()" disabled>系统重启</button>
+				</div>
+				<div id="rgbLedControls" class="flex-group system-actions" role="group" aria-label="RGB 指示灯" hidden>
+					<div class="rgb-toolbar">
+						<strong>RGB 指示灯</strong>
+						<span id="rgbStatus" role="status">已关闭</span>
+						<button id="rgbOff" type="button" class="secondary danger" onclick="setRgbLed(0)">关灯</button>
+					</div>
+					<div class="rgb-palette">
+						<button type="button" class="secondary" style="--swatch:#ed4949" data-rgb-mask="1" aria-pressed="false" onclick="setRgbLed(1)">红</button>
+						<button type="button" class="secondary" style="--swatch:#ffd338" data-rgb-mask="3" aria-pressed="false" onclick="setRgbLed(3)">黄</button>
+						<button type="button" class="secondary" style="--swatch:#28bf64" data-rgb-mask="2" aria-pressed="false" onclick="setRgbLed(2)">绿</button>
+						<button type="button" class="secondary" style="--swatch:#27d5de" data-rgb-mask="6" aria-pressed="false" onclick="setRgbLed(6)">青</button>
+						<button type="button" class="secondary" style="--swatch:#4487ff" data-rgb-mask="4" aria-pressed="false" onclick="setRgbLed(4)">蓝</button>
+						<button type="button" class="secondary" style="--swatch:#ec47dc" data-rgb-mask="5" aria-pressed="false" onclick="setRgbLed(5)">品红</button>
+						<button type="button" class="secondary" style="--swatch:#ffffff" data-rgb-mask="7" aria-pressed="false" onclick="setRgbLed(7)">白</button>
+					</div>
+					<div class="flex-group system-actions">
+						<button type="button" class="secondary" data-rgb-channel="1" aria-pressed="false" onclick="toggleRgbLed(1)">红灯 P0.16</button>
+						<button type="button" class="secondary" data-rgb-channel="2" aria-pressed="false" onclick="toggleRgbLed(2)">绿灯 P0.17</button>
+						<button type="button" class="secondary" data-rgb-channel="4" aria-pressed="false" onclick="toggleRgbLed(4)">蓝灯 P0.18</button>
+					</div>
+					<div id="rgbPwmControls" class="flex-group system-actions" hidden>
+						<input type="color" id="rgbColor" aria-label="自定义灯色" value="#ff8000">
+						<label>亮度 <input type="range" id="rgbBrightness" min="0" max="100" value="50" oninput="document.getElementById('rgbPercent').textContent=this.value+'%'"></label>
+						<span id="rgbPercent">50%</span>
+						<button type="button" class="secondary" onclick="applyRgbColor(false)">应用颜色</button>
+						<button type="button" class="secondary" onclick="applyRgbColor(true)">呼吸灯</button>
+					</div>
+					<div class="flex-group system-actions">
+						<label>切换间隔 <select id="rgbInterval"><option value="250">0.25 秒</option><option value="500" selected>0.5 秒</option><option value="1000">1 秒</option><option value="2000">2 秒</option></select></label>
+						<button type="button" class="secondary" onclick="startRgbEffect('blink')">闪烁</button>
+						<button type="button" class="secondary" onclick="startRgbEffect('cycle')">七彩循环</button>
+					</div>
+					<label>自动关灯 <select id="rgbTimeout" onchange="changeRgbTimeout()"><option value="0">不定时</option><option value="10">10 秒</option><option value="30" selected>30 秒</option><option value="60">1 分钟</option><option value="300">5 分钟</option></select></label>
+					<small><span id="rgbTimerHint"></span>闪烁和循环需网页保持前台。选色停止灯效，断开蓝牙自动关灯。</small>
 				</div>
 				<div class="flex-group right debug">
 					<input type="text" id="cmdTXT" value="" aria-label="十六进制设备命令" placeholder="十六进制命令">
@@ -769,25 +804,25 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261215b"></script>
-	<script defer src="js/china_holidays.js?v=20261215b"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261215b"></script>
-	<script defer src="js/calendar_sync.js?v=20261215b"></script>
-	<script defer src="js/dithering.js?v=20261215b"></script>
-	<script defer src="js/paint.js?v=20261215b"></script>
-	<script defer src="js/paint_schedule.js?v=20261215b"></script>
-	<script defer src="js/crop.js?v=20261215b"></script>
-	<script defer src="js/rle.js?v=20261215b"></script>
-	<script defer src="js/ble_transfer.js?v=20261215b"></script>
-	<script defer src="js/calendar_annotations.js?v=20261215b"></script>
-	<script defer src="js/resource_store.js?v=20261215b"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261215b"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261215b"></script>
-	<script defer src="js/resource_builder.js?v=20261215b"></script>
-	<script defer src="js/todo_sync.js?v=20261215b"></script>
-	<script defer src="js/todo_calendar.js?v=20261215b"></script>
-	<script defer src="js/console_ui.js?v=20261215b"></script>
-	<script defer src="js/site_statistics.js?v=20261215b"></script>
+	<script defer src="js/main.js?v=20261216c"></script>
+	<script defer src="js/china_holidays.js?v=20261216c"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261216c"></script>
+	<script defer src="js/calendar_sync.js?v=20261216c"></script>
+	<script defer src="js/dithering.js?v=20261216c"></script>
+	<script defer src="js/paint.js?v=20261216c"></script>
+	<script defer src="js/paint_schedule.js?v=20261216c"></script>
+	<script defer src="js/crop.js?v=20261216c"></script>
+	<script defer src="js/rle.js?v=20261216c"></script>
+	<script defer src="js/ble_transfer.js?v=20261216c"></script>
+	<script defer src="js/calendar_annotations.js?v=20261216c"></script>
+	<script defer src="js/resource_store.js?v=20261216c"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261216c"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261216c"></script>
+	<script defer src="js/resource_builder.js?v=20261216c"></script>
+	<script defer src="js/todo_sync.js?v=20261216c"></script>
+	<script defer src="js/todo_calendar.js?v=20261216c"></script>
+	<script defer src="js/console_ui.js?v=20261216c"></script>
+	<script defer src="js/site_statistics.js?v=20261216c"></script>
 </body>
 
 </html>

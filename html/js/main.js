@@ -123,6 +123,17 @@ let lastDeviceConfig = null;
 let deviceCapabilities = 0;
 let deviceCapabilitiesKnown = false;
 let deviceModelId = null;
+let rgbLedSupported = false;
+let rgbLedMask = 0;
+let rgbPwmSupported = false;
+let rgbTimerSupported = false;
+let rgbDeadline = null;
+let rgbPacket = [0];
+let rgbUnconfirmed = false;
+let rgbProtectionCount = 0;
+let rgbEffect = null;
+let rgbOffTimer = null;
+let rgbOffRequest = null;
 let driverInitHasPinAck = null;
 let negotiatedDataLength = 0; // 20 is valid once confirmed by this connection.
 let deviceTimeStatus = null;
@@ -362,6 +373,9 @@ function applyDeviceIdentity(data) {
   deviceCapabilitiesKnown = data.byteLength >= 4;
   deviceCapabilities = deviceCapabilitiesKnown ? data.getUint16(2, true) : 0;
   deviceModelId = data.byteLength >= 5 ? data.getUint8(4) : null;
+  rgbTimerSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 4);
+  rgbPwmSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 2);
+  rgbLedSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 1);
   liteTimedTodoSupported = false;
   liteTodo16px = false;
   liteTodoCalendarFont = false;
@@ -617,6 +631,7 @@ function deviceWorkspaceAvailable(id) {
 function devicePacketSupported(packet) {
   if (!packet.length) return false;
   switch (packet[0]) {
+    case EpdCmd.SET_LED: return rgbLedSupported;
     case 0x22: return deviceModeSupported(packet[1]);
     case 0x20: return packet.length < 7 || deviceModeSupported(packet[6]);
     case 0x90: return packet.length < 13 || deviceModeSupported(packet[12]);
@@ -729,6 +744,7 @@ function applyLiteIdleTimeout(timeout) {
   if (seconds) seconds.value = String(selection || LITE_IDLE_TIMEOUT_DEFAULT);
   if (state) state.textContent = liteIdleDescription();
   updateLiteIdleControls();
+  if (rgbLedSupported) updateRgbTimerHint();
 }
 
 async function requestLiteIdleTimeout(op, payload, owner, timeoutMs) {
@@ -781,7 +797,11 @@ const DeviceOperations = {
         operation.characteristic !== epdCharacteristic) throw new Error('设备操作已取消或连接已变化');
   },
   end(operation) {
-    if (this.current === operation) { this.current = null; this.update(); }
+    if (this.current === operation) {
+      this.current = null;
+      operation.onRelease?.();
+      this.update();
+    }
   },
   update() {
     updateButtonStatus();
@@ -845,6 +865,7 @@ const EpdCmd = {
   SYS_RESET: 0x91,
   SYS_SLEEP: 0x92,
   GET_CONFIG: 0x93,
+  SET_LED: 0x94,
   CFG_ERASE: 0x99,
 };
 
@@ -1012,6 +1033,8 @@ function resetVariables() {
   deviceCapabilities = 0;
   deviceCapabilitiesKnown = false;
   deviceModelId = null;
+  rgbLedSupported = rgbPwmSupported = rgbTimerSupported = false;
+  resetRgbLed();
   deviceTimeStatus = null;
   lastDeviceConfig = null;
   legacyConfigDirty = false;
@@ -1090,9 +1113,9 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
     addLog("服务不可用，请检查蓝牙连接");
     return false;
   }
-  const confirmDisplay = !rawPacket && EpdFirmwarePolicy.isNewFirmware(appVersion) &&
-    (cmd === EpdCmd.CLEAR || cmd === EpdCmd.REFRESH);
-  if (!rawPacket && (cmd === EpdCmd.INIT || cmd === EpdCmd.SET_MODE || confirmDisplay)) serialize = true;
+  const confirmControl = !rawPacket && EpdFirmwarePolicy.isNewFirmware(appVersion) &&
+    (cmd === EpdCmd.CLEAR || cmd === EpdCmd.REFRESH || cmd === EpdCmd.SET_LED);
+  if (!rawPacket && (cmd === EpdCmd.INIT || cmd === EpdCmd.SET_MODE || confirmControl)) serialize = true;
   const characteristic = epdCharacteristic;
   const generation = connectionGeneration;
   const makePayload = value => {
@@ -1130,12 +1153,15 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
       modeWaiter = modeReply;
       payload[2] = modeReply.token;
     }
-    if (confirmDisplay) {
-      if (payload.length > 2) return false;
+    if (confirmControl) {
+      if (cmd === EpdCmd.SET_LED) {
+        const size = payload[1] <= 7 ? 2 : rgbPwmSupported && [8, 9].includes(payload[1]) ? 5 : 0;
+        if (!size || (payload.length !== size && !(rgbTimerSupported && payload.length === size + 2))) return false;
+      } else if (payload.length > 2) return false;
       displayReply = { token: (++displayToken & 255), generation, command: cmd };
       displayReply.promise = new Promise(resolve => { displayReply.resolve = resolve; });
       displayWaiter = displayReply;
-      payload = [cmd, payload.length > 1 ? payload[1] : (cmd === EpdCmd.CLEAR ? 1 : 0), displayReply.token];
+      payload = [cmd, payload.length > 1 ? payload[1] : (cmd === EpdCmd.CLEAR ? 1 : 0), displayReply.token, ...payload.slice(2)];
     }
     if (logPayload) addLog(bytes2hex(payload), '⇑');
     // Legacy firmware has no confirmed readback. Do not export a stale cache
@@ -1159,7 +1185,8 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
         await characteristic.writeValueWithoutResponse(Uint8Array.from(payload));
       if (waiter && !await withTimeout(waiter.promise, 30000, "屏幕初始化确认超时")) return false;
       if (modeReply && !await withTimeout(modeReply.promise, 45000, "模式应用确认超时")) return false;
-      if (displayReply && !await withTimeout(displayReply.promise, 90000, "屏幕刷新确认超时")) return false;
+      if (displayReply && !await withTimeout(displayReply.promise, cmd === EpdCmd.SET_LED ? 5000 : 90000,
+          cmd === EpdCmd.SET_LED ? '指示灯确认超时' : '屏幕刷新确认超时')) return false;
     } catch (e) {
       console.error(e);
       if (e.message) addLog("write: " + e.message);
@@ -1692,6 +1719,224 @@ function updateModeButtons(disabled = false) {
   }
 }
 
+function rgbLedPinsAvailable() {
+  return !lastDeviceConfig || (lastDeviceConfig[9] === 18 &&
+    ![...lastDeviceConfig.slice(0, 7), lastDeviceConfig[8], lastDeviceConfig[10]]
+      .some(pin => pin >= 16 && pin <= 18));
+}
+
+function stopRgbEffect() {
+  if (rgbEffect) clearTimeout(rgbEffect.timer);
+  rgbEffect = null;
+}
+
+function cancelRgbTimer() {
+  clearTimeout(rgbOffTimer);
+  rgbOffTimer = rgbDeadline = null;
+}
+
+function resetRgbLed() {
+  if (rgbOffRequest && (rgbOffRequest.waiting || !rgbLedSupported || !rgbLedPinsAvailable())) {
+    rgbOffRequest.resolve(false);
+    rgbOffRequest = null;
+  }
+  stopRgbEffect();
+  cancelRgbTimer();
+  rgbLedMask = 0;
+  rgbPacket = [0];
+  rgbUnconfirmed = false;
+}
+
+// Keep the selected color stable even during the dark half of a blink.
+function rgbSelection() {
+  return rgbEffect?.kind === 'blink' ? rgbEffect.on : rgbPacket;
+}
+
+function rgbMask(packet) {
+  return packet.length === 1 ? packet[0] :
+    packet.slice(1).reduce((mask, value, i) => value ? mask | (1 << i) : mask, 0);
+}
+
+function updateRgbTimerHint() {
+  const seconds = Number(document.getElementById('rgbTimeout').value);
+  const idle = liteIdleTimeout;
+  let hint = rgbTimerSupported ? '设备独立计时。' :
+    '当前固件需要网页保持前台才能定时关灯。';
+  if (idle > 0 && (!seconds || seconds >= idle))
+    hint += `蓝牙空闲约 ${idle} 秒会断开，常亮或呼吸灯可能提前熄灭。`;
+  else if (idle === null && liteIdleTimeoutSupported)
+    hint += '尚未读到空闲断开时长，灯光可能提前熄灭。';
+  document.getElementById('rgbTimerHint').textContent = hint;
+}
+
+function updateRgbLedControls(disabled) {
+  const controls = document.getElementById('rgbLedControls');
+  if (!controls) return;
+  controls.hidden = !rgbLedSupported;
+  const available = rgbLedPinsAvailable();
+  if (!available || !rgbLedSupported) resetRgbLed();
+  if (!rgbLedSupported) return;
+  document.getElementById('rgbPwmControls').hidden = !rgbPwmSupported;
+  document.getElementById('rgbTimeout').disabled = disabled || !available;
+  updateRgbTimerHint();
+  const selected = rgbSelection();
+  const mask = rgbMask(selected);
+  for (const button of document.querySelectorAll('#rgbLedControls button')) {
+    button.disabled = !available || (button.id === 'rgbOff'
+      ? !gattServer?.connected || isConnecting || !!rgbOffRequest
+      : disabled);
+    if (button.dataset.rgbChannel)
+      button.setAttribute('aria-pressed', String(!!(mask & Number(button.dataset.rgbChannel))));
+    if (button.dataset.rgbMask)
+      button.setAttribute('aria-pressed', String(selected[0] === Number(button.dataset.rgbMask)));
+  }
+  document.getElementById('rgbStatus').textContent = !available ? '引脚冲突' :
+    rgbOffRequest ? (rgbOffRequest.waiting ? '等待关灯' : '关灯中') :
+    rgbUnconfirmed ? '状态未确认' :
+    rgbEffect ? (rgbEffect.kind === 'blink' ? '闪烁中' : '七彩循环中') :
+    rgbPacket[0] === 9 ? '呼吸中' : rgbPacket[0] === 8 ? '自定义颜色' : rgbLedMask ? '常亮' : '已关闭';
+}
+
+async function sendRgbPacket(packet) {
+  if (!rgbLedSupported || !rgbLedPinsAvailable()) return false;
+  return runDeviceOperation('control', async owner => {
+    const recoverOff = !!rgbEffect || packet[0] === 0;
+    // Each frame carries only the remaining time. A suspended tab must
+    // never restart an expired effect when the browser resumes.
+    let seconds = Number(document.getElementById('rgbTimeout').value);
+    if (rgbEffect && rgbDeadline) {
+      // Some browsers pause the monotonic clock during system sleep. Wall
+      // time can shorten the deadline, but clock corrections cannot extend it.
+      seconds = rgbDeadline.remaining = Math.min(rgbDeadline.remaining,
+        Math.ceil((rgbDeadline.monotonic - performance.now()) / 1000),
+        Math.ceil((rgbDeadline.wall - Date.now()) / 1000));
+    }
+    if (seconds <= 0 && rgbEffect && rgbDeadline) {
+      stopRgbEffect();
+      packet = [0];
+    }
+    const data = rgbTimerSupported && packet[0] && seconds > 0
+      ? [...packet, seconds & 255, seconds >> 8] : packet;
+    // Older firmware can still report a low-voltage shutdown.
+    const protectionBeforeWrite = rgbProtectionCount;
+    const ok = await write(EpdCmd.SET_LED, data, true, !rgbEffect, true, owner);
+    DeviceOperations.assert(owner);
+    if (!ok) {
+      if (rgbOffRequest?.waiting) return false; // The queued OFF owns recovery.
+      // The protection event may arrive before the GATT write promise settles.
+      if (protectionBeforeWrite !== rgbProtectionCount) return false;
+      // A lost ACK can leave the last frame lit. Retry OFF once on this connection only.
+      const recovered = recoverOff && await write(EpdCmd.SET_LED, [0], true, false, true, owner);
+      DeviceOperations.assert(owner);
+      if (protectionBeforeWrite !== rgbProtectionCount) return false;
+      if (recovered) {
+        resetRgbLed();
+        if (packet[0] !== 0) setStatus('灯效中断，已关灯。');
+        return packet[0] === 0;
+      }
+      rgbUnconfirmed = true;
+      setStatus('指示灯状态未确认，请重试关灯或断开蓝牙。');
+      return false;
+    }
+    rgbUnconfirmed = false;
+    rgbPacket = packet;
+    rgbLedMask = rgbMask(packet);
+    return true;
+  });
+}
+
+async function changeRgbTimeout() {
+  updateRgbTimerHint();
+  if (rgbUnconfirmed) return;
+  scheduleRgbOff();
+  if (rgbTimerSupported && rgbLedMask) await sendRgbPacket(rgbPacket);
+}
+
+function scheduleRgbOff() {
+  cancelRgbTimer();
+  const seconds = Number(document.getElementById('rgbTimeout').value);
+  if (!seconds || (!rgbLedMask && !rgbEffect && !rgbUnconfirmed)) return;
+  rgbDeadline = { remaining: seconds, monotonic: performance.now() + seconds * 1000,
+    wall: Date.now() + seconds * 1000 };
+  rgbOffTimer = setTimeout(() => setRgbLed(0), seconds * 1000);
+}
+
+async function selectRgbPacket(packet) {
+  stopRgbEffect();
+  // An old deadline must not queue OFF while the replacement waits for its ACK.
+  cancelRgbTimer();
+  const ok = await sendRgbPacket(packet);
+  if (!rgbOffRequest && (ok || rgbUnconfirmed)) scheduleRgbOff();
+  return ok;
+}
+
+function setRgbLed(mask) {
+  if (mask) return selectRgbPacket([mask]);
+  if (rgbOffRequest) return rgbOffRequest.promise;
+  if (!rgbLedSupported || !rgbLedPinsAvailable() || !gattServer?.connected || isConnecting) return false;
+  stopRgbEffect();
+  cancelRgbTimer();
+  // Stop generating frames immediately. Keep the in-flight ACK slot intact,
+  // then take the next operation on this connection, even during an upload.
+  const owner = DeviceOperations.current;
+  const request = rgbOffRequest = { waiting: !!owner };
+  request.promise = new Promise(resolve => { request.resolve = resolve; });
+  async function sendOff() {
+    if (rgbOffRequest !== request) return;
+    request.waiting = false;
+    const ok = await sendRgbPacket([0]);
+    if (rgbOffRequest === request) {
+      rgbOffRequest = null;
+      updateButtonStatus();
+    }
+    request.resolve(ok);
+  }
+  if (owner) {
+    owner.onRelease = sendOff;
+    updateRgbLedControls(true);
+  } else sendOff();
+  return request.promise;
+}
+
+function toggleRgbLed(channel) {
+  if ([1, 2, 4].includes(channel)) return setRgbLed(rgbMask(rgbSelection()) ^ channel);
+}
+
+function applyRgbColor(breathe) {
+  if (!rgbPwmSupported) return;
+  const hex = document.getElementById('rgbColor').value;
+  const brightness = Number(document.getElementById('rgbBrightness').value);
+  const rgb = [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * brightness / 100));
+  return rgb.some(Boolean) ? selectRgbPacket([breathe ? 9 : 8, ...rgb]) : setRgbLed(0);
+}
+
+function startRgbEffect(kind) {
+  const selected = rgbSelection();
+  const on = selected[0] ? selected : [7];
+  const frames = kind === 'blink' ? [on[0] === 9 ? [8, ...on.slice(1)] : on, [0]] :
+    [[1], [3], [2], [6], [4], [5], [7]];
+  stopRgbEffect();
+  const effect = rgbEffect = { kind, on: frames[0], timer: null };
+  let index = 0;
+  // Schedule after ACK so slow links and image transfers cannot build a backlog.
+  async function tick() {
+    if (effect !== rgbEffect) return;
+    if (!DeviceOperations.current) {
+      const ok = await sendRgbPacket(frames[index]);
+      if (effect !== rgbEffect) return;
+      if (!ok) {
+        stopRgbEffect();
+        updateButtonStatus();
+        return;
+      }
+      index = (index + 1) % frames.length;
+    }
+    effect.timer = setTimeout(tick, Number(document.getElementById('rgbInterval').value));
+  }
+  scheduleRgbOff();
+  return tick();
+}
+
 function updateButtonStatus(forceDisabled = false) {
   const connected = !!(gattServer != null && gattServer.connected);
   window.CalendarSync?.updateConnection({ connected, ready: connected && !isConnecting,
@@ -1711,6 +1956,7 @@ function updateButtonStatus(forceDisabled = false) {
       ? value => runDeviceOperation('holiday', owner => uploadHolidayTableValue(value, owner)) : null,
   });
   const status = forceDisabled || DeviceOperations.current ? 'disabled' : (connected ? null : 'disabled');
+  updateRgbLedControls(!!status || isConnecting);
   const reconnect = document.getElementById('reconnectbutton');
   if (reconnect) reconnect.disabled = !bleDevice || connected || isConnecting;
   updateImageActions(!!status);
@@ -2274,6 +2520,13 @@ async function reConnect() {
 
 function handleNotify(value) {
   const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (data.length === 2 && data[0] === 0xAE && data[1] === EpdCmd.SET_LED && rgbLedSupported) {
+    ++rgbProtectionCount;
+    resetRgbLed();
+    updateButtonStatus();
+    setStatus('电压过低或测量失败，设备已保护关灯。');
+    return;
+  }
   if (data[0] === 0xad) {
     if (data.length >= 5 && broadcastWaiter && data[2] === broadcastWaiter.record &&
         broadcastWaiter.generation === connectionGeneration && broadcastWaiter.token === data[3] &&
@@ -2326,7 +2579,8 @@ function handleNotify(value) {
   if (data.length === 4 && data[0] === 0xAB) {
     if (displayWaiter && displayWaiter.generation === connectionGeneration &&
         displayWaiter.token === data[1] && displayWaiter.command === data[3]) {
-      if (data[2] !== 0) addLog(`设备刷新失败（状态 ${data[2]}），请检查屏幕或稍后重试`);
+      if (data[2] !== 0 && data[3] !== EpdCmd.SET_LED)
+        addLog(`设备刷新失败（状态 ${data[2]}），请检查屏幕或稍后重试`);
       displayWaiter.resolve(data[2] === 0);
     }
     return;

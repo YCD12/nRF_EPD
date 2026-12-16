@@ -80,12 +80,14 @@
 /* ------------------------------------------------------------------------- */
 #define EPD_FW_PROTO_GEN 1U
 
-/* 版本特征 0x0003：[APP_VERSION, PROTO_GEN, CAP_LO, CAP_HI]；黑白 4.2 版末尾追加型号 ID。 */
+/* 版本特征 0x0003：前四字节兼容旧版，之后是型号 ID 和扩展能力。 */
+#define EPD_VERSION_CHAR_LEN 6U
+#define EPD_CAP_EXT_RGB_LED (1U << 0)
+#define EPD_CAP_EXT_RGB_PWM (1U << 1)
+#define EPD_CAP_EXT_RGB_TIMER (1U << 2)
 #if defined(EPD_PROFILE_SSD1619_420_BW)
-#define EPD_VERSION_CHAR_LEN 5U
 #define EPD_FEATURE_MONO_PANEL 1
 #else
-#define EPD_VERSION_CHAR_LEN 4U
 #define EPD_FEATURE_MONO_PANEL 0
 #endif
 

@@ -66,16 +66,13 @@ void EPD_RequestBusyAbort(void);    // 传图打断时钟刷新等待
 void EPD_ClearBusyAbort(void);      // 开始新一轮刷新前清除
 bool EPD_BusyAbortRequested(void);  // WaitBusy 是否应提前退出
 
-// LED：低电平有效（LOW=亮，HIGH=灭）
-/**
- * LED 行为：
- * - 屏幕刷新/唤醒：保持熄灭
- * - BLE 连接/断开：闪一次
- * - 低电量保持（<=2.80 V）：每 30 s 闪一次
- */
+// 共阳极 LED：低电平点亮。手动控制期间暂停自动闪灯。
 void EPD_LED_ON(void);
 void EPD_LED_OFF(void);
-void EPD_LED_BLINK(void);  // BLE 连接/断开、低电量保持时闪一次
+void EPD_LED_BLINK(void);  // Full 连接、低电量警示
+bool EPD_LED_Set(const epd_config_t *cfg, uint8_t mode, const uint8_t *rgb, uint16_t seconds);
+void EPD_LED_Process(void);
+void EPD_LED_ReleaseRGB(void);
 
 // VDD 电压（毫伏）
 /**

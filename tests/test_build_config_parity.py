@@ -308,6 +308,26 @@ class BuildConfigParity(unittest.TestCase):
         for name in forced:
             self.assertEqual(len(re.findall(rf'^\s*IRQ\s+{name}\b', startup, re.M)), 1)
 
+    def test_direct_main_entry_has_bss_clear_and_no_constructors(self):
+        self.assertIn('ASMFLAGS += -D__STARTUP_CLEAR_BSS -D__START=main', self.makefile)
+        self.assertIn('LDFLAGS += -nostartfiles', self.makefile)
+        script = (ROOT / 'SDK/17.1.0_ddde560/gcc_nrf52.ld').read_text(encoding='utf-8')
+        for section in ('preinit', 'init', 'fini'):
+            self.assertIn(f'__{section}_array_start == __{section}_array_end', script)
+        startup = STARTUP.read_text(encoding='utf-8')
+        start = startup.split('Reset_Handler:', 1)[1]
+        self.assertLess(start.index('__STARTUP_CLEAR_BSS'), start.index('bl SystemInit'))
+        self.assertLess(start.index('bl SystemInit'), start.index('bl __START'))
+
+    def test_compact_vector_table_keeps_the_entire_nrf52811_irq_bank(self):
+        self.assertIn('ASMFLAGS += -DEPD_COMPACT_VECTOR_TABLE', self.makefile)
+        startup = STARTUP.read_text(encoding='utf-8')
+        vectors, padding = startup.split('__isr_vector:\n', 1)[1].split('#ifndef EPD_COMPACT_VECTOR_TABLE\n', 1)
+        entries = re.findall(r'^\s*\.long\s+(\w+)', vectors, re.M)
+        self.assertEqual(len(entries), 16 + 32)
+        self.assertEqual(entries[16 + 29:], ['PDM_IRQHandler', '0', '0'])
+        self.assertRegex(padding.split('#endif', 1)[0], r'\.rept 80\s+\.long\s+0\s+\.endr')
+
     def test_direct_wakeup_gpio_replaces_nrfx_gpiote_driver(self):
         self.assertNotIn('nrfx_gpiote.c', self.makefile)
         self.assertNotIn('nrf_drv_gpiote', self.main_c)

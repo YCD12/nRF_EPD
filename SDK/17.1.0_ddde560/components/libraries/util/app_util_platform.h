@@ -181,10 +181,16 @@ void app_util_critical_region_exit (uint8_t nested);
  *       in the same scope.
  */
 #ifdef SOFTDEVICE_PRESENT
+#ifdef EPD_COMPACT_CRITICAL_REGION
+/* Keep the nesting token in a register across short critical regions. */
+uint8_t epd_critical_region_enter(void);
+#define CRITICAL_REGION_ENTER() { uint8_t __CR_NESTED = epd_critical_region_enter();
+#else
 #define CRITICAL_REGION_ENTER()                                                             \
     {                                                                                       \
         uint8_t __CR_NESTED = 0;                                                            \
         app_util_critical_region_enter(&__CR_NESTED);
+#endif
 #else
 #define CRITICAL_REGION_ENTER() app_util_critical_region_enter(NULL)
 #endif

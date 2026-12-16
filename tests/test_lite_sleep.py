@@ -65,6 +65,7 @@ static const panel_t panel={&drv};
 static void EPD_ClearBusyAbort(void) {}
 static void EPD_GPIO_Uninit(void) { assert(refs); --refs; ++releases; }
 #define EPD_LED_OFF() (++leds)
+#define EPD_LED_ReleaseRGB() ((void)0)
 static void nrf_gpio_cfg_sense_input(unsigned pin,unsigned pull,unsigned level) {
     assert(pin==16 && pull==0 && level==1); ++wakes;
 }

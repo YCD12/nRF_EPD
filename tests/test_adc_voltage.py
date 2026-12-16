@@ -10,7 +10,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "EPD/hal/EPD_driver.c").read_text(encoding="utf-8")
-start = source.index("static bool epd_adc_wait(")
+start = source.index("static bool epd_wait_event(volatile uint32_t *event) {")
 end = source.index("\n}\n", source.index("uint16_t EPD_ReadVoltage(void)")) + 3
 routine = source[start:end].replace("(uint32_t)&value", "(uintptr_t)&value")
 constants = sorted(set(re.findall(r"\bSAADC_\w+", routine)))

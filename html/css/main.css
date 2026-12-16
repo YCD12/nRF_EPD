@@ -127,6 +127,16 @@ body.debug-mode .debug { display: flex !important; }
 .mode-actions button { width: 100%; min-height: 48px; white-space: nowrap; }
 .system-actions { width: 100%; }
 .system-actions button { flex: 1; min-height: 40px; }
+#rgbLedControls { border-top: 1px solid var(--border-color); padding-top: 12px; }
+#rgbLedControls .rgb-toolbar { width: 100%; display: grid; grid-template-columns: auto 1fr 96px; gap: 8px; align-items: center; }
+#rgbLedControls #rgbOff { min-height: 48px; font-weight: 600; border-color: var(--error-color); touch-action: manipulation; }
+#rgbLedControls button { white-space: nowrap; padding-inline: 8px; }
+#rgbLedControls small, #rgbStatus { color: var(--muted-color); }
+#rgbLedControls .rgb-palette { width: 100%; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+#rgbLedControls [data-rgb-mask] { flex-direction: column; gap: 2px; padding: 6px 2px; }
+#rgbLedControls [data-rgb-mask]::before { content: ""; display: block; width: 16px; height: 16px; margin: 0 auto 3px; background: var(--swatch); border-radius: 50%; border: 1px solid #0002; }
+#rgbLedControls input[type="range"] { width: 90px; vertical-align: middle; }
+#rgbLedControls button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor; }
 .connection-badge, .device-badge, #orientationBadge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--surface-soft); color: var(--muted-color); font-size: 12px; font-weight: 500; }
 .connection-badge { border-radius: 999px; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }

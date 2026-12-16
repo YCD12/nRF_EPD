@@ -11,6 +11,11 @@
 /* P0.12–15 belong to the onboard Flash, including when parked on Lite. */
 #define EPD_BOARD_RESERVED_PINS (0xFUL << 12)
 
+/* The common-anode RGB outputs occupy consecutive P0 pins. */
+#define EPD_BOARD_RGB_FIRST_PIN 16U
+#define EPD_BOARD_RGB_BLUE_PIN  18U
+#define EPD_BOARD_RGB_CHANNELS 7U
+
 // EPD 配置
 typedef struct {
     uint8_t mosi_pin;             // SPI MOSI

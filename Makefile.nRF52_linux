@@ -285,6 +285,7 @@ CFLAGS += -DCONFIG_GPIO_AS_PINRESET
 # Add -DDEVELOP_IN_NRF52840 back only when running this image on an nRF52840 DK.
 CFLAGS += -DFLOAT_ABI_SOFT
 CFLAGS += -DNRF52811_XXAA
+CFLAGS += -DEPD_COMPACT_CRITICAL_REGION
 CFLAGS += -DNRFX_COREDEP_DELAY_US_LOOP_CYCLES=3
 CFLAGS += -DNRF_DFU_SVCI_ENABLED
 CFLAGS += -DNRF_DFU_TRANSPORT_BLE=1
@@ -343,6 +344,13 @@ ASMFLAGS += -DSOFTDEVICE_PRESENT
 # The application supplies these handlers in C. Leave them undefined in the
 # startup object so GCC's LTO linker plugin has to resolve the strong symbols.
 ASMFLAGS += -DEPD_REQUIRE_APP_IRQ_HANDLERS
+ASMFLAGS += -DEPD_COMPACT_VECTOR_TABLE
+ifneq ($(DEBUG_LAYOUT),1)
+# Pure C app: the Nordic reset handler copies .data, clears .bss, calls
+# SystemInit and enters the non-returning main directly.
+ASMFLAGS += -D__STARTUP_CLEAR_BSS -D__START=main
+LDFLAGS += -nostartfiles
+endif
 
 LDFLAGS += $(OPT)
 LDFLAGS += -mthumb -mabi=aapcs -L$(SDK_ROOT)/modules/nrfx/mdk -T$(LINKER_SCRIPT)

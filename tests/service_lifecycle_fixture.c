@@ -151,6 +151,7 @@ static void EPD_GPIO_Uninit(void) { assert(refs); refs--; }
 bool resource_protocol_entered(void) { return false; }
 bool resource_transfer_running(void) { return false; }
 #define EPD_LED_BLINK() ((void)0)
+#define EPD_LED_ReleaseRGB() ((void)0)
 static void EPD_ClearBusyAbort(void) { busy_abort = false; }
 static void EPD_RequestBusyAbort(void) { busy_abort = true; }
 /* service 层经此访问器读写面板 BUSY 错误，语义与生产 HAL 一致（可清）。

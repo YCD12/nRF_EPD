@@ -186,7 +186,7 @@ class ApplicationBuildTests(unittest.TestCase):
 
     def test_parameter_changes_recompile_and_restore_production_payload(self):
         try:
-            output = self.run_make('GFX_FIXED_FONT_DIRECTION_0=0')
+            output = self.run_make('GUI_FIXED_PANEL_WIDTH=400', 'GUI_FIXED_PANEL_HEIGHT=300')
             self.assertGreater(output.count('Compiling file:'), 60)
             self.assertIn('Linking target:', output)
             self.assertNotEqual(self.prefix.with_suffix('.bin').read_bytes(), self.payload)

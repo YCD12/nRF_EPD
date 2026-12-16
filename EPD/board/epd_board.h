@@ -10,6 +10,7 @@
 #define EPD_BOARD_H
 
 #include "epd_panel.h"
+#include "EPD_config.h"
 
 #if defined(EPD_PROFILE_SSD1619_420_BW)
 #define EPD_BOARD_DEFAULT_MODEL EPD_SSD1619_420_BW
@@ -24,7 +25,7 @@
 #define EPD_BOARD_DEFAULT_CONFIG                                         \
     {                                                                    \
         0x14, 0x13, 0x06, 0x05, 0x04, 0x03, 0x02,                        \
-        EPD_BOARD_DEFAULT_MODEL, 0xFF, 0x12, 0x07,                        \
+        EPD_BOARD_DEFAULT_MODEL, 0xFF, EPD_BOARD_RGB_BLUE_PIN, 0x07,      \
         0x00, 0x00, 0x00                                                 \
     }
 

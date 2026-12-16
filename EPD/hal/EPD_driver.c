@@ -77,6 +77,113 @@ void pinMode(uint32_t pin, uint32_t mode) {
 
 // GPIO相关函数
 static uint16_t m_driver_refs = 0;  // 驱动引用计数(用于支持多次初始化/反初始化)
+static bool m_rgb_manual;
+static struct {
+    uint32_t started;
+    uint16_t seconds;
+} m_light;
+
+static bool epd_wait_event(volatile uint32_t *event);
+
+/* Main only. Stop automatic restarts before STOP, then let EasyDMA finish
+ * before reusing the sequence or releasing GPIO. Force disable on timeout. */
+static void epd_rgb_stop_pwm(void)
+{
+    if (!NRF_PWM0->ENABLE) return;
+    NRF_PWM0->SHORTS = 0;
+    NRF_PWM0->TASKS_STOP = 1;
+    (void)epd_wait_event(&NRF_PWM0->EVENTS_STOPPED);
+    NRF_PWM0->ENABLE = 0;
+}
+
+static bool epd_rgb_pins_available(const epd_config_t *cfg)
+{
+    if (cfg->led_pin != EPD_BOARD_RGB_BLUE_PIN) return false;
+    const uint8_t *pins = (const uint8_t *)cfg;
+    for (unsigned i = 0; i <= offsetof(epd_config_t, en_pin); ++i) {
+        if (i == offsetof(epd_config_t, model_id) || i == offsetof(epd_config_t, led_pin)) continue;
+        if (pins[i] - EPD_BOARD_RGB_FIRST_PIN <= EPD_BOARD_RGB_BLUE_PIN - EPD_BOARD_RGB_FIRST_PIN)
+            return false;
+    }
+    return true;
+}
+
+static bool EPD_LED_SetRGB(const epd_config_t *cfg, uint8_t channels)
+{
+    if (channels > EPD_BOARD_RGB_CHANNELS || !epd_rgb_pins_available(cfg)) return false;
+    epd_rgb_stop_pwm();
+    NRF_P0->OUTSET = (EPD_BOARD_RGB_CHANNELS ^ channels) << EPD_BOARD_RGB_FIRST_PIN;
+    NRF_P0->OUTCLR = (uint32_t)channels << EPD_BOARD_RGB_FIRST_PIN;
+    if (!m_rgb_manual) {
+        for (unsigned pin = EPD_BOARD_RGB_FIRST_PIN; pin <= EPD_BOARD_RGB_BLUE_PIN; ++pin)
+            nrf_gpio_cfg_output(pin);
+        m_rgb_manual = true;
+    }
+    return true;
+}
+
+static bool EPD_LED_SetPWM(const epd_config_t *cfg, const uint8_t *rgb, bool breathe)
+{
+    /* EasyDMA reads four halfwords per step. Rising edge = active low. */
+    static volatile uint16_t steps[64][4];
+    if (!EPD_LED_SetRGB(cfg, 0)) return false;
+    unsigned count = breathe ? 64 : 1;
+    for (unsigned c = 0; c < 3; ++c) {
+        NRF_PWM0->PSEL.OUT[c] = EPD_BOARD_RGB_FIRST_PIN + c;
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned level = i <= 32 ? 32 - i : i - 32;
+            steps[i][c] = (rgb[c] * level * level) >> 10;
+        }
+    }
+    NRF_PWM0->PRESCALER = PWM_PRESCALER_PRESCALER_DIV_16;
+    NRF_PWM0->COUNTERTOP = 255;
+    NRF_PWM0->DECODER = PWM_DECODER_LOAD_Individual;
+    /* One pass through SEQ1, repeating every ~3 s in breathing mode. */
+    NRF_PWM0->SEQ[1].PTR = (uintptr_t)steps;
+    NRF_PWM0->SEQ[1].CNT = count * 4;
+    NRF_PWM0->SEQ[1].REFRESH = 183;
+    NRF_PWM0->LOOP = 1;
+    NRF_PWM0->SHORTS = PWM_SHORTS_LOOPSDONE_SEQSTART1_Msk;
+    NRF_PWM0->ENABLE = 1;
+    NRF_PWM0->EVENTS_STOPPED = 0;
+    NRF_PWM0->TASKS_SEQSTART[1] = 1;
+    return true;
+}
+
+void EPD_LED_ReleaseRGB(void)
+{
+    m_light.seconds = 0;
+    if (!m_rgb_manual) return;
+    epd_rgb_stop_pwm();
+    NRF_P0->OUTSET = EPD_BOARD_RGB_CHANNELS << EPD_BOARD_RGB_FIRST_PIN;
+    for (unsigned pin = EPD_BOARD_RGB_FIRST_PIN; pin <= EPD_BOARD_RGB_BLUE_PIN; ++pin)
+        nrf_gpio_cfg_default(pin);
+    m_rgb_manual = false;
+}
+
+bool EPD_LED_Set(const epd_config_t *cfg, uint8_t mode, const uint8_t *rgb, uint16_t seconds)
+{
+    if (mode > 9U) return false;
+    if (mode >= 8U && !(rgb[0] | rgb[1] | rgb[2])) mode = 0;
+    /* Explicit OFF, including the web timer fallback, must not reclaim
+     * GPIO after a device timeout or suppress later battery alerts. */
+    if (!mode) {
+        if (!epd_rgb_pins_available(cfg)) return false;
+        EPD_LED_ReleaseRGB();
+        return true;
+    }
+    bool ok = mode < 8U ? EPD_LED_SetRGB(cfg, mode) : EPD_LED_SetPWM(cfg, rgb, mode == 9U);
+    if (!ok) return false;
+    m_light.seconds = seconds;
+    if (m_light.seconds) m_light.started = app_uptime_seconds();
+    return true;
+}
+
+void EPD_LED_Process(void)
+{
+    if (m_light.seconds && app_uptime_seconds() - m_light.started >= m_light.seconds)
+        EPD_LED_ReleaseRGB();
+}
 
 /**
  * 加载EPD的GPIO配置
@@ -87,6 +194,7 @@ static uint16_t m_driver_refs = 0;  // 驱动引用计数(用于支持多次初�
  */
 void EPD_GPIO_Load(epd_config_t* cfg) {
     if (cfg == NULL) return;
+    if (m_rgb_manual && !epd_rgb_pins_available(cfg)) EPD_LED_ReleaseRGB();
     if (s_panel_pins[PANEL_EN] != cfg->en_pin) pinMode(s_panel_pins[PANEL_EN], DEFAULT);
 
     memcpy(s_panel_pins, cfg, offsetof(epd_config_t, model_id));
@@ -138,7 +246,7 @@ void EPD_GPIO_Init(void) {
     digitalWrite(s_panel_pins[PANEL_RST], HIGH);  // RST引脚设为高电平(未复位)
 
     // 配置LED引脚(如果存在)
-    if (s_panel_pins[PANEL_LED] != 0xFF) {
+    if (!m_rgb_manual && s_panel_pins[PANEL_LED] != 0xFF) {
         // 在配置为输出前先设为高电平(LED熄灭),防止短暂闪烁
         nrf_gpio_pin_set(s_panel_pins[PANEL_LED]);
         nrf_gpio_cfg_output(s_panel_pins[PANEL_LED]);
@@ -175,6 +283,7 @@ void EPD_GPIO_Uninit(void) {
 
     // 恢复信号引脚为默认状态(断开连接)，保持 EN 低电平关断电源
     for (unsigned i = PANEL_MOSI; i < PANEL_EN; ++i) {
+        if (i == PANEL_LED && m_rgb_manual) continue;
         pinMode(s_panel_pins[i], DEFAULT);
     }
     if (s_panel_pins[PANEL_EN] != 0xFFU) pinMode(s_panel_pins[PANEL_EN], OUTPUT);
@@ -444,8 +553,7 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
  * LED控制(低电平有效: LOW=点亮, HIGH=熄灭)
  *
  * LED行为说明:
- * 屏幕刷新、低电量和唤醒期间LED保持熄灭
- * BLE连接/断开: LED闪烁一次
+ * 手动控制期间保留灯色并暂停自动提示。断连或睡眠时释放三路 GPIO。
  */
 
 /**
@@ -454,7 +562,7 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
  * 保留给显式/手动LED控制使用。正常刷新路径保持LED熄灭。
  */
 void EPD_LED_ON(void) {
-    if (s_panel_pins[PANEL_LED] != 0xFF) digitalWrite(s_panel_pins[PANEL_LED], LOW);  // LOW=点亮 - LOW=ON
+    if (!m_rgb_manual && s_panel_pins[PANEL_LED] != 0xFF) digitalWrite(s_panel_pins[PANEL_LED], LOW);
 }
 
 /**
@@ -463,18 +571,18 @@ void EPD_LED_ON(void) {
  * 刷新路径防御性调用此函数以保持LED熄灭。
  */
 void EPD_LED_OFF(void) {
-    if (s_panel_pins[PANEL_LED] != 0xFF) digitalWrite(s_panel_pins[PANEL_LED], HIGH);  // HIGH=熄灭 - HIGH=OFF
+    if (!m_rgb_manual && s_panel_pins[PANEL_LED] != 0xFF) digitalWrite(s_panel_pins[PANEL_LED], HIGH);
 }
 
 /**
  * LED闪烁一次
  *
- * 用于BLE连接/断开，以及低电量保持时每 30 秒闪一次。
+ * 用于 Full 连接提示，以及低电量保持时每 30 秒闪一次。
  *
  * 闪烁时序: 点亮100ms -> 熄灭100ms -> 恢复默认状态
  */
 void EPD_LED_BLINK(void) {
-    if (s_panel_pins[PANEL_LED] != 0xFF) {
+    if (!m_rgb_manual && s_panel_pins[PANEL_LED] != 0xFF) {
         pinMode(s_panel_pins[PANEL_LED], OUTPUT);  // 配置为输出
         digitalWrite(s_panel_pins[PANEL_LED], LOW);  // 点亮
         delay(100);
@@ -503,7 +611,7 @@ void EPD_LED_BLINK(void) {
  */
 /* Also used before app_timer is initialized at boot. Bound the wait with a
  * microsecond delay rather than depending on an RTC that may not be running. */
-static bool epd_adc_wait(volatile uint32_t *event) {
+static bool epd_wait_event(volatile uint32_t *event) {
     for (uint32_t remaining = 5000U; remaining != 0U; --remaining) {
         if (*event) return true;
         nrf_delay_us(1);
@@ -537,12 +645,12 @@ uint16_t EPD_ReadVoltage(void) {
     NRF_SAADC->EVENTS_END = 0U;
     NRF_SAADC->EVENTS_STOPPED = 0U;
     NRF_SAADC->TASKS_START = 0x01UL;  // 启动ADC
-    if (epd_adc_wait(&NRF_SAADC->EVENTS_STARTED)) {
+    if (epd_wait_event(&NRF_SAADC->EVENTS_STARTED)) {
         NRF_SAADC->TASKS_SAMPLE = 0x01UL;  // 开始采样
-        sampled = epd_adc_wait(&NRF_SAADC->EVENTS_END);
+        sampled = epd_wait_event(&NRF_SAADC->EVENTS_END);
     }
     NRF_SAADC->TASKS_STOP = 0x01UL;  // 停止ADC
-    bool stopped = epd_adc_wait(&NRF_SAADC->EVENTS_STOPPED);
+    bool stopped = epd_wait_event(&NRF_SAADC->EVENTS_STOPPED);
     NRF_SAADC->ENABLE = (SAADC_ENABLE_ENABLE_Disabled << SAADC_ENABLE_ENABLE_Pos);  // 禁用SAADC
     NRF_SAADC->EVENTS_STARTED = 0U;
     NRF_SAADC->EVENTS_END = 0U;

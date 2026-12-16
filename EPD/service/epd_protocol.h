@@ -20,6 +20,7 @@ enum EPD_CMDS {
     EPD_CMD_SYS_RESET = 0x91,
     EPD_CMD_SYS_SLEEP = 0x92,
     EPD_CMD_GET_CONFIG = 0x93,
+    EPD_CMD_SET_LED = 0x94,       /* mode, token, [RGB for mode 8/9], [timeout seconds LE16] */
     EPD_CMD_CFG_ERASE = 0x99,
 };
 
@@ -31,7 +32,7 @@ enum EPD_CMDS {
 #define EPD_RSP_RECORD_COMMIT   0xA8U /* partition, result, reserved, revision, data CRC */
 #define EPD_RSP_CONFIG          0xA9U /* token, result, epd_config_t (14 bytes) */
 #define EPD_RSP_MODE            0xAAU /* token, result (RS_*), requested mode */
-#define EPD_RSP_DISPLAY         0xABU /* token, result (RS_*), CLEAR/REFRESH command */
+#define EPD_RSP_DISPLAY         0xABU /* token, result (RS_*), CLEAR/REFRESH/SET_LED command */
 #define EPD_INIT_PINS_MIN       7U
 #define EPD_INIT_PINS_MAX       8U
 #define EPD_INIT_ATOMIC_PINS    1U  /* Sixth byte of an extended INIT reply. */

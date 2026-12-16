@@ -10,14 +10,14 @@ function fixture() {
   const elements = new Map(), logs = [], writes = [];
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
-      value: id === 'epddriver' ? '07' : 20, style: {}, childNodes: [],
+      value: id === 'epddriver' ? '07' : id === 'rgbTimeout' ? 0 : 20, style: {}, childNodes: [],
       classList: {toggle() {}, remove() {}},
     });
     return elements.get(id);
   };
   const context = vm.createContext({
     console, Uint8Array, DataView, TextEncoder, TextDecoder, URL, URLSearchParams,
-    setTimeout, clearTimeout, Date, Promise, window: {},
+    setTimeout, clearTimeout, Date, performance, Promise, window: {},
     document: {readyState:'test', getElementById:element, querySelectorAll:()=>[], addEventListener() {}},
     record: message => logs.push(message), capture: packet => writes.push(Array.from(packet)),
   });
@@ -31,6 +31,265 @@ function fixture() {
   };
   return {run, context, element, logs, writes, identity};
 }
+
+test('RGB switches require advertised support and commit only the acknowledged mask', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 0x1b, 0x7f, 4]);
+  assert.equal(f.element('rgbLedControls').hidden, true);
+  assert.equal(f.run('devicePacketSupported([0x94, 1, 1])'), false);
+  f.identity([0x21, 1, 0x1b, 0x7f, 4, 1]);
+  assert.equal(f.element('rgbLedControls').hidden, false);
+  assert.equal(f.run('deviceIsLite420BW()'), true);
+  f.run(`let ledResult = 0;
+    epdCharacteristic.writeValueWithResponse = async data => {
+      capture(data);
+      handleNotify(new DataView(Uint8Array.of(0xAB, data[2], ledResult, data[0]).buffer));
+    };`);
+  assert.equal(await f.run('toggleRgbLed(1)'), true);
+  assert.equal(await f.run('toggleRgbLed(4)'), true);
+  f.run('ledResult = 2');
+  assert.equal(await f.run('toggleRgbLed(2)'), false);
+  assert.deepEqual(f.writes.map(data => data.slice(0, 2)), [[0x94, 1], [0x94, 5], [0x94, 7]]);
+  assert.equal(f.run('rgbLedMask'), 5);
+  f.run('disconnect()');
+  assert.equal(f.run('rgbLedMask'), 0);
+  assert.equal(f.element('rgbLedControls').hidden, true);
+});
+
+test('PWM uses negotiated commands, preserves the ACK token and turns off at zero brightness', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 1]);
+  assert.equal(f.element('rgbPwmControls').hidden, true);
+  await f.run('applyRgbColor(false)');
+  assert.equal(f.writes.length, 0);
+  f.identity([0x21, 1, 3, 0x7e, 255, 3]);
+  assert.equal(f.element('rgbPwmControls').hidden, false);
+  f.run(`epdCharacteristic.writeValueWithResponse = async data => {
+    capture(data);
+    handleNotify(new DataView(Uint8Array.of(0xAB, data[2], 0, data[0]).buffer));
+  }`);
+  f.element('rgbColor').value = '#ff8000';
+  f.element('rgbBrightness').value = 50;
+  assert.equal(await f.run('applyRgbColor(false)'), true);
+  assert.equal(await f.run('applyRgbColor(true)'), true);
+  assert.equal(f.run('rgbLedMask'), 3);
+  f.element('rgbBrightness').value = 0;
+  await f.run('applyRgbColor(true)');
+  assert.deepEqual(f.writes, [[148, 8, 1, 128, 64, 0], [148, 9, 2, 128, 64, 0], [148, 0, 3]]);
+});
+
+test('RGB timers pause for transfers, stop on manual selection, timeout or disconnect', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 1]);
+  f.run(`setTimeout = (fn, ms) => ({fn, ms}); clearTimeout = t => {if(t) t.cancelled = true};
+    epdCharacteristic.writeValueWithResponse = async data => {
+      capture(data);
+      handleNotify(new DataView(Uint8Array.of(0xAB, data[2], 0, data[0]).buffer));
+    }`);
+  f.element('rgbTimeout').value = 10;
+  await f.run("startRgbEffect('cycle')");
+  await f.run("const busy = DeviceOperations.begin('image'); rgbEffect.timer.fn()");
+  assert.equal(f.writes.length, 1);
+  f.run('DeviceOperations.end(busy)');
+  for (let i = 0; i < 6; ++i) await f.run('rgbEffect.timer.fn()');
+  assert.deepEqual(f.writes.map(d => d[1]), [1,3,2,6,4,5,7]);
+  await f.run('setRgbLed(6)');
+  assert.equal(f.run('rgbEffect'), null);
+  await f.run("startRgbEffect('blink')");
+  await f.run('rgbEffect.timer.fn()');
+  await f.run('rgbEffect.timer.fn()');
+  assert.deepEqual(f.writes.slice(-3).map(d => d[1]), [6,0,6]);
+  assert.equal(f.run('rgbOffTimer.ms'), 10000);
+  await f.run('rgbOffTimer.fn()');
+  assert.equal(f.writes.at(-1)[1], 0);
+  assert.equal(f.run('rgbEffect'), null);
+  await f.run("startRgbEffect('cycle')");
+  f.run('const pending = [rgbEffect.timer, rgbOffTimer]; disconnect()');
+  assert.equal(f.run('pending.every(t => t.cancelled)'), true);
+});
+
+test('OFF stays clickable during a frame, stops scheduling and sends once after the ACK', async () => {
+  for (const start of ["startRgbEffect('cycle')", "startRgbEffect('blink')", "applyRgbColor(true)", "setRgbLed(4)"]) {
+    const f = fixture();
+    const off = f.element('rgbOff');
+    Object.assign(off, {id:'rgbOff', dataset:{}});
+    f.context.document.querySelectorAll = selector => selector === '#rgbLedControls button' ? [off] : [];
+    f.element('rgbColor').value = '#00ff00';
+    f.element('rgbTimeout').value = 30;
+    f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+    f.run(`let ack;
+      epdCharacteristic.writeValueWithResponse = async data => {
+        capture(data);
+        ack = () => handleNotify(new DataView(Uint8Array.of(0xAB,data[2],0,data[0]).buffer));
+        if (!data[1]) ack();
+      }`);
+    const frame = f.run(start);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(off.disabled, false);
+    const stop = f.run('setRgbLed(0)');
+    assert.equal(f.run('setRgbLed(0)'), stop);
+    assert.equal(f.run('rgbEffect'), null);
+    assert.equal(f.element('rgbStatus').textContent, '等待关灯');
+    assert.equal(f.writes.length, 1);
+    f.run('ack()');
+    await frame;
+    assert.equal(await stop, true);
+    assert.equal(f.writes.length, 2);
+    assert.equal(f.writes[1][1], 0);
+    assert.equal(f.run('rgbOffTimer'), null);
+    assert.equal(f.element('rgbStatus').textContent, '已关闭');
+    assert.equal(off.disabled, false);
+  }
+});
+
+test('selecting a color retires the old timeout before waiting for the next ACK', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+  f.element('rgbTimeout').value = 10;
+  f.run(`setTimeout=(fn,ms)=>({fn,ms}); clearTimeout=t=>{if(t)t.cancelled=true};
+    let ack;
+    epdCharacteristic.writeValueWithResponse=async data=>{
+      capture(data);
+      ack=()=>handleNotify(new DataView(Uint8Array.of(0xAB,data[2],0,data[0]).buffer));
+      if(data[1]!==4)ack();
+    }`);
+  await f.run('setRgbLed(1)');
+  const blue = f.run('const oldTimer=rgbOffTimer; setRgbLed(4)');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.run('oldTimer.cancelled'), true);
+  f.run('ack()');
+  assert.equal(await blue, true);
+  assert.deepEqual(f.writes.map(d => d[1]), [1,4]);
+  assert.equal(f.run('rgbOffTimer.ms'), 10000);
+  await f.run('rgbOffTimer.fn()');
+  assert.equal(f.writes.at(-1)[1], 0);
+});
+
+test('queued OFF is cancelled when the connection changes during an upload', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+  const stop = f.run("const upload=DeviceOperations.begin('image'); setRgbLed(0)");
+  f.run('disconnect(); DeviceOperations.end(upload)');
+  assert.equal(await stop, false);
+  assert.equal(f.run('rgbOffRequest'), null);
+  assert.equal(f.writes.length, 0);
+});
+
+test('blink keeps the selected channels in dark frames and retries failed OFF only once', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 1]);
+  f.run(`setTimeout = fn => ({fn}); clearTimeout = () => {};
+    let failures = 0;
+    epdCharacteristic.writeValueWithResponse = async data => {
+      capture(data);
+      handleNotify(new DataView(Uint8Array.of(0xAB, data[2], failures-- > 0 ? 2 : 0, data[0]).buffer));
+    }`);
+  await f.run('setRgbLed(2)');
+  await f.run("startRgbEffect('blink')");
+  await f.run('rgbEffect.timer.fn()');
+  assert.equal(f.run('rgbLedMask'), 0);
+  await f.run('toggleRgbLed(1)');
+  assert.equal(f.run('rgbLedMask'), 3);
+  await f.run("startRgbEffect('blink')");
+  await f.run('failures=1; rgbEffect.timer.fn()');
+  assert.deepEqual(f.writes.slice(-3).map(d => d[1]), [3,0,0]);
+  assert.equal(f.run('rgbEffect'), null);
+  assert.equal(f.element('rgbStatus').textContent, '已关闭');
+  await f.run('setRgbLed(4)');
+  const before = f.writes.length;
+  assert.equal(await f.run('failures=3; setRgbLed(0)'), false);
+  assert.equal(f.writes.length, before+2);
+  assert.equal(f.element('rgbStatus').textContent, '状态未确认');
+  assert.equal(f.run('rgbLedMask'), 4);
+  f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+  f.element('rgbTimeout').value = 10;
+  await f.run('changeRgbTimeout()');
+  assert.equal(f.writes.length, before+2);
+  assert.equal(f.run('rgbUnconfirmed'), true);
+});
+
+test('RGB timeout warns for the actual idle limit, including always-on', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+  f.run('applyLiteIdleTimeout(120)');
+  const hint = f.element('rgbTimerHint');
+  assert.match(hint.textContent, /120 秒/);
+  f.element('rgbTimeout').value = 30;
+  await f.run('changeRgbTimeout()');
+  assert.doesNotMatch(hint.textContent, /提前/);
+  f.element('rgbTimeout').value = 300;
+  await f.run('changeRgbTimeout()');
+  assert.match(hint.textContent, /120 秒/);
+  f.run('applyLiteIdleTimeout(0)');
+  assert.doesNotMatch(hint.textContent, /提前/);
+});
+
+test('clock rollback cannot extend an effect and protection cancels scheduled frames', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+  f.element('rgbTimeout').value = 10;
+  f.run(`let wall=10000000, mono=0;
+    globalThis.Date={now:()=>wall}; performance={now:()=>mono};
+    setTimeout=fn=>({fn}); clearTimeout=()=>{};
+    epdCharacteristic.writeValueWithResponse=async data=>{
+      capture(data);
+      handleNotify(new DataView(Uint8Array.of(0xAB,data[2],0,data[0]).buffer));
+    }`);
+  await f.run("startRgbEffect('cycle')");
+  await f.run('wall-=3600000; mono+=3500; rgbEffect.timer.fn()');
+  assert.deepEqual(f.writes.at(-1).slice(-2), [7,0]);
+  f.run('const frame=rgbEffect.timer; handleNotify(new DataView(Uint8Array.of(0xAE,0x94).buffer))');
+  await f.run('frame.fn()');
+  assert.equal(f.writes.length, 2);
+  assert.equal(f.run('rgbOffTimer'), null);
+  assert.equal(f.element('rgbStatus').textContent, '已关闭');
+});
+
+test('protection following rejected LED ACK supersedes retries before write resolves', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+  f.run(`epdCharacteristic.writeValueWithResponse=async data=>{
+    capture(data);
+    handleNotify(new DataView(Uint8Array.of(0xAB,data[2],2,data[0]).buffer));
+    handleNotify(new DataView(Uint8Array.of(0xAE,0x94).buffer));
+  }`);
+  await f.run("startRgbEffect('blink')");
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.run('rgbUnconfirmed'), false);
+  assert.equal(f.element('rgbStatus').textContent, '已关闭');
+  assert.match(f.element('status').innerHTML, /保护关灯/);
+});
+
+test('device timer carries LE16 seconds, can be cancelled, and never extends an effect', async () => {
+  const f = fixture();
+  f.identity([0x21, 1, 3, 0x7e, 255, 7]);
+  f.run(`let now = 1000000;
+    globalThis.Date = { now: () => now };
+    setTimeout = (fn, ms) => ({fn, ms}); clearTimeout = () => {};
+    epdCharacteristic.writeValueWithResponse = async data => {
+      capture(data);
+      handleNotify(new DataView(Uint8Array.of(0xAB, data[2], 0, data[0]).buffer));
+    }`);
+  f.element('rgbTimeout').value = 300;
+  assert.equal(await f.run('setRgbLed(5)'), true);
+  assert.deepEqual(f.writes[0], [0x94, 5, 1, 44, 1]);
+  f.element('rgbTimeout').value = 0;
+  await f.run('changeRgbTimeout()');
+  assert.deepEqual(f.writes[1], [0x94, 5, 2]);
+  f.element('rgbColor').value = '#ff8000';
+  f.element('rgbBrightness').value = 50;
+  f.element('rgbTimeout').value = 10;
+  await f.run('applyRgbColor(true)');
+  assert.deepEqual(f.writes[2], [0x94, 9, 3, 128, 64, 0, 10, 0]);
+  await f.run("startRgbEffect('cycle')");
+  await f.run('now += 3500; rgbEffect.timer.fn()');
+  assert.deepEqual(f.writes.at(-1), [0x94, 3, 5, 7, 0]);
+  await f.run('now += 8500; rgbEffect.timer.fn()');
+  assert.deepEqual(f.writes.at(-1), [0x94, 0, 6]);
+  assert.equal(f.run('rgbEffect'), null);
+  f.run('disconnect()');
+  assert.equal(f.run('rgbTimerSupported'), false);
+});
 
 test('both Lite screen profiles enable calendar upload only after negotiating record 6', async () => {
   for (const identity of [[0x21, 1, 3, 0x7e], [0x21, 1, 0x1b, 0x7f]]) {

@@ -30,6 +30,7 @@
 #define ble_log(...) ((void)0)
 #define EPD_LED_OFF() ((void)0)
 #define EPD_LED_BLINK() ((void)0)
+#define EPD_LED_ReleaseRGB() ((void)0)
 
 typedef unsigned epd_model_id_t;
 typedef struct epd_model epd_model_t;

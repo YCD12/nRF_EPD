@@ -51,13 +51,14 @@ static size_t epd_make_mtu_string(char *out, uint16_t mtu)
     return pos + sizeof(suffix) - 1U;
 }
 
-/* MODE and display completion share one reliable control-notification slot.
+/* MODE, display and LED completion share one reliable control-notification slot.
  * The client waits for the matching token before issuing another operation. */
 void epd_command_ack(ble_epd_t *p_epd, const uint8_t *data, uint16_t length,
                             uint8_t result)
 {
     if (length < 3U || (data[0] != EPD_CMD_SET_MODE &&
-        data[0] != EPD_CMD_CLEAR && data[0] != EPD_CMD_REFRESH)) return;
+        data[0] != EPD_CMD_CLEAR && data[0] != EPD_CMD_REFRESH &&
+        data[0] != EPD_CMD_SET_LED)) return;
     bool mode = data[0] == EPD_CMD_SET_MODE;
     CRITICAL_REGION_ENTER();
     /* An IRQ reporting a full queue must not overwrite an earlier token. */

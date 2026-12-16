@@ -42,6 +42,7 @@ static bool epd_model_supported(uint8_t id) { return id == EPD_UC8179_750_BWR; }
 static void EPD_ClearBusyAbort(void) {}
 static void EPD_GPIO_Uninit(void) { assert(refs == 1U); refs--; trace('U'); }
 static void EPD_GPIO_Load(epd_config_t *cfg) { assert(refs == 0U); loaded = *cfg; trace('L'); }
+#define EPD_LED_ReleaseRGB() ((void)0)
 static void panel_sleep(const epd_model_t *p) { (void)p; assert(refs == 1U); trace('S'); }
 static const driver_t driver = {panel_sleep};
 static const epd_model_t panel = {&driver};

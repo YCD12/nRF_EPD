@@ -131,3 +131,9 @@ SECTIONS
 
 
 INCLUDE "nrf_common.ld"
+
+/* The release entry point skips the C runtime and its constructor walker. */
+ASSERT(__preinit_array_start == __preinit_array_end &&
+       __init_array_start == __init_array_end &&
+       __fini_array_start == __fini_array_end,
+       "C runtime initializers require restoring the standard startup files")

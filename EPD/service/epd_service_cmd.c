@@ -122,6 +122,9 @@ bool epd_config_apply(ble_epd_t *p_epd, epd_config_t *candidate)
     bool hardware_changed = memcmp(&p_epd->config, candidate,
                                    offsetof(epd_config_t, wakeup_pin)) != 0 ||
                             memcmp(&p_epd->config.led_pin, &candidate->led_pin, 2U) != 0;
+    if (candidate->wakeup_pin != p_epd->config.wakeup_pin &&
+        candidate->wakeup_pin - EPD_BOARD_RGB_FIRST_PIN <= EPD_BOARD_RGB_BLUE_PIN - EPD_BOARD_RGB_FIRST_PIN)
+        EPD_LED_ReleaseRGB();
 #else
     bool hardware_changed = memcmp(&p_epd->config, candidate,
                                    offsetof(epd_config_t, display_mode)) != 0;
@@ -596,6 +599,17 @@ void epd_execute_command(ble_epd_t* p_epd, uint8_t* p_data, uint16_t length) {
         case EPD_CMD_QUERY_STATUS:    cmd_query_status(p_epd, p_data, length);    break;
         case EPD_CMD_RESET_TRANSFER:  cmd_reset_transfer(p_epd, p_data, length);  break;
         case EPD_CMD_SET_CONFIG:      cmd_set_config(p_epd, p_data, length);      break;
+        case EPD_CMD_SET_LED:
+            if (length >= 3U) {
+                uint8_t mode = p_data[1];
+                unsigned base = mode < 8U ? 3U : 6U;
+                bool timed = length == base + 2U;
+                bool ok = mode <= 9U && (length == base || timed) &&
+                    EPD_LED_Set(&p_epd->config, mode, p_data + 3,
+                        timed ? p_data[base] | (p_data[base + 1] << 8) : 0U);
+                epd_command_ack(p_epd, p_data, length, ok ? RS_OK : RS_INVALID);
+            }
+            break;
         case EPD_CMD_SYS_SLEEP:       cmd_sys_sleep(p_epd, p_data, length);       break;
         case EPD_CMD_SYS_RESET:       cmd_sys_reset(p_epd, p_data, length);       break;
         case EPD_CMD_CFG_ERASE:       cmd_cfg_erase(p_epd, p_data, length);       break;

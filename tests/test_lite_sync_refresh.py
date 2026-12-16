@@ -70,6 +70,7 @@ static bool epd_config_validate(const epd_config_t *cfg) {
 }
 static void epd_panel_retire(ble_epd_t *e) { (void)e; ++retires; }
 static void EPD_GPIO_Load(epd_config_t *cfg) { (void)cfg; ++loads; }
+#define EPD_LED_ReleaseRGB() ((void)0)
 static bool resource_protocol_entered(void) { return false; }
 static bool resource_transfer_reply_pending(void) { return false; }
 static bool epd_resources_ready(void) { return true; }

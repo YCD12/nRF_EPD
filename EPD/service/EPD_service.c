@@ -457,6 +457,7 @@ static void epd_connection_process(ble_epd_t *p_epd)
     }
     CRITICAL_REGION_EXIT();
     if (retire) {
+        if (disconnect) EPD_LED_ReleaseRGB();
         epd_panel_retire(p_epd);
         CRITICAL_REGION_ENTER();
         if (disconnect) p_epd->disconnect_pending = false;
@@ -666,6 +667,7 @@ void ble_epd_process(ble_epd_t* p_epd) {
     epd_init_process(p_epd);
     epd_picture_entry_process(p_epd);
     epd_battery_process(p_epd);
+    EPD_LED_Process();
     resource_protocol_set_data_limit(p_epd->max_data_len);
     resource_transfer_process(p_epd, p_epd->connection_generation,
         p_epd->conn_handle != BLE_CONN_HANDLE_INVALID && !p_epd->disconnect_pending,
@@ -911,7 +913,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
     ble_uuid128_t base_uuid = BLE_UUID_EPD_SVC_BASE;
     ble_add_char_params_t add_char_params;
     /* The tag stays in the signed application image. BLE exposes the version,
-     * protocol and capability bits, plus the model ID for the 4.2 BW variant. */
+     * protocol, capability bits, optional model ID and extended capabilities. */
     static const struct {
         uint8_t tag[8];
         uint8_t app_version[EPD_VERSION_CHAR_LEN];
@@ -930,7 +932,10 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
             (uint8_t)EPD_CAPABILITY_HI,
 #if defined(EPD_PROFILE_SSD1619_420_BW)
             EPD_SSD1619_420_BW,
+#else
+            0xFFU,
 #endif
+            EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER,
         },
     };
     /* Compile-time guard: profile capability bits must match the negotiated
@@ -989,6 +994,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
  * @param[in] p_epd  EPD服务结构指针
  */
 void ble_epd_sleep_prepare(ble_epd_t* p_epd) {
+    EPD_LED_ReleaseRGB();
 #if EPD_IS_LITE
     /* Main only, after active render/INIT/commands return. Do not initialize
      * an absent panel just to shut it down. Failed INIT still owns GPIO. */

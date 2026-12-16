@@ -75,6 +75,15 @@ void app_util_critical_region_enter(uint8_t *p_nested)
 #endif
 }
 
+#if defined(EPD_COMPACT_CRITICAL_REGION) && defined(SOFTDEVICE_PRESENT)
+uint8_t epd_critical_region_enter(void)
+{
+    uint8_t nested = 0;
+    app_util_critical_region_enter(&nested);
+    return nested;
+}
+#endif
+
 void app_util_critical_region_exit(uint8_t nested)
 {
 #if __CORTEX_M == (0x04U)

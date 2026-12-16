@@ -55,6 +55,7 @@ static void epd_clock_refresh_invalidate(void) {}
 static void EPD_GPIO_Init(void) { ++refs; }
 static void EPD_GPIO_Uninit(void) { assert(refs); --refs; }
 static void EPD_LED_BLINK(void) {}
+static void EPD_LED_ReleaseRGB(void) {}
 static uint32_t app_uptime_seconds(void) { return uptime; }
 static void epd_display_request(ble_epd_t *e) {
     e->display_queue.pending = true; ++requests;

@@ -78,7 +78,7 @@ class LiteProfileContracts(unittest.TestCase):
         # static guard here so the 14-bit product field cannot drift silently.
         self.assertIn('EPD_CAP_PRODUCT_SHIFT 14U', features)
         self.assertIn('EPD_FW_PROTO_GEN 1U', features)
-        self.assertIn('EPD_VERSION_CHAR_LEN 4U', features)
+        self.assertIn('EPD_VERSION_CHAR_LEN 6U', features)
 
     def test_ext_protocol_constants_are_frozen(self):
         ext = read(EXT_PROTOCOL)
@@ -91,7 +91,7 @@ class LiteProfileContracts(unittest.TestCase):
         # The draft opcode stays reserved and must not be wired as the channel.
         self.assertIn('#define EPD_CMD_LITE_DATA 0x25U', ext)
 
-    def test_version_characteristic_uses_four_bytes(self):
+    def test_version_characteristic_uses_declared_length(self):
         service = read(SERVICE_C)
         self.assertIn('app_version[EPD_VERSION_CHAR_LEN]', service)
         self.assertIn('add_char_params.max_len = EPD_VERSION_CHAR_LEN;', service)

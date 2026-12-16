@@ -284,6 +284,28 @@ enum { DEFAULT, OUTPUT, LOW=0 };
 static unsigned modes[32], levels[32], writes, uninits, en_releases;
 /* PANEL PINS */
 static unsigned m_driver_refs, spi;
+/* RGB STATE */
+static uint32_t seconds;
+static uint32_t app_uptime_seconds(void) { return seconds; }
+static struct { uint32_t OUTSET, OUTCLR; } mock_gpio;
+#define NRF_P0 (&mock_gpio)
+static struct {
+    unsigned ENABLE, PRESCALER, COUNTERTOP, DECODER, LOOP, SHORTS, TASKS_SEQSTART[2];
+    uint32_t TASKS_STOP, EVENTS_STOPPED;
+    struct { unsigned OUT[4]; } PSEL;
+    struct { uintptr_t PTR; unsigned CNT, REFRESH; } SEQ[2];
+} pwm;
+#define NRF_PWM0 (&pwm)
+#define PWM_PRESCALER_PRESCALER_DIV_16 4
+#define PWM_DECODER_LOAD_Individual 2
+#define PWM_SHORTS_LOOPSDONE_SEQSTART1_Msk 4
+static unsigned pwm_wait_us;
+static bool stuck;
+static void nrf_delay_us(unsigned us) {
+    assert(pwm.ENABLE && !pwm.SHORTS && pwm.TASKS_STOP);
+    pwm_wait_us += us;
+    if (!stuck) pwm.EVENTS_STOPPED = 1;
+}
 static void pinMode(unsigned pin,unsigned mode) {
     if (pin==7 && mode==DEFAULT) ++en_releases;
     if (pin<32) modes[pin]=mode;
@@ -291,9 +313,22 @@ static void pinMode(unsigned pin,unsigned mode) {
 static void digitalWrite(unsigned pin,unsigned value) {
     assert(pin<32);levels[pin]=value;++writes;
 }
+static void nrf_gpio_cfg_output(unsigned pin) { pinMode(pin, OUTPUT); }
+static void nrf_gpio_cfg_default(unsigned pin) { pinMode(pin, DEFAULT); }
 #define EPD_LED_OFF() ((void)0)
 static void nrf_drv_spi_uninit(unsigned *p) { assert(p==&spi);++uninits; }
 /* HAL */
+enum { EPD_CMD_SET_LED = 0x94, RS_OK, RS_INVALID };
+static int result;
+#define epd_command_ack(device, data, len, status) (result = (status))
+static int led_command(epd_config_t config, const uint8_t *p_data, unsigned length) {
+    struct { epd_config_t config; } device = {config}, *p_epd = &device;
+    result = -1;
+    switch (p_data[0]) {
+    /* LED CASE */
+    }
+    return result;
+}
 int main(void) {
     epd_config_t cfg={.mosi_pin=20,.sclk_pin=19,.cs_pin=6,.dc_pin=5,
         .rst_pin=4,.busy_pin=3,.bs_pin=2,.en_pin=7,.led_pin=18};
@@ -309,12 +344,69 @@ int main(void) {
     assert(modes[7]==DEFAULT && en_releases==1 && modes[8]==OUTPUT && !levels[8]);
     cfg.en_pin=255;EPD_GPIO_Load(&cfg);assert(modes[8]==DEFAULT);
     m_driver_refs=1;EPD_GPIO_Uninit();assert(uninits==2); /* Optional EN absent. */
+    assert(!EPD_LED_SetRGB(&cfg, 8));
+    assert(EPD_LED_SetRGB(&cfg, 5));
+    assert(mock_gpio.OUTSET==(2U<<16) && mock_gpio.OUTCLR==(5U<<16));
+    m_driver_refs=1;EPD_GPIO_Uninit();
+    assert(modes[16]==OUTPUT && modes[17]==OUTPUT && modes[18]==OUTPUT);
+    const uint8_t rgb[]={255,128,0};
+    assert(EPD_LED_SetPWM(&cfg,rgb,false));
+    volatile uint16_t *seq=(volatile uint16_t *)pwm.SEQ[1].PTR;
+    assert(pwm.ENABLE && pwm.COUNTERTOP==255 && pwm.SEQ[1].CNT==4);
+    assert(pwm.PSEL.OUT[0]==16 && pwm.PSEL.OUT[1]==17 && pwm.PSEL.OUT[2]==18);
+    assert(seq[0]==255 && seq[1]==128 && seq[2]==0);
+    assert(EPD_LED_SetPWM(&cfg,rgb,true));
+    assert(pwm_wait_us==1 && !pwm.EVENTS_STOPPED);
+    assert(pwm.SEQ[1].CNT==256 && pwm.TASKS_SEQSTART[1]);
+    assert(seq[0]==255 && seq[4*16+1]==32 && seq[4*32]==0 && seq[4*48+1]==32);
+    stuck=true;
+    assert(EPD_LED_SetRGB(&cfg, 0) && mock_gpio.OUTSET==(7U<<16));
+    assert(pwm_wait_us==5001 && !pwm.ENABLE);
+    stuck=false;
+    assert(!pwm.ENABLE && EPD_LED_SetPWM(&cfg,rgb,true));
+    cfg.wakeup_pin=17;
+    EPD_GPIO_Load(&cfg);
+    assert(!pwm.ENABLE && !EPD_LED_SetPWM(&cfg,rgb,true));
+    assert(!EPD_LED_SetRGB(&cfg, 1) && mock_gpio.OUTSET==(7U<<16));
+    assert(modes[16]==DEFAULT && modes[17]==DEFAULT && modes[18]==DEFAULT);
+    cfg.wakeup_pin=255;
+    const uint8_t timed_pwm[]={0x94,9,0x2a,255,128,0,44,1};
+    const uint8_t timed_mask[]={0x94,5,0x2a,30,0};
+    assert(led_command(cfg,timed_pwm,2)==-1);
+    assert(led_command(cfg,timed_pwm,8)==RS_OK && m_light.seconds==300 && seq[1]==128);
+    assert(led_command(cfg,timed_pwm,7)==RS_INVALID && m_light.seconds==300);
+    assert(led_command(cfg,timed_pwm,6)==RS_OK && !m_light.seconds);
+    assert(led_command(cfg,timed_mask,5)==RS_OK && m_light.seconds==30 && !pwm.ENABLE);
+    assert(led_command(cfg,timed_mask,4)==RS_INVALID && m_light.seconds==30);
+    assert(led_command(cfg,timed_mask,3)==RS_OK && !m_light.seconds);
+    seconds=UINT32_MAX-5;
+    assert(EPD_LED_Set(&cfg,7,NULL,10) && !pwm.ENABLE);
+    seconds+=9; EPD_LED_Process(); assert(m_rgb_manual);
+    ++seconds; EPD_LED_Process(); assert(!m_rgb_manual && !pwm.ENABLE);
+    assert(EPD_LED_Set(&cfg,0,NULL,0) && !m_rgb_manual);
+    assert(modes[16]==DEFAULT && modes[17]==DEFAULT && modes[18]==DEFAULT);
+    assert(!EPD_LED_Set(&cfg,10,NULL,0));
+    assert(EPD_LED_Set(&cfg,8,(uint8_t[]){1,0,0},0) && seq[0]==1);
+    assert(EPD_LED_Set(&cfg,9,(uint8_t[]){0,0,0},300) && !pwm.ENABLE && !m_light.seconds && !m_rgb_manual);
+    assert(EPD_LED_Set(&cfg,9,rgb,300) && seq[0]==255 && seq[1]==128);
+    seconds+=299; EPD_LED_Process(); assert(pwm.ENABLE && seq[0]==255);
+    ++seconds; EPD_LED_Process(); assert(!pwm.ENABLE && !m_rgb_manual);
+    assert(EPD_LED_Set(&cfg,5,NULL,0) && !pwm.ENABLE);
+    seconds+=600; EPD_LED_Process(); assert(m_rgb_manual && mock_gpio.OUTCLR==(5U<<16));
+    assert(EPD_LED_Set(&cfg,0,NULL,0) && !m_rgb_manual);
+    puts("PASS: RGB timeout, wraparound and full-range PWM without ADC");
     puts("PASS: EN held off, balanced references, pin reassignment and optional EN");
 }
 '''
 pins = hal[hal.index('enum {\n    PANEL_MOSI'):hal.index('#define SPI_INSTANCE')]
+led_start = source.index('case EPD_CMD_SET_LED:')
+parking = parking.replace('/* LED CASE */', source[led_start:source.index('case EPD_CMD_SYS_SLEEP:', led_start)])
 parking = parking.replace('/* PANEL PINS */', pins)
+parking = parking.replace('/* RGB STATE */', hal[hal.index('static bool m_rgb_manual;'):hal.index('static bool epd_wait_event(')])
 parking = parking.replace('/* HAL */', '\n'.join(function(name, hal) for name in (
+    'epd_wait_event', 'epd_rgb_stop_pwm', 'epd_rgb_pins_available',
+    'EPD_LED_SetRGB', 'EPD_LED_SetPWM', 'EPD_LED_ReleaseRGB',
+    'EPD_LED_Set', 'EPD_LED_Process',
     'EPD_GPIO_Load', 'EPD_GPIO_Uninit')))
 generated = out / 'lite_panel_parking_generated.c'
 generated.write_text(parking, encoding='utf-8')

@@ -10,7 +10,7 @@
 int main(void)
 {
     /* Version characteristic identity is shared by both profiles. */
-    assert(EPD_VERSION_CHAR_LEN == 4U);
+    assert(EPD_VERSION_CHAR_LEN == 6U && EPD_CAP_EXT_RGB_LED == 1U);
     assert(EPD_FW_PROTO_GEN == 1U);
     assert((EPD_CAPABILITY_BITS >> EPD_CAP_PRODUCT_SHIFT) == (EPD_IS_LITE ? 1U : 0U));
     assert(EPD_FEATURE_ON_DEMAND_WAKEUP == 0);
