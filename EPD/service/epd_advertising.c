@@ -59,8 +59,7 @@ uint32_t epd_advertising_init(ble_advertising_t *advertising,
 
     adv[0] = 2;
     adv[1] = BLE_GAP_AD_TYPE_FLAGS;
-    adv[2] = EPD_IS_LITE ? BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE
-                         : BLE_GAP_ADV_FLAGS_LE_ONLY_LIMITED_DISC_MODE;
+    adv[2] = BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE;
     adv[4] = name_length <= name_capacity ? BLE_GAP_AD_TYPE_COMPLETE_LOCAL_NAME
                                         : BLE_GAP_AD_TYPE_SHORT_LOCAL_NAME;
     if (name_length > name_capacity) name_length = name_capacity;

@@ -148,7 +148,7 @@ static void reset_stubs(void)
 
 static uint32_t compact_init(ble_advertising_t *adv, const ble_uuid_t *uuid)
 {
-    return epd_advertising_init(adv, uuid, 400, EPD_IS_LITE ? 0 : 12000, 1, on_adv);
+    return epd_advertising_init(adv, uuid, 400, 0, 1, on_adv);
 }
 
 static void compare_sdk(uint16_t name_length, const ble_uuid_t *uuid)
@@ -159,13 +159,12 @@ static void compare_sdk(uint16_t name_length, const ble_uuid_t *uuid)
     device_name_length = name_length;
     for (unsigned i = 0; i < sizeof(device_name); ++i) device_name[i] = (uint8_t)('A' + i % 26);
     init.advdata.name_type = BLE_ADVDATA_FULL_NAME;
-    init.advdata.flags = EPD_IS_LITE ? BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE
-                                  : BLE_GAP_ADV_FLAGS_LE_ONLY_LIMITED_DISC_MODE;
+    init.advdata.flags = BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE;
     init.srdata.uuids_complete.uuid_cnt = 1;
     init.srdata.uuids_complete.p_uuids = (ble_uuid_t *)uuid;
     init.config.ble_adv_fast_enabled = true;
     init.config.ble_adv_fast_interval = 400;
-    init.config.ble_adv_fast_timeout = EPD_IS_LITE ? 0 : 12000;
+    init.config.ble_adv_fast_timeout = 0;
     init.config.ble_adv_on_disconnect_disabled = EPD_IS_LITE;
     init.evt_handler = on_adv;
     assert(ble_advertising_init(&reference, &init) == NRF_SUCCESS);
@@ -234,7 +233,7 @@ static void lifecycle(bool reference)
     assert(compact_init(&adv, &vendor_uuid) == NRF_SUCCESS);
     assert(start(&adv) == NRF_SUCCESS);
     assert(start_calls == 1 && configured_data == &adv.adv_data);
-    assert(configured_params.interval == 400 && configured_params.duration == (EPD_IS_LITE ? 0 : 12000));
+    assert(configured_params.interval == 400 && configured_params.duration == (0));
     assert(configured_params.properties.type == BLE_GAP_ADV_TYPE_CONNECTABLE_SCANNABLE_UNDIRECTED);
     assert(events[event_count - 1] == BLE_ADV_EVT_FAST);
 

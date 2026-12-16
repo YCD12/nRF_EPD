@@ -145,12 +145,15 @@ static void test_full_ble_settings(void)
     assert(advertising_interval == settings.interval);
     assert(epd_config_ble_settings().idle_timeout == 300U);
 
+    settings.adv_policy = 0x800000U | (1380U << 11) | 60U;
+    assert(epd_config_save_ble_settings(settings, &revision) == RS_OK);
     loaded.week_start = 0U;
     epd_config_write(&loaded);
     epd_config_process();
     epd_config_init(&loaded);
     epd_config_read(&loaded);
     assert(loaded.week_start == 0U && epd_config_ble_settings().idle_timeout == 300U);
+    assert(epd_config_ble_settings().adv_policy == settings.adv_policy);
 
     epd_config_clear(&loaded);
     epd_config_process();

@@ -56,6 +56,7 @@ bool epd_config_empty(epd_config_t* cfg);  // 是否为空（全 0xFF）
 typedef struct {
     uint16_t interval;
     uint16_t idle_timeout;
+    uint32_t adv_policy;
 } epd_ble_settings_t;
 
 epd_ble_settings_t epd_config_ble_settings(void);

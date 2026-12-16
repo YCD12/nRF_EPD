@@ -198,6 +198,17 @@ int main(void) {
     assert(other_callbacks == 1 && other.end_val == APP_TIMER_IDLE_VAL);
     assert(mp_active_timer == &clock && running && !stop_calls);
 
+    /* Main queues the entire period change before the RTC IRQ can run. */
+    for (unsigned i=0; i<4; ++i) {
+        uint32_t next = (i & 1U) ? period : 30U * period;
+        assert(app_timer_stop(&clock)==NRF_SUCCESS);
+        assert(app_timer_start(&clock,next,NULL)==NRF_SUCCESS);
+        requests_and_update();
+        assert(mp_active_timer==&clock && running && !stop_calls);
+        assert(clock.end_val==counter+next && clock.repeat_period==next);
+        deliver_compare(counter+next);
+        assert(clock_callbacks==8+i && running && !stop_calls);
+    }
     /* Stop the final timer: the SDK's idle-stop branch becomes reachable. */
     assert(app_timer_stop(&clock) == NRF_SUCCESS);
     requests_and_update();

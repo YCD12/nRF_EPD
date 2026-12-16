@@ -1,4 +1,5 @@
 #include "lite_broadcast.h"
+#include "adv_schedule.h"
 #include "lite_nvm.h"
 #include "epd_features.h"
 #include "epd_ext_protocol.h"
@@ -17,8 +18,7 @@ static bool reply_allowed;
 static bool valid(const uint8_t *data)
 {
     uint16_t interval = (uint16_t)data[1] | ((uint16_t)data[2] << 8);
-    return data[0] <= 1U && interval >= 32U && interval <= 16384U &&
-           data[3] == 1U && data[4] == 0U;
+    return adv_policy_valid(adv_policy_decode(data)) && interval >= 32U && interval <= 16384U;
 }
 
 bool lite_broadcast_wakeup_valid(const epd_config_t *config)
@@ -41,7 +41,7 @@ void lite_broadcast_init(void)
         memcpy(saved, defaults, sizeof(saved));
         revision = crc = 0U;
     }
-    if (!EPD_FEATURE_ON_DEMAND_WAKEUP && saved[0] != 0U) {
+    if (!EPD_FEATURE_ON_DEMAND_WAKEUP && saved[0] == 1U) {
         /* Retire a legacy demand-mode setting without erasing Flash at boot.
          * Keep its interval; the next explicit save must persist mode=0. */
         saved[0] = 0U;
@@ -57,13 +57,14 @@ void lite_broadcast_init(void)
     reply_allowed = false;
 }
 
+uint32_t lite_broadcast_policy(void) { return adv_policy_decode(saved); }
 bool lite_broadcast_on_demand(void) { return EPD_FEATURE_ON_DEMAND_WAKEUP && saved[0] == 1U; }
 uint16_t lite_broadcast_interval(void) { return (uint16_t)saved[1] | ((uint16_t)saved[2] << 8); }
 uint16_t lite_idle_timeout_seconds(void) { return idle_timeout; }
 void lite_broadcast_applied(bool on_demand)
 {
     memcpy(applied, saved, sizeof(saved));
-    applied[0] = EPD_FEATURE_ON_DEMAND_WAKEUP && on_demand ? 1U : 0U;
+    if (saved[0] == 1U && !on_demand) applied[0] = 0U;
 }
 
 void lite_broadcast_request(const uint8_t *data, uint16_t length, uint32_t generation)
@@ -157,8 +158,8 @@ void lite_broadcast_process(const epd_config_t *config)
         size = 4U;
     } else {
         if (length != 10U || !valid(data + 5)) { respond(RS_INVALID); return; }
-        if (data[5] && !EPD_FEATURE_ON_DEMAND_WAKEUP) { respond(RS_INCOMPATIBLE); return; }
-        if (data[5] && (!lite_broadcast_wakeup_valid(config) || !epd_config_is_saved(config))) {
+        if (data[5] == 1U && !EPD_FEATURE_ON_DEMAND_WAKEUP) { respond(RS_INCOMPATIBLE); return; }
+        if (data[5] == 1U && (!lite_broadcast_wakeup_valid(config) || !epd_config_is_saved(config))) {
             respond(RS_INVALID); return;
         }
         memcpy(candidate, data + 5, sizeof(candidate));

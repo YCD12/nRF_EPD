@@ -6,6 +6,7 @@
 void lite_broadcast_init(void);
 bool lite_broadcast_wakeup_valid(const epd_config_t *config);
 /* Product type 3 only; existing Full/Lite always keep advertising available. */
+uint32_t lite_broadcast_policy(void);
 bool lite_broadcast_on_demand(void);
 uint16_t lite_broadcast_interval(void);
 /* Business-idle seconds. Zero leaves the connection open while idle. */

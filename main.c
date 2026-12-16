@@ -43,6 +43,7 @@
 #include "main.h"
 #include "epd_features.h"
 #include "epd_ext_protocol.h"
+#include "adv_schedule.h"
 #if EPD_IS_LITE
 #include "lite_time.h"
 #include "lite_broadcast.h"
@@ -116,7 +117,6 @@ NRF_BLE_GATT_DEF(m_gatt);                                                       
                                                                                         /**< GATT模块实例 */
 #if EPD_IS_LITE
 static volatile bool m_lite_adv_restart;
-static volatile bool m_lite_dfu_pending;
 static volatile bool m_lite_shutdown_pending;
 static bool m_lite_shutdown_draining;
 static volatile bool m_lite_shutdown_ready;
@@ -144,6 +144,9 @@ static void app_process_reset(void)
 #endif
 static ble_advertising_t m_advertising;
 #if !EPD_IS_LITE
+static uint32_t m_applied_policy;
+uint32_t app_applied_advertising_policy(void) { return m_applied_policy; }
+
 void app_set_advertising_interval(uint16_t interval)
 {
     m_advertising.adv_modes_config.ble_adv_fast_interval = interval;
@@ -156,7 +159,9 @@ uint16_t app_applied_advertising_interval(void)
 #endif
 NRF_SDH_BLE_OBSERVER(m_advertising_ble_obs, BLE_ADV_BLE_OBSERVER_PRIO,
                      epd_advertising_on_ble_evt, &m_advertising);
-static uint16_t                          m_conn_handle = BLE_CONN_HANDLE_INVALID;       /**< Handle of the current connection. */
+static volatile bool m_boot_discovery = true;
+static volatile bool m_dfu_pending;
+static volatile uint16_t                 m_conn_handle = BLE_CONN_HANDLE_INVALID;       /**< Handle of the current connection. */
                                                                                         /**< 当前连接的句柄 */
 static const ble_uuid_t m_adv_uuid = {BLE_UUID_EPD_SVC, EPD_SVC_UUID_TYPE};         /**< Universally unique service identifier. */
                                                                                         /**< 通用唯一服务标识符 */
@@ -216,7 +221,7 @@ static volatile bool m_time_valid;
 bool app_time_valid(void) { return m_time_valid; }
 #endif
 
-/* Called with application interrupts masked. RTC1 is 24 bit: the 1 Hz timer
+/* Called with application interrupts masked. RTC1 is 24 bit: the recurring timer
  * keeps samples less than one wrap apart (1024 s at the default prescaler).
  * Count elapsed ticks, including fractional seconds, rather than callbacks.
  * Positive ppm means the oscillator runs fast; negative ppm means slow. */
@@ -326,8 +331,8 @@ NRF_SDH_STATE_OBSERVER(m_buttonless_dfu_state_obs, 0) = {
 static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
     switch (event) {
         case BLE_DFU_EVT_BOOTLOADER_ENTER_PREPARE: {
+            m_dfu_pending = true;
 #if EPD_IS_LITE
-            m_lite_dfu_pending = true;
             m_lite_adv_restart = false;
 #endif
             NRF_LOG_INFO("Prep DFU");
@@ -352,8 +357,8 @@ static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
             break;
 
         case BLE_DFU_EVT_BOOTLOADER_ENTER_FAILED:
+            m_dfu_pending = false;
 #if EPD_IS_LITE
-            m_lite_dfu_pending = false;
             m_lite_adv_restart = true;
 #endif
             NRF_LOG_ERROR("DFU fail async");
@@ -362,8 +367,8 @@ static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
             break;
 
         case BLE_DFU_EVT_RESPONSE_SEND_ERROR:
+            m_dfu_pending = false;
 #if EPD_IS_LITE
-            m_lite_dfu_pending = false;
             m_lite_adv_restart = true;
 #endif
             NRF_LOG_ERROR("Resp fail");
@@ -380,7 +385,7 @@ static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
 
 /**@brief 时钟定时器超时处理函数
  *
- * @details 每秒调用一次，用于更新时间戳和EPD定时事件
+ * @details 根据当前唤醒周期更新时间戳和 EPD 定时事件
  *
  * @param[in] p_context 上下文指针（未使用）
  */
@@ -419,9 +424,7 @@ static void timers_init(void) {
  * @details 启动时钟定时器，开始定期更新时间戳
  */
 static void application_timers_start(void) {
-    /* Keep this repeated timer active for the entire System ON session.
-     * With the SDK default APP_TIMER_KEEPS_RTC_ACTIVE=0, app_timer2 stops RTC1
-     * only when all timers are idle. Time sync must never stop this timer. */
+    /* Keep RTC1 running throughout System ON, including during time sync. */
     CRITICAL_REGION_ENTER();
     m_clock_last_ticks = app_timer_cnt_get();
     APP_ERROR_CHECK(app_timer_start(m_clock_timer_id, CLOCK_TIMER_INTERVAL, NULL));
@@ -595,6 +598,8 @@ static void advertising_start(void) {
     m_advertising.adv_modes_config.ble_adv_fast_interval = lite_broadcast_interval();
     m_advertising.adv_modes_config.ble_adv_fast_timeout = on_demand ? APP_ADV_TIMEOUT_IN_SECONDS * 100U : 0U;
     lite_broadcast_applied(on_demand);
+#else
+    m_applied_policy = epd_config_ble_settings().adv_policy;
 #endif
     NRF_LOG_INFO("advertising start\n");
     // 开始广播
@@ -687,7 +692,7 @@ static void on_adv_evt(ble_adv_evt_t ble_adv_evt) {
             break;
         case BLE_ADV_EVT_IDLE:
 #if EPD_IS_LITE
-            if (!m_lite_dfu_pending && !m_lite_shutdown_pending) {
+            if (!m_dfu_pending && !m_lite_shutdown_pending) {
                 if (lite_broadcast_on_demand() && lite_broadcast_wakeup_valid(&m_epd.config))
                     setup_wakeup_pin(m_epd.config.wakeup_pin);
                 else
@@ -726,6 +731,8 @@ static void on_ble_evt(ble_evt_t* p_ble_evt) {
         case BLE_GAP_EVT_CONNECTED:
             // BLE连接建立事件
             NRF_LOG_INFO("CONNECTED\n");
+            m_boot_discovery = false;
+            m_advertising.adv_mode_current = BLE_ADV_MODE_IDLE;
             m_conn_handle = p_ble_evt->evt.gap_evt.conn_handle;  // 保存连接句柄
             {
                 const ble_gap_conn_params_t* params =
@@ -744,7 +751,7 @@ static void on_ble_evt(ble_evt_t* p_ble_evt) {
             NRF_LOG_INFO("DISCONNECTED, reason=0x%02X\n", reason);
             m_conn_handle = BLE_CONN_HANDLE_INVALID;
 #if EPD_IS_LITE
-            if (!m_lite_dfu_pending && !m_lite_shutdown_pending) m_lite_adv_restart = true;
+            if (!m_dfu_pending && !m_lite_shutdown_pending) m_lite_adv_restart = true;
 #endif
             // 清除连接句柄
             break;
@@ -1024,17 +1031,74 @@ void gatt_init(void) {
     APP_ERROR_CHECK(nrf_ble_gatt_att_mtu_periph_set(&m_gatt, NRF_SDH_BLE_GATT_MAX_MTU_SIZE));  // 设置外设MTU大小
 }
 
-/**@brief Function for initializing the Advertising functionality.
- * 广播功能初始化函数
- *
- * @details 配置广播数据包，包括设备名称、服务UUID和广播参数
- */
+/* app_timer2 drains queued operations before deciding whether to stop RTC1.
+ * Submit both requests under the same mask so the RTC never sees an empty
+ * timer list, even with APP_TIMER_KEEPS_RTC_ACTIVE=0. */
+static void clock_set_period(uint32_t ticks)
+{
+    static uint32_t period = CLOCK_TIMER_INTERVAL;
+    if (period == ticks) return;
+    CRITICAL_REGION_ENTER();
+    APP_ERROR_CHECK(app_timer_stop(m_clock_timer_id));
+    APP_ERROR_CHECK(app_timer_start(m_clock_timer_id, ticks, NULL));
+    period = ticks;
+    CRITICAL_REGION_EXIT();
+}
+
+/* Evaluate only while disconnected. The SoftDevice owns the active link. */
+static void advertising_process(void)
+{
+    if (m_conn_handle != BLE_CONN_HANDLE_INVALID || m_dfu_pending) {
+        clock_set_period(CLOCK_TIMER_INTERVAL);
+        return;
+    }
+#if EPD_IS_LITE
+    if (m_lite_shutdown_pending || (m_wakeup_armed && !m_lite_adv_restart)) return;
+    m_lite_adv_restart = false;
+    uint32_t policy = lite_broadcast_policy();
+    bool valid = lite_time_valid();
+#else
+    uint32_t policy = epd_config_ble_settings().adv_policy;
+    bool valid = app_time_valid();
+#endif
+    /* Reset permits recovery until first connection or two minutes.
+     * Reuse the RTC tick, including after a local clock correction. */
+    if (m_boot_discovery && app_uptime_seconds() >= APP_ADV_TIMEOUT_IN_SECONDS)
+        m_boot_discovery = false;
+    /* A restored date has no time of day. It must never open a midnight slot. */
+    uint32_t now = timestamp();
+    bool open = m_boot_discovery || policy < ADV_OFF ||
+                (valid && adv_policy_open(policy, now));
+    if (m_advertising.adv_mode_current == BLE_ADV_MODE_FAST) {
+        if (!open) {
+            uint32_t err = sd_ble_gap_adv_stop(m_advertising.adv_handle);
+            /* A simultaneous connection already stopped the set. */
+            if (err != NRF_ERROR_INVALID_STATE) APP_ERROR_CHECK(err);
+            m_advertising.adv_mode_current = BLE_ADV_MODE_IDLE;
+        }
+    } else if (open && m_conn_handle == BLE_CONN_HANDLE_INVALID) {
+        advertising_start();
+    }
+
+    uint32_t ticks = CLOCK_TIMER_INTERVAL;
+    if (!open && m_conn_handle == BLE_CONN_HANDLE_INVALID && ble_epd_calendar_idle(&m_epd)) {
+        /* Stay within half the watchdog period. Every advertising edge and
+         * midnight rollover falls on a local minute boundary. */
+        uint32_t seconds = 60U - now % 60U;
+        uint32_t limit = WDT_CONFIG_RELOAD_VALUE / 2000U;
+        ticks = (seconds < limit ? seconds : limit) * TIMER_TICKS(1000U);
+    }
+    clock_set_period(ticks);
+}
+
 static void advertising_init(void) {
     APP_ERROR_CHECK(epd_advertising_init(&m_advertising, &m_adv_uuid,
                                           EPD_IS_LITE ? APP_ADV_INTERVAL :
                                               epd_config_ble_settings().interval,
-                                          (EPD_IS_LITE ? 0 : APP_ADV_TIMEOUT_IN_SECONDS * 100),
+                                          0U,
                                           APP_BLE_CONN_CFG_TAG, on_adv_evt));
+    /* Only main may restart after disconnect, after evaluating local time. */
+    m_advertising.adv_modes_config.ble_adv_on_disconnect_disabled = true;
 }
 
 /**@brief Function for initializing the nrf log module.
@@ -1228,15 +1292,10 @@ int main(void) {
          * lite config process (called above) owns lite_nvm_process(). */
         lite_time_process(timestamp(), app_uptime_seconds());
         lite_shutdown_process();
-        if (!m_lite_dfu_pending && !m_lite_shutdown_pending)
+        if (!m_dfu_pending && !m_lite_shutdown_pending)
             ble_epd_idle_process(&m_epd);
-        if (m_lite_adv_restart && !m_lite_dfu_pending && !m_lite_shutdown_pending &&
-            m_conn_handle == BLE_CONN_HANDLE_INVALID) {
-            m_lite_adv_restart = false;
-            advertising_start();
-        }
 #else
-        if (!m_advertising.adv_modes_config.ble_adv_on_disconnect_disabled)
+        if (!m_dfu_pending)
             ble_epd_idle_process(&m_epd);
 #endif
         app_sched_execute();  // 执行调度队列中的事件
@@ -1245,6 +1304,7 @@ int main(void) {
         app_process_reset();
 #endif
         if (ble_epd_take_offline_request(&m_epd)) disconnect_for_run();
+        advertising_process();
         idle_state_handle();  // 处理空闲状态（喂狗、日志处理、进入低功耗）
     }
 }

@@ -250,7 +250,7 @@ production = '\n'.join(function(name) for name in (
     'epd_lite_control_cancel', 'on_connect', 'epd_resource_idle', 'ble_epd_idle_process',
     'epd_service_on_write', 'on_write'))
 main = (root / 'main.c').read_text(encoding='utf-8')
-assert re.search(r'if \(!m_lite_dfu_pending && !m_lite_shutdown_pending\)\s+ble_epd_idle_process', main)
+assert re.search(r'if \(!m_dfu_pending && !m_lite_shutdown_pending\)\s+ble_epd_idle_process', main)
 write = source.split('static void epd_service_on_write(', 1)[1]
 assert write.index('connection_last_activity = app_uptime_seconds()') < write.index('EPD_CMD_EXT')
 cccd = function('on_write')

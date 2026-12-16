@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "EPD_config.h"
+#include "adv_schedule.h"
+#include "epd_features.h"
 #include "epd_refresh_policy.h"
 
 #define NRF_SUCCESS 0U
@@ -25,7 +27,48 @@ typedef enum { BLE_ADV_EVT_FAST, BLE_ADV_EVT_IDLE } ble_adv_evt_t;
 typedef unsigned nrf_gpio_pin_sense_t;
 typedef unsigned nrf_gpiote_events_t;
 enum { GPIOTE_IRQn = 6 };
-static struct { unsigned adv_handle; } m_advertising = {5};
+#define APP_ADV_TIMEOUT_IN_SECONDS 120U
+#define WDT_CONFIG_RELOAD_VALUE 60000U
+#define TIMER_TICKS(ms) (ms)
+#define CLOCK_TIMER_INTERVAL (EPD_IS_LITE ? 10000U : 1000U)
+#define m_clock_timer_id 1U
+static bool masked, valid, quiet;
+static unsigned interval = CLOCK_TIMER_INTERVAL;
+#define CRITICAL_REGION_ENTER() do {assert(!masked); masked=true;} while(0)
+#define CRITICAL_REGION_EXIT() do {assert(masked && interval); masked=false;} while(0)
+static unsigned app_timer_stop(unsigned id) {
+    assert(masked && id==1 && interval); interval=0; return 0;
+}
+static unsigned app_timer_start(unsigned id, unsigned ticks, void *ctx) {
+    assert(masked && id==1 && !interval && !ctx); interval=ticks; return 0;
+}
+#if !EPD_IS_LITE
+static bool app_time_valid(void) { return valid; }
+#endif
+static bool ble_epd_calendar_idle(const void *epd) { (void)epd; return quiet; }
+enum { BLE_ADV_MODE_IDLE, BLE_ADV_MODE_FAST };
+static struct {
+    unsigned adv_handle, adv_mode_current;
+    struct { unsigned ble_adv_fast_interval, ble_adv_fast_timeout; } adv_modes_config;
+} m_advertising = {5};
+static unsigned stops, uptime, now;
+static bool m_dfu_pending, m_boot_discovery;
+static epd_ble_settings_t settings;
+#if EPD_IS_LITE
+static bool m_lite_shutdown_pending, m_lite_adv_restart;
+static bool lite_time_valid(void) { return valid; }
+static bool lite_broadcast_on_demand(void) { return false; }
+static bool lite_broadcast_wakeup_valid(const epd_config_t *cfg) { (void)cfg; return false; }
+static unsigned lite_broadcast_interval(void) { return 1600; }
+static uint32_t lite_broadcast_policy(void) { return settings.adv_policy; }
+static void lite_broadcast_applied(bool demand) { assert(!demand); }
+#else
+static uint32_t m_applied_policy;
+epd_ble_settings_t epd_config_ble_settings(void) { return settings; }
+#endif
+static unsigned app_uptime_seconds(void) { return uptime; }
+static unsigned timestamp(void) { return now; }
+static unsigned sd_ble_gap_adv_stop(unsigned handle) { assert(handle==5); ++stops; return 0; }
 static struct { epd_config_t config; } m_epd;
 static unsigned m_conn_handle = BLE_CONN_HANDLE_INVALID;
 static bool m_wakeup_armed, ready;
@@ -34,7 +77,7 @@ static unsigned starts, disconnects, sleeps, gpio_arm, gpio_disarm;
 static unsigned disconnect_error;
 static bool sense_armed;
 static unsigned epd_advertising_start(void *adv)
-{ assert(adv == &m_advertising); starts++; return 0; }
+{ assert(adv == &m_advertising); m_advertising.adv_mode_current=BLE_ADV_MODE_FAST; starts++; return 0; }
 static unsigned sd_ble_gap_disconnect(unsigned handle, unsigned reason)
 { assert(handle == m_conn_handle && reason == 0x13); disconnects++; return disconnect_error; }
 static bool epd_resources_ready(void) { return ready; }
@@ -71,6 +114,7 @@ int main(void)
     m_conn_handle = BLE_CONN_HANDLE_INVALID;
     disconnect_for_run();
     assert(disconnects == 1);
+#if !EPD_IS_LITE
     /* Full (product 0) remains discoverable even with a legacy wakeup pin. */
     on_adv_evt(BLE_ADV_EVT_IDLE);
     assert(starts == 2 && sleeps == 0 && !m_wakeup_armed && gpio_arm == 0);
@@ -101,5 +145,54 @@ int main(void)
     m_epd.config.display_mode = MODE_PICTURE;
     on_adv_evt(BLE_ADV_EVT_IDLE);
     assert(starts == 8 && sleeps == 0 && !m_wakeup_armed);
-    puts("PASS: Full advertising timeout stays discoverable with legacy pins in clock/picture modes");
+#else
+    setup_wakeup_pin(7);
+    GPIOTE_IRQHandler();
+    assert(!m_wakeup_armed && m_lite_adv_restart && starts==1);
+    m_lite_adv_restart=false;
+    on_adv_evt(BLE_ADV_EVT_IDLE);
+    assert(m_lite_adv_restart);
+#endif
+    unsigned baseline = starts;
+    settings.adv_policy = ADV_OFF;
+    m_boot_discovery = true;
+    uptime=119; advertising_process(); assert(!stops);
+    uptime=120; advertising_process(); advertising_process(); assert(stops==1 && starts==baseline);
+    settings.adv_policy = ADV_DAILY | (480U << 11) | 495U;
+    valid=true;
+    now=480*60-1; advertising_process(); assert(starts==baseline);
+    now++; advertising_process(); advertising_process(); assert(starts==baseline+1);
+    now=495*60; advertising_process(); assert(stops==2);
+    settings.adv_policy = ADV_DAILY | (1380U << 11) | 60U;
+    now=23*3600; m_dfu_pending=true; advertising_process(); assert(starts==baseline+1);
+    m_dfu_pending=false; advertising_process(); assert(starts==baseline+2);
+    now=86400; advertising_process(); assert(stops==2);
+    now+=3600; advertising_process(); assert(stops==3);
+    valid=false; quiet=true; now=0; advertising_process();
+    assert(starts==baseline+2 && interval==30000);
+    quiet=false; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
+    quiet=true; valid=true; now=23*3600-8; advertising_process();
+    assert(interval==8000 && starts==baseline+2);
+    now+=8; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL && starts==baseline+3);
+    settings.adv_policy=ADV_OFF; now=86398; advertising_process();
+    assert(stops==4 && interval==2000);
+    now=86400; advertising_process(); assert(interval==30000);
+    m_conn_handle=42; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
+    /* Simulate an otherwise idle day. No early opening or extra radio
+     * restarts, and at most 30 s between maintenance opportunities. */
+    m_conn_handle=BLE_CONN_HANDLE_INVALID;
+    settings.adv_policy=ADV_DAILY | (480U << 11) | 490U;
+    unsigned wakes=0, radio_seconds=0;
+    for (now=0; now<86400U; now+=interval/1000U) {
+        advertising_process();
+        assert(interval>=1000 && interval<=30000);
+        bool broadcasting = m_advertising.adv_mode_current==BLE_ADV_MODE_FAST;
+        assert(broadcasting==(now>=480*60 && now<490*60));
+        if (broadcasting) radio_seconds+=interval/1000U;
+        ++wakes;
+    }
+    assert(now==86400 && radio_seconds==600 && starts==baseline+4 && stops==5);
+    assert(wakes==2860U+600000U/CLOCK_TIMER_INTERVAL);
+    printf("PASS: %s boot recovery, invalid clock, overnight, DFU, %u timer wakes/day with 10 min advertising\n",
+           EPD_PROFILE_NAME, wakes);
 }

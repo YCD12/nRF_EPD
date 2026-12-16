@@ -17,6 +17,7 @@
 #include "resource_store.h"
 #include "resource_layout.h"
 #include "epd_ext_protocol.h"
+#include "adv_schedule.h"
 #if EPD_IS_LITE
 #include "lite_time.h"
 #include "lite_broadcast.h"
@@ -153,11 +154,13 @@ void epd_config_readback_process(ble_epd_t *p_epd)
 }
 
 #if !EPD_IS_LITE
-static void encode_broadcast(uint8_t *value, uint16_t interval)
+static void encode_broadcast(uint8_t *value, uint16_t interval, uint32_t policy)
 {
-    /* Always discoverable: mode, interval (LE), schema, reserved. */
-    resource_put_u32(value, (uint32_t)interval << 8 | (uint32_t)EPD_EXT_SCHEMA_V1 << 24);
-    value[4] = 0U;
+    value[0] = (uint8_t)(policy >= ADV_DAILY ? policy >> 16 : policy);
+    value[1] = (uint8_t)interval;
+    value[2] = (uint8_t)(interval >> 8);
+    value[3] = policy >= ADV_DAILY ? (uint8_t)policy : EPD_EXT_SCHEMA_V1;
+    value[4] = (uint8_t)(policy >> 8);
 }
 
 uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t *reply)
@@ -179,7 +182,8 @@ uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t 
     uint32_t revision;
     if (set) {
         if (broadcast) {
-            if (q[5] > 1U || q[8] != EPD_EXT_SCHEMA_V1 || q[9] != 0U) return EPD_EXT_RESP_HEADER_LEN;
+            settings.adv_policy = adv_policy_decode(q + 5);
+            if (!adv_policy_valid(settings.adv_policy)) return EPD_EXT_RESP_HEADER_LEN;
             settings.interval = resource_decode_u16(q + 6);
             if (settings.interval < EPD_ADV_INTERVAL_MIN || settings.interval > EPD_ADV_INTERVAL_MAX)
                 return EPD_EXT_RESP_HEADER_LEN;
@@ -197,7 +201,8 @@ uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t 
         if (broadcast) {
             resource_put_u32(reply + 5, revision);
             resource_put_u32(reply + 9, persistent_record_data_crc(q + 5, 5U));
-            reply[13] = settings.interval != app_applied_advertising_interval();
+            reply[13] = settings.interval != app_applied_advertising_interval() ||
+                        settings.adv_policy != app_applied_advertising_policy();
             return 14U;
         }
     }
@@ -209,9 +214,10 @@ uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t 
         return 7U;
     }
     uint16_t applied = app_applied_advertising_interval();
-    encode_broadcast(reply + 5, settings.interval);
-    encode_broadcast(reply + 10, applied);
-    reply[15] = settings.interval != applied;
+    uint32_t applied_policy = app_applied_advertising_policy();
+    encode_broadcast(reply + 5, settings.interval, settings.adv_policy);
+    encode_broadcast(reply + 10, applied, applied_policy);
+    reply[15] = settings.interval != applied || settings.adv_policy != applied_policy;
     return 16U;
 }
 #endif

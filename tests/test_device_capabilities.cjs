@@ -746,3 +746,130 @@ test('navigation hides unsupported workspaces without unmounting drafts; hashes 
   f.links[2].dispatch('click');
   assert.equal(f.panels[2].hidden,false); assert.equal(f.panels[2].value,'draft stays');
 });
+
+test('Full and Lite save and restore nightly discovery and complete shutdown', async () => {
+  for (const high of [0x14, 0x7e]) {
+    const f = fixture();
+    f.identity([0x21,1,3,high,255,15]);
+    f.run(`runDeviceOperation=async(kind,action)=>action({});
+      let savedAdv;
+      broadcastRequest=async(op,payload)=>{
+        if(op){savedAdv=payload;return new Uint8Array(14);}
+        return Uint8Array.from([0xad,0,2,1,0,...savedAdv,0,0x40,6,1,0,1]);
+      };`);
+    f.element('liteBroadcastMode').value='3';
+    f.element('liteBroadcastInterval').value='1000';
+    f.element('broadcastStart').value='23:00';
+    f.element('broadcastEnd').value='23:00';
+    await assert.rejects(f.run('saveBroadcastSettings()'),/不能相同/);
+    f.element('broadcastEnd').value='01:00';
+    await f.run('saveBroadcastSettings()');
+    assert.deepEqual(JSON.parse(f.run('JSON.stringify(savedAdv)')),[0xab,64,6,60,32]);
+    assert.equal(f.element('broadcastStart').value,'23:00');
+    assert.equal(f.element('broadcastEnd').value,'01:00');
+    f.element('liteBroadcastInterval').value='';
+    f.element('liteBroadcastMode').value='2';
+    f.run('updateBroadcastFields()');
+    assert.equal(f.element('liteBroadcastInterval').disabled,true);
+    assert.equal(f.element('liteBroadcastInterval').value,'1000');
+    f.element('liteBroadcastInterval').value='invalid';
+    await f.run('saveBroadcastSettings()');
+    assert.deepEqual(JSON.parse(f.run('JSON.stringify(savedAdv)')),[2,64,6,1,0]);
+    assert.equal(f.element('liteBroadcastMode').value,'2');
+    assert.equal(f.element('broadcastRecovery').hidden,false);
+    f.identity([0x21,1,3,high,255,7]);
+    assert.equal(f.element('broadcastDaily').hidden,true);
+    assert.equal(f.element('liteBroadcastMode').value,'0');
+  }
+});
+
+test('broadcast save rejects a stale mode, interval or schedule even with a successful ACK', async () => {
+  for (const index of [0, 1, 2, 3, 4]) {
+    const f = fixture();
+    f.identity([0x21,1,3,0x7e,255,15]);
+    f.run(`const notices = [];
+      showToast = message => notices.push(message);
+      let sent;
+      broadcastRequest = async (op, payload) => {
+        if (op) { sent = payload; return new Uint8Array(14); }
+        const saved = sent.slice();
+        saved[${index}] ^= ${index === 0 ? 2 : 1};
+        return Uint8Array.from([0xad,0,2,1,0,...saved,...sent,1]);
+      };
+      savedBroadcastInterval = 1600;`);
+    f.element('liteBroadcastMode').value = index === 0 ? '2' : '3';
+    f.element('liteBroadcastInterval').value = '1000';
+    f.element('broadcastStart').value = '23:00';
+    f.element('broadcastEnd').value = '01:00';
+    assert.equal(await f.run('saveBroadcastSettings()'), false);
+    assert.match(f.element('liteBroadcastState').textContent, /回读不一致/);
+    assert.equal(f.run('notices.length'), 1);
+    assert.match(f.run('notices[0]'), /回读不一致/);
+    if (index === 0) assert.equal(f.element('liteBroadcastMode').value, '0');
+  }
+});
+
+test('broadcast controls stay locked through SET and GET and recover from timeouts', async () => {
+  for (const failure of ['set', 'get', 'length', 'none']) {
+    const f = fixture();
+    f.identity([0x21,1,3,0x7e,255,15]);
+    f.run(`const notices = []; showToast = text => notices.push(text);
+      let finishSet, finishGet;
+      broadcastRequest = op => new Promise((resolve, reject) => {
+        if (op) finishSet = value => value ? resolve(value) : reject(new Error('提交超时'));
+        else finishGet = value => value ? resolve(value) : reject(new Error('回读超时'));
+      });`);
+    const state = f.element('liteBroadcastState');
+    state.textContent = '已保存关闭广播，断开连接后无法搜索。';
+    f.element('liteBroadcastMode').value = '3';
+    f.element('liteBroadcastInterval').value = '1000';
+    f.element('broadcastStart').value = '23:00';
+    f.element('broadcastEnd').value = '01:00';
+    const checkLocked = locked => {
+      for (const id of ['liteBroadcastMode', 'liteBroadcastInterval', 'broadcastStart', 'broadcastEnd', 'saveBroadcastButton'])
+        assert.equal(f.element(id).disabled, locked, id);
+    };
+    const save = f.run('saveBroadcastSettings()');
+    checkLocked(true);
+    assert.match(state.textContent, /正在保存/);
+    if (failure === 'set') f.run('finishSet(null)');
+    else {
+      f.run('finishSet(new Uint8Array(14))');
+      await new Promise(resolve => setImmediate(resolve));
+      checkLocked(true);
+      assert.match(state.textContent, /正在核对/);
+      if (failure === 'get') f.run('finishGet(null)');
+      else if (failure === 'length') f.run('finishGet(new Uint8Array(5))');
+      else f.run('finishGet(Uint8Array.from([0xad,0,2,1,0,0xab,64,6,60,32,2,64,6,1,0,1]))');
+    }
+    assert.equal(await save, failure === 'none');
+    checkLocked(false);
+    assert.match(state.textContent, failure === 'none' ? /已保存每日时段/ : /未能确认/);
+    assert.match(f.run('notices[0]'), failure === 'none' ? /已保存/ : /未确认/);
+  }
+});
+
+test('late broadcast readback cannot overwrite a new connection', async () => {
+  const f = fixture();
+  f.identity([0x21,1,3,0x14,255,15]);
+  f.run(`const notices = []; showToast = text => notices.push(text);
+    let finishGet;
+    broadcastRequest = async op => op ? new Uint8Array(14) : new Promise(resolve => { finishGet = resolve; });`);
+  f.element('liteBroadcastMode').value = '0';
+  f.element('liteBroadcastInterval').value = '1000';
+  const save = f.run('saveBroadcastSettings()');
+  await new Promise(resolve => setImmediate(resolve));
+  f.run('disconnect()');
+  assert.equal(f.element('liteBroadcastState').textContent, '');
+  f.run('gattServer = {connected:true}; epdCharacteristic = {};');
+  f.identity([0x21,1,3,0x7e,255,15]);
+  f.run(`const oldRequest = finishGet;
+    broadcastRequest = async () => Uint8Array.from([0xad,0,2,1,0,2,64,6,1,0,2,64,6,1,0,0]);`);
+  await f.run('loadBroadcastSettings()');
+  f.run('oldRequest(Uint8Array.from([0xad,0,2,1,0,0,64,6,1,0,0,64,6,1,0,0]))');
+  assert.equal(await save, false);
+  assert.match(f.element('liteBroadcastState').textContent, /已保存关闭广播/);
+  assert.equal(f.element('liteBroadcastMode').disabled, false);
+  assert.equal(f.element('liteBroadcastInterval').disabled, true);
+  assert.equal(f.run('notices.length'), 0);
+});

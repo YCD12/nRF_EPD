@@ -1,4 +1,5 @@
 #include "lite_broadcast.h"
+#include "adv_schedule.h"
 #include "lite_nvm.h"
 #include "resource_store.h"
 #include "epd_ext_protocol.h"
@@ -163,5 +164,21 @@ int main(void) {
     lite_broadcast_init();assert(lite_idle_timeout_seconds()==0 && lite_broadcast_interval()==1609);
     stored_idle[0]=0; /* Unrelated metadata cannot change the connection policy. */
     lite_broadcast_init();assert(lite_idle_timeout_seconds()==EPD_IDLE_TIMEOUT_DEFAULT_S);
+    set[5]=0x80;set[8]=set[9]=0; /* equal endpoints */
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    response(5,RS_INVALID);lite_broadcast_response_sent();
+    assert(!adv_policy_valid(ADV_DAILY | (1440U << 11)));
+    assert(!adv_policy_valid(ADV_DAILY | 1440U));
+    set[5]=0xab;set[8]=60;set[9]=0x20; /* 23:00 to 01:00 */
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    complete=success=true;lite_broadcast_process(&config);
+    response(14,RS_OK);lite_broadcast_response_sent();
+    lite_broadcast_init();
+    assert(lite_broadcast_policy()==(ADV_DAILY | (1380U << 11) | 60U));
+    set[5]=2;set[8]=1;set[9]=0;
+    lite_broadcast_request(set,10,7);lite_broadcast_process(&config);
+    complete=success=true;lite_broadcast_process(&config);
+    response(14,RS_OK);lite_broadcast_response_sent();
+    lite_broadcast_init();assert(lite_broadcast_policy()==ADV_OFF);
     puts("PASS: broadcast and idle settings, durable ACK, dedup, failure and reconnect");
 }

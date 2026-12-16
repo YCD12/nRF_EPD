@@ -123,6 +123,8 @@ let lastDeviceConfig = null;
 let deviceCapabilities = 0;
 let deviceCapabilitiesKnown = false;
 let deviceModelId = null;
+let broadcastScheduleSupported = false;
+let savedBroadcastInterval = null;
 let rgbLedSupported = false;
 let rgbLedMask = 0;
 let rgbPwmSupported = false;
@@ -373,6 +375,8 @@ function applyDeviceIdentity(data) {
   deviceCapabilitiesKnown = data.byteLength >= 4;
   deviceCapabilities = deviceCapabilitiesKnown ? data.getUint16(2, true) : 0;
   deviceModelId = data.byteLength >= 5 ? data.getUint8(4) : null;
+  savedBroadcastInterval = null;
+  broadcastScheduleSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 8);
   rgbTimerSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 4);
   rgbPwmSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 2);
   rgbLedSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 1);
@@ -666,26 +670,63 @@ async function broadcastRequest(op, payload, owner, timeoutMs = 30000, record = 
   }
 }
 
+function updateBroadcastFields(busy = !!DeviceOperations.current) {
+  const mode = document.getElementById('liteBroadcastMode').value;
+  document.getElementById('broadcastTimes').hidden = mode !== '3';
+  document.getElementById('broadcastRecovery').hidden = mode !== '2' && mode !== '3';
+  const interval = document.getElementById('liteBroadcastInterval');
+  interval.disabled = busy || mode === '2';
+  document.getElementById('broadcastStart').disabled = busy;
+  document.getElementById('broadcastEnd').disabled = busy;
+  if (mode === '2' && savedBroadcastInterval !== null) interval.value = String(savedBroadcastInterval * 0.625);
+}
+
+function broadcastMinutes(id) {
+  const time = document.getElementById(id).value;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('请填写有效的开启和关闭时间');
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+}
+
+function broadcastTime(minutes) {
+  return [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+
 async function loadBroadcastSettings(owner, timeoutMs) {
+  const generation = connectionGeneration;
   const response = await broadcastRequest(0, [], owner, timeoutMs);
+  if (generation !== connectionGeneration) throw new Error('连接已变化，已取消广播设置回读');
   if (response.length !== 16) throw new Error('广播设置回读长度错误');
   const demandSupported = deviceOnDemandWakeSupported();
-  document.getElementById('liteBroadcastMode').value = demandSupported ? String(response[5]) : '0';
-  document.getElementById('liteBroadcastInterval').value = String((response[6] | response[7] << 8) * 0.625);
+  const daily = broadcastScheduleSupported && (response[5] & 0xc0) === 0x80;
+  if (daily) {
+    const packed = (response[5] & 63) << 16 | response[9] << 8 | response[8];
+    document.getElementById('broadcastStart').value = broadcastTime(packed >>> 11);
+    document.getElementById('broadcastEnd').value = broadcastTime(packed & 2047);
+  }
+  const mode = daily ? 3 : broadcastScheduleSupported && response[5] === 2 ? 2 :
+    demandSupported && response[5] === 1 ? 1 : 0;
+  document.getElementById('liteBroadcastMode').value = String(mode);
+  updateBroadcastFields();
+  savedBroadcastInterval = response[6] | response[7] << 8;
+  document.getElementById('liteBroadcastInterval').value = String(savedBroadcastInterval * 0.625);
   document.getElementById('liteWakeupPin').value = demandSupported && lastDeviceConfig?.[8] < 32 ? String(lastDeviceConfig[8]) : '';
-  document.getElementById('liteBroadcastState').textContent = !demandSupported && (response[5] || response[10])
+  document.getElementById('liteBroadcastState').textContent = !demandSupported && (response[5] === 1 || response[10] === 1)
     ? '此产品不支持按需唤醒，请保存常驻广播设置并断开连接以应用。'
+    : mode === 2 ? '已保存关闭广播，断开连接后无法搜索。'
+    : mode === 3 ? '已保存每日时段，断开连接后按设备时间执行。'
     : response[15] ? '已保存，下一次广播时生效。' : '当前广播参数已生效。';
+  return response.subarray(5, 10); // 已保存的配置，后五字节是上一次广播使用的参数。
 }
 
 async function saveBroadcastSettings() {
   return runDeviceOperation('broadcast', async owner => {
     const mode = Number(document.getElementById('liteBroadcastMode').value);
-    if (!Number.isInteger(mode) || mode < 0 || mode > 1) throw new Error('广播模式无效');
+    if (!Number.isInteger(mode) || mode < 0 || mode > 3 || (mode >= 2 && !broadcastScheduleSupported)) throw new Error('广播模式无效');
     if (mode === 1 && !deviceOnDemandWakeSupported()) throw new Error('按需唤醒仅支持产品类型 3');
     const ms = Number(document.getElementById('liteBroadcastInterval').value);
-    const interval = Math.round(ms / 0.625);
-    if (!Number.isFinite(ms) || interval < 32 || interval > 16384) throw new Error('广播间隔须为 20–10240 毫秒');
+    const interval = mode === 2 ? savedBroadcastInterval : Math.round(ms / 0.625);
+    if (interval === null) throw new Error('未读取到设备广播间隔，请重新连接');
+    if (!Number.isInteger(interval) || interval < 32 || interval > 16384) throw new Error('广播间隔须为 20–10240 毫秒');
     if (mode === 1) {
       const text = document.getElementById('liteWakeupPin').value.trim();
       const pin = Number(text);
@@ -700,9 +741,39 @@ async function saveBroadcastSettings() {
         if (saved[8] !== pin) throw new Error('唤醒 GPIO 回读不一致');
       }
     }
-    const response = await broadcastRequest(1, [mode, interval & 255, interval >> 8, 1, 0], owner);
-    if (response.length !== 14) throw new Error('广播提交确认长度错误');
-    await loadBroadcastSettings(owner);
+    const payload = [mode, interval & 255, interval >> 8, 1, 0];
+    if (mode === 3) {
+      const start = broadcastMinutes('broadcastStart'), end = broadcastMinutes('broadcastEnd');
+      if (start === end) throw new Error('开启和关闭时间不能相同');
+      const packed = start << 11 | end;
+      payload[0] = 0x80 | packed >>> 16;
+      payload[3] = packed & 255;
+      payload[4] = packed >>> 8 & 255;
+    }
+    const state = document.getElementById('liteBroadcastState');
+    const generation = connectionGeneration;
+    state.textContent = '正在保存广播设置…';
+    let saved;
+    try {
+      const response = await broadcastRequest(1, payload, owner);
+      if (generation !== connectionGeneration) return false;
+      if (response.length !== 14) throw new Error('广播提交确认长度错误');
+      state.textContent = '正在核对设备保存的广播设置…';
+      saved = await loadBroadcastSettings(owner);
+      if (generation !== connectionGeneration) return false;
+    } catch (error) {
+      if (generation === connectionGeneration) {
+        state.textContent = '未能确认设备的广播设置，请重新连接核对。若搜索不到设备，请重启后在 120 秒内连接。';
+        showToast('广播设置未确认，请重新连接核对');
+      }
+      throw error;
+    }
+    if (payload.some((byte, index) => byte !== saved[index])) {
+      const message = '广播设置回读不一致，已显示设备保存的值，请核对后重试。';
+      state.textContent = message;
+      showToast(message);
+      throw new Error(message);
+    }
     showToast('广播设置已保存，断开连接后应用');
     return true;
   });
@@ -1033,6 +1104,10 @@ function resetVariables() {
   deviceCapabilities = 0;
   deviceCapabilitiesKnown = false;
   deviceModelId = null;
+  savedBroadcastInterval = null;
+  const broadcastState = document.getElementById('liteBroadcastState');
+  if (broadcastState) broadcastState.textContent = '';
+  broadcastScheduleSupported = false;
   rgbLedSupported = rgbPwmSupported = rgbTimerSupported = false;
   resetRgbLed();
   deviceTimeStatus = null;
@@ -1992,8 +2067,13 @@ function updateButtonStatus(forceDisabled = false) {
   if (demandOption) demandOption.hidden = demandOption.disabled = !demandSupported;
   const broadcastMode = document.getElementById('liteBroadcastMode');
   if (broadcastMode) {
-    if (!demandSupported) broadcastMode.value = '0';
-    broadcastMode.disabled = !!status || !demandSupported;
+    for (const id of ['broadcastDaily', 'broadcastOff']) {
+      const option = document.getElementById(id);
+      option.hidden = option.disabled = !broadcastScheduleSupported;
+    }
+    if (!broadcastScheduleSupported && !demandSupported) broadcastMode.value = '0';
+    broadcastMode.disabled = !!status || !(demandSupported || broadcastScheduleSupported);
+    updateBroadcastFields(!!status);
   }
   const wakeupLabel = document.getElementById('liteWakeupPinLabel');
   if (wakeupLabel) wakeupLabel.hidden = !demandSupported;

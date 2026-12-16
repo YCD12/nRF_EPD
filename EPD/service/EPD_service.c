@@ -487,6 +487,25 @@ static bool epd_resource_idle(const ble_epd_t *p_epd)
            !epd_config_busy() && calendar_annotations_store_maintenance_ready();
 }
 
+/* Only the standalone calendar can defer maintenance until the next minute.
+ * Keep the normal tick while display, power or persistence work is pending. */
+bool ble_epd_calendar_idle(const ble_epd_t *p_epd)
+{
+    return p_epd->config.display_mode == MODE_CALENDAR &&
+           !p_epd->disconnect_pending && !p_epd->low_battery_screen_active &&
+           !p_epd->battery_poll_pending && !p_epd->battery_blink_pending &&
+           !p_epd->display_queue.pending && !p_epd->display_queue.processing &&
+           !p_epd->display_queue.scheduled && !epd_display_retry_scheduled() &&
+#if EPD_IS_LITE
+           !lite_nvm_busy() && !lite_broadcast_busy() &&
+           lite_time_shutdown_ready(timestamp(), app_uptime_seconds()) &&
+#else
+           !epd_config_read_pending() && !epd_resources_load_pending() &&
+           !resource_protocol_entered() && !resource_transfer_busy() &&
+#endif
+           epd_resource_idle(p_epd);
+}
+
 #if EPD_FEATURE_IDLE_DISCONNECT
 /* Last-busy + in-flight protection, not a link-supervision timeout. Keep the
  * existing disconnect event as the sole owner of cancellation/GPIO cleanup.
@@ -935,7 +954,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
 #else
             0xFFU,
 #endif
-            EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER,
+            EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER | EPD_CAP_EXT_ADV_SCHEDULE,
         },
     };
     /* Compile-time guard: profile capability bits must match the negotiated
