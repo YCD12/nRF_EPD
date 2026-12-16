@@ -31,11 +31,7 @@ uint32_t resource_get_u32(const uint8_t *p)
 
 void resource_put_u32(uint8_t *p, uint32_t v)
 {
-#if defined(__GNUC__) && defined(__ARMEL__) && defined(__ARM_FEATURE_UNALIGNED)
-    __builtin_memcpy(p, &v, sizeof(v));
-#else
-    for (unsigned i = 0; i < 4U; ++i) p[i] = (uint8_t)(v >> (8U * i));
-#endif
+    resource_encode_u32(p, v);
 }
 
 void resource_store_render_begin(void)

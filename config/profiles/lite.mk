@@ -3,7 +3,8 @@
 PROFILE_OUTPUT_DIR ?= _build_lite
 PROFILE_CFLAGS += -DEPD_PROFILE_LITE=1
 # Save Flash without -fipa-pta, which cannot see output writes in SoftDevice SVC stubs.
-PROFILE_OPT += -fno-inline-small-functions
+PROFILE_OPT += -fno-inline-small-functions -fno-tree-dominator-opts -fno-schedule-insns2 -fno-guess-branch-probability
+PROFILE_OPT += -fno-early-inlining -fno-forward-propagate -fno-reorder-blocks -fno-if-conversion
 
 # P1 scaffold: the model registry is profile-conditioned inside epd_models.c.
 # Sources that become exclusive to full (external Flash/resource/animation

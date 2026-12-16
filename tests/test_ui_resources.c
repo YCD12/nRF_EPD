@@ -60,7 +60,28 @@ static void test_conditional_clocks_require_full_refresh(void) {
     assert(ui_resources_clock_geom(true, 800, 480, &geom) && geom.partial_allowed);
     assert(ui_resources_clock_geom(false, 800, 480, &geom) && geom.partial_allowed);
 }
+static void test_clock_outer_digits(void) {
+    reset();
+    clock_refresh_geom_t geom;
+    assert(ui_resources_clock_geom(true, 800, 480, &geom));
+    const ui_component_t *clock = ui_resource_component(UI_COMP_CLOCK_TIME);
+    assert(clock);
+    unsigned at = clock->params_offset + 2U * UI_CLOCK_OFFSET_X;
+    int shift = clock->w - geom.face_x - geom.face_w;
+    assert(shift >= 0 && shift < 200 && resource_decode_u16(payload + at) == 0);
+    /* Last minute digit touches the right edge, then crosses it by one pixel. */
+    reset();
+    put16(payload + at, shift);
+    assert(ui_resources_init());
+    reset();
+    put16(payload + at, shift + 1);
+    assert(!ui_resources_init());
+    reset();
+    put16(payload + at, -geom.face_x - 1);
+    assert(!ui_resources_init());
+}
 int main(void) {
+    test_clock_outer_digits();
     test_conditional_clocks_require_full_refresh();
     _Static_assert(sizeof(ui_component_t) == 32, "UIR2 wire layout");
     reset();

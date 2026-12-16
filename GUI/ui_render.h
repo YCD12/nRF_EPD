@@ -71,7 +71,7 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
         !GUI_TodoFontMatches(todo_items_font_size(), todo_items_font_key()))
         todo_items_suspend_display();
     gui_set_font(gfx, font);
-    GFX_setTextColor(gfx, ui_color(s[UI_TODO_TEXT_COLOR]), ui_color(c->background));
+    gui_text_color(gfx, c, s[UI_TODO_TEXT_COLOR]);
     if (!todo_items_select(data->timestamp, !data->todo_time_pending, &selection)) {
         s_render_valid = false;
         return;
@@ -364,7 +364,7 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
     for (uint8_t pass = 0; pass < 2; pass++) {
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
         GFX_setFontMode(gfx, 1);
-        GFX_setTextColor(gfx, ui_color(c->foreground), ui_color(c->background));
+        gui_text_color(gfx, c, c->foreground);
         int16_t x = c->x + (c->align == 1 ? (c->w - width) / 2 : c->align == 2 ? c->w - width : 0);
         GFX_setCursor(gfx, pass ? x : 0, c->y + style[UI_TEXT_BASELINE]);
         uint8_t *p = (uint8_t *)source;
@@ -377,7 +377,7 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
                     gui_set_font(gfx, (gui_font_id_t)(&c->font_primary)[n]);
                     GFX_setFontMode(gfx, 1);
                 } else
-                    GFX_setTextColor(gfx, ui_color(n), ui_color(c->background));
+                    gui_text_color(gfx, c, n);
                 continue;
             }
             char *text;

@@ -91,6 +91,15 @@ static inline uint32_t resource_decode_u32(const uint8_t *p)
 #endif
 }
 
+static inline void resource_encode_u32(uint8_t *p, uint32_t value)
+{
+#if defined(__GNUC__) && defined(__ARMEL__) && defined(__ARM_FEATURE_UNALIGNED)
+    __builtin_memcpy(p, &value, sizeof(value));
+#else
+    for (unsigned i = 0; i < 4U; ++i) p[i] = (uint8_t)(value >> (8U * i));
+#endif
+}
+
 static inline bool resource_text_terminated(const char *text, size_t length)
 {
     while (length--) {

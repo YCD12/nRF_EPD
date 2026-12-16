@@ -95,40 +95,34 @@ static bool clock_geometry(const ui_component_t *c, const int16_t *s, clock_refr
     ui_resource_clock_layout(c, s, &layout);
     int scale = c->value0, step = layout.step, block = layout.block;
     int x = layout.x, y = layout.y, minute = layout.minute;
-    int minx = c->w, miny = c->h, maxx = 0, maxy = 0;
-    if (x < 0 || y < 0 || block < 1)
+    int maxx = 0, maxy = 0;
+    if (x < 0 || y < 0 || block < 1 || step < 0 || minute < 0)
         return false;
-    for (uint8_t n = 0; n < 4; n++)
-        for (uint8_t seg = 0; seg < 7; seg++) {
-            const int16_t *a = s + UI_CLOCK_SEGMENT_0_X_SCALE + 5U * seg;
-            int sx = x + (n < 2 ? n * step : minute + (n - 2) * step) + a[0] * scale + a[1];
-            int sy = y + a[2] * scale + a[3];
-            int w = a[4] ? (s[UI_CLOCK_HORIZONTAL_LENGTH] + 2) * scale : 2 * scale;
-            int h = a[4] ? 2 * scale : (s[UI_CLOCK_VERTICAL_LENGTH] + 2) * scale;
-            if (sx < minx)
-                minx = sx;
-            if (sy < miny)
-                miny = sy;
-            if (sx + w > maxx)
-                maxx = sx + w;
-            if (sy + h > maxy)
-                maxy = sy + h;
-        }
+    /* All four digits use the same seven segments at horizontal offsets
+     * 0, step, minute and minute + step. Only the two extremes affect bounds. */
+    for (uint8_t seg = 0; seg < 7; seg++) {
+        const int16_t *a = s + UI_CLOCK_SEGMENT_0_X_SCALE + 5U * seg;
+        int sx = x + a[0] * scale + a[1];
+        int sy = y + a[2] * scale + a[3];
+        int w = a[4] ? (s[UI_CLOCK_HORIZONTAL_LENGTH] + 2) * scale : 2 * scale;
+        int h = a[4] ? 2 * scale : (s[UI_CLOCK_VERTICAL_LENGTH] + 2) * scale;
+        if (sx < 0 || sy < 0) return false;
+        int right = sx + minute + step + w;
+        if (right > maxx) maxx = right;
+        if (sy + h > maxy) maxy = sy + h;
+    }
     for (uint8_t i = 0; i < 2; i++) {
         int sx = x + block + s[UI_CLOCK_HOUR_GAP] * scale;
         int sy =
             y + s[UI_CLOCK_COLON_TOP + 2U * i] * scale / 2 + s[UI_CLOCK_COLON_TOP_BIAS + 2U * i];
         int w = s[UI_CLOCK_COLON_WIDTH] * scale, h = s[UI_CLOCK_COLON_HEIGHT] * scale;
-        if (sx < minx)
-            minx = sx;
-        if (sy < miny)
-            miny = sy;
+        if (sx < 0 || sy < 0) return false;
         if (sx + w > maxx)
             maxx = sx + w;
         if (sy + h > maxy)
             maxy = sy + h;
     }
-    if (minx < 0 || miny < 0 || maxx > c->w || maxy > c->h)
+    if (maxx > c->w || maxy > c->h)
         return false;
     if (g) {
         memset(g, 0, sizeof(*g));

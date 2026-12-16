@@ -27,5 +27,5 @@ void resource_store_abort(void) {}
 uint16_t resource_store_active(void) { return 0; }
 uint32_t resource_store_received(void) { return 0; }
 uint32_t resource_store_accepted(void) { return 0; }
-uint32_t resource_get_u32(const uint8_t *p) { return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24); }
-void resource_put_u32(uint8_t *p,uint32_t n) { for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(n>>(8*i)); }
+uint32_t resource_get_u32(const uint8_t *p) { return resource_decode_u32(p); }
+void resource_put_u32(uint8_t *p, uint32_t n) { resource_encode_u32(p, n); }

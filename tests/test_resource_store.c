@@ -780,6 +780,10 @@ static void test_protocol_defined_replies(void)
 
 int main(void)
 {
+    uint8_t wire[6] = {0x55, 0, 0, 0, 0, 0xaa};
+    resource_put_u32(wire + 1, 0xFEDCBA98U);
+    assert(memcmp(wire, (uint8_t[]){0x55, 0x98, 0xba, 0xdc, 0xfe, 0xaa}, sizeof(wire)) == 0);
+    assert(resource_get_u32(wire + 1) == 0xFEDCBA98U);
     assert(crc((const uint8_t *)"123456789", 9) == 0xCBF43926UL);
     test_boundaries();
     test_verified_metadata();

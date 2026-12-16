@@ -43,6 +43,12 @@
 static Adafruit_GFX m_gui_gfx;
 static bool s_render_valid;
 static uint16_t ui_color(uint8_t color);
+
+static void gui_text_color(Adafruit_GFX *gfx, const ui_component_t *component, uint8_t foreground)
+{
+    GFX_setTextColor(gfx, ui_color(foreground), ui_color(component->background));
+}
+
 #if EPD_FEATURE_TODO
 static char m_todo_ellipsis[UI_TEXT_BYTES];
 #endif
@@ -567,7 +573,7 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
             GFX_fillCircle(gfx, cell.bx + cell.cr, today_y, s[UI_GRID_TODAY_RADIUS], accent);
             GFX_setTextColor(gfx, ui_color(s[UI_GRID_TODAY_TEXT]), accent);
         } else {
-            GFX_setTextColor(gfx, ui_color(cell.weekend ? s[UI_GRID_WEEKEND_COLOR] : layout->foreground), ui_color(layout->background));
+            gui_text_color(gfx, layout, cell.weekend ? s[UI_GRID_WEEKEND_COLOR] : layout->foreground);
         }
         GFX_setCursor(gfx, day_x, day_y);
         GFX_write(gfx, day_text, digit);
@@ -585,7 +591,7 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
 
         if (GetFestival(year, month, day, (uint8_t)cell.actual_week, &dayLunar, festival_buf)) {
             festival = festival_buf;
-            if (day != tm->tm_mday) GFX_setTextColor(gfx, ui_color(s[UI_GRID_FESTIVAL_COLOR]), ui_color(layout->background));
+            if (day != tm->tm_mday) gui_text_color(gfx, layout, s[UI_GRID_FESTIVAL_COLOR]);
         } else if (dayLunar.Date == 1) {
             format_lunar_month(festival_buf, LUNAR_LeapName(dayLunar.IsLeap),
                                LUNAR_MonthName(dayLunar.Month));
@@ -730,7 +736,7 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
             if (holiday.text_x + badge.right > gfx->clip_right) holiday.text_x = gfx->clip_right - badge.right;
 #endif
             GFX_setFontMode(gfx, 1);
-            GFX_setTextColor(gfx, ui_color(work ? s[UI_GRID_WORK_COLOR] : s[UI_GRID_REST_COLOR]), ui_color(layout->background));
+            gui_text_color(gfx, layout, work ? s[UI_GRID_WORK_COLOR] : s[UI_GRID_REST_COLOR]);
             GFX_setCursor(gfx, holiday.text_x, holiday.text_y);
             GFX_puts(gfx, holiday_label);
 #if EPD_FEATURE_ANNOTATIONS

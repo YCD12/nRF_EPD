@@ -18,6 +18,7 @@
 #include "epd_cmd_policy.h"
 #include "epd_refresh_policy.h"
 #include "epd_rle.h"
+#include "resource_store.h"
 
 /* RLE 块解压输出缓冲。cmd_write_block 运行在 SoftDevice 事件中断（ISR）里：
  * 236 B 放静态区而不是栈（中断栈余量小）；ISR 内写块单线程顺序执行、
@@ -118,8 +119,8 @@ static void send_transfer_status(ble_epd_t* p_epd) {
 void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 分块顺序写入 */
 {
     if (length < 8U) return;
-    uint16_t id = p_data[1] | (p_data[2] << 8);
-    uint16_t field = p_data[3] | (p_data[4] << 8);
+    uint16_t id = resource_decode_u16(p_data + 1);
+    uint16_t field = resource_decode_u16(p_data + 3);
     uint16_t total = field & 0x7FFFU;
     uint8_t cfg = p_data[5];
     uint16_t bytes = length - 8U;
@@ -141,7 +142,7 @@ void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 
     if (!bytes || bytes > sizeof(s_rle_out) || !epd_block_total_valid(total) || id >= total)
         goto reply;
     status = EPD_BLOCK_STATUS_CRC;
-    if (crc16_compute(pixels, bytes) != (uint16_t)(p_data[length-2] | (p_data[length-1] << 8)))
+    if (crc16_compute(pixels, bytes) != resource_decode_u16(p_data + length - 2))
         goto reply;
     if (field & 0x8000U) {
         if (!epd_rle_decompress(pixels, bytes, s_rle_out, sizeof(s_rle_out), &bytes))
