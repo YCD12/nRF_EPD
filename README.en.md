@@ -1,36 +1,49 @@
-# HeMa_nRF_EPD
+# nRF_EPD
 
-#### Description
-7.5寸盒马开发
+[中文文档](README.md) · [Web console](https://ycd12.github.io/nRF_EPD/html/index.html) · [Firmware releases](https://github.com/YCD12/nRF_EPD/releases) · [License](#license)
 
-#### Software Architecture
-Software architecture description
+Turn a compatible Hema or Alibaba nRF52811 shelf label into an e-paper photo frame, calendar or offline task list. Use the Web Bluetooth console to transfer images, set the clock and update what the display shows.
 
-#### Installation
+## Choose a firmware build
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+| Panel | Driver ID | Build | Display features |
+| --- | --- | --- | --- |
+| 7.5″ UC8179, 800 × 480, black/white/red | `0x07` | Full | Images, calendar, clock with partial refresh, tasks and split views. Requires external flash for resources. |
+| 7.5″ UC8179, 800 × 480, black/white/red | `0x07` | Lite | Images, calendar and full-screen tasks with built-in layouts. |
+| 4.2″ SSD1619, 400 × 300, black/white/red | `0x02` | Lite | Same Lite modes, plus custom task glyph uploads. |
+| 4.2″ SSD1619, 400 × 300, black/white | `0x04` | Lite | Same 4.2″ features in monochrome. |
 
-#### Instructions
+Full stores up to 32 tasks and Lite stores up to 8. Both support scheduled tasks, date annotations, Chinese lunar dates, holidays and adjusted workdays.
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## Get started
 
-#### Contribution
+1. Match the panel, color support and firmware build to your device. For a first installation or bootloader update, flash the matching `*-full.hex` via SWD. For an application update with a compatible bootloader, use the signed `*-ota.zip` on the [DFU page](https://ycd12.github.io/nRF_EPD/html/dfu.html).
+2. Open the web console in a browser with Web Bluetooth support. Connect to `NRF_EPD` and sync the clock. The console shows controls based on the capabilities reported by the firmware.
+3. On Full, install the default resources in **设备资源** before using the calendar, clock or tasks. Lite includes its basic resources.
+4. Send a photo, select calendar mode or save a task list and select a task layout. The calendar and tasks continue to run after disconnection.
 
-1.  Fork the repository
-2.  Create Feat_xxx branch
-3.  Commit your code
-4.  Create Pull Request
+For local use, run `python -m http.server 8000 --directory html` from the repository root and open [localhost](http://localhost:8000/). See the [build and flashing guide in Chinese](README.md#固件编译与刷机) for build scripts and output paths.
 
+## Bluetooth discovery and battery life
 
-#### Gitee Feature
+Under **设备连接 → 蓝牙发现方式**, select a discovery mode, save the settings and disconnect for the change to take effect.
 
-1.  You can use Readme\_XXX.md to support different languages, such as Readme\_en.md, Readme\_zh.md
-2.  Gitee blog [blog.gitee.com](https://blog.gitee.com)
-3.  Explore open source project [https://gitee.com/explore](https://gitee.com/explore)
-4.  The most valuable open source project [GVP](https://gitee.com/gvp)
-5.  The manual of Gitee [https://gitee.com/help](https://gitee.com/help)
-6.  The most popular members  [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+- **Always on** is the default. The advertising interval defaults to 250 ms on Full and 1000 ms on Lite. Choose 250, 1000 or 2000 ms, or enter a value from 20 to 10240 ms in 0.625 ms increments.
+- **Scheduled** opens one daily window in device local time. The timeline previews the duration. For example, 23:00 to 01:00 spans two hours across midnight. Screen refreshes can delay switching.
+- **Off** stops advertising after disconnection. When idle, the device can wait in System ON low-power mode while keeping time and refreshing the calendar.
+
+For a desk calendar, sync the clock and set a short daily window for updates. Configure idle disconnection separately. Full stays connected by default and Lite disconnects after 120 seconds of inactivity.
+
+**To reconnect while advertising is off**, power-cycle the device and connect within 120 seconds. The first connection ends this recovery window. After a restart, sync the clock during that connection to resume scheduled advertising. If you miss the window, power-cycle the device again.
+
+## Web console
+
+- Rotate photos for portrait mounting, fit or crop them, and add text, drawings or a class schedule.
+- On supported devices, select an RGB color, set an auto-off timer or use PWM brightness and breathing effects. Keep the page in the foreground for blinking and color cycling. If the firmware lacks a built-in timer, keep the page in the foreground for auto-off as well. Disconnection turns the LED off, so an idle timeout can shorten the lighting period.
+- On Full, edit calendar data, layouts and fonts in the browser and back up resource packs.
+
+## License
+
+Original project code is licensed under the [GNU General Public License version 3 only](LICENSE) (`GPL-3.0-only`). This project builds on [tsl0922/EPD-nRF5](https://github.com/tsl0922/EPD-nRF5). Upstream copyright and license notices remain in effect.
+
+Third-party code, fonts, assets and tools retain their own terms, including the Nordic nRF5 SDK, SoftDevice, SEGGER components and toolchains. Some files such as [main.c](main.c) also contain third-party notices. Check the applicable terms and GPL compatibility before distributing combined firmware.
