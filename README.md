@@ -192,7 +192,7 @@ Full / Lite 共用 56 KiB 应用区（`0x19000–0x27000`）和 8 KiB 内置应�
 | 4.2 寸 SSD1619 Lite 三色 | `.\build_lite_420.bat build` | `bash build_lite_420.sh build` | `_build_lite_420/` |
 | 4.2 寸 SSD1619 Lite 黑白 | `.\build_lite_420_bw.bat build` | `bash build_lite_420_bw.sh build` | `_build_lite_420_bw/` |
 
-Full 的 `build` 执行主机测试、编译、合并完整 HEX 并生成外置 Flash 资源包。需要签名 OTA ZIP 时用 `build.bat ota` 或 `bash build.sh ota`。开发时可用 `incremental` 增量编译。
+Full 的 `build` 执行主机测试、编译、合并完整 HEX 并生成外置 Flash 资源包。Windows 下直接运行 `.\build.bat`（等同于 `.\build.bat ota`）还会生成签名 OTA ZIP。使用 Bash 时运行 `bash build.sh ota` 生成升级包。开发时可用 `incremental` 增量编译。
 
 Lite 的 `build` 执行主机测试、编译及打包。`compile` 跳过主机测试并打包，`test` 只跑主机测试，`clean` 清理对应配置的构建产物。这些动作只在本机生成文件。
 
@@ -221,7 +221,7 @@ Lite 的 `build` 执行主机测试、编译及打包。`compile` 跳过主机�
 
 Keil 工程配套说明：
 
-- `build.bat` 默认编译应用并生成完整 HEX；正式发布 OTA 前必须显式指定新旧 DFU 版本，避免开发构建重复产生同版本升级包
+- `build.bat` 默认生成完整 HEX 和签名 OTA ZIP。正式发布前请核对 DFU 版本，避免重复发布同版本升级包。
 - 同时会自动调用 `keil5_disp_size_bar.exe`，辅助查看当前构建结果的 Flash / RAM 占用
 - `nRF52811_xxAA` Target 已与 GCC 发布配置对齐：关闭 RTT/日志/SystemView 与
   `DEVELOP_IN_NRF52840`，并移除 `nrfx_gpiote.c`。`USE_SYSVIEW` 会让空闲循环跳过低功耗
@@ -318,16 +318,15 @@ Keil After Make 也读取该环境变量。
 - 当前 8 KiB 保留区 Bootloader：`tools/bootloader/bl_nrf52811_xxaa_s112_8k.hex`
 - Windows 打包工具由脚本在 `tools/windows_tools/` 等位置探测。非 Windows 环境从 `PATH` 调用。
 
-`build.bat` 的默认动作会生成完整 HEX；需要 OTA 包时显式运行 `build.bat ota`。
+Windows 下直接运行 `.\build.bat` 即可生成完整 HEX 和签名 OTA ZIP。
 Keil 应用工程 `EPD-nRF52.uvprojx` 的 Build/Rebuild 也会通过 After Make 自动生成
 `_build/nrf52811_xxaa-v<版本>-full.hex` 与 `_build/nrf52811_xxaa-v<版本>-ota.zip`，无需再运行上述脚本。
 
-Windows 下直接执行 `build.bat`（或 `build.bat build`）会在应用编译和测试通过后，生成
+仅需开发构建时，执行 `.\build.bat build` 会在应用编译和测试通过后生成
 `_build/nrf52811_xxaa-v<版本>-settings.hex` 与 `_build/nrf52811_xxaa-v<版本>-full.hex`。完整 HEX
 包含 SoftDevice、配套 8 KiB 保留区 Bootloader、Application 和两页 settings，可用于 SWD 全量烧录，
 并直接支持外置 Flash 分区读取和资源更新。
-该开发构建只使用 CRC 启动校验；需要签名 OTA 时使用 `build.bat ota`，或直接用
-Keil 应用工程 Build（After Make 会自动生成 `_build/nrf52811_xxaa-v<版本>-ota.zip`）。
+该开发构建只使用 CRC 启动校验，跳过 OTA 打包。
 两个构建流程均检查编译后 Bootloader 的布局描述符和 UICR 地址，拒绝缺少正确标识或布局不匹配的镜像；正式发布还核对签名公钥，开发构建不检查签名密钥。完整 HEX 的 settings 与 OTA 使用同一个 DFU 应用版本（默认 `APP_VERSION`，可用 `DFU_APPLICATION_VERSION` 覆盖），保证 OTA 与 SWD 全量烧录的版本基准一致。
 
 ### 方式四：生成全部外置 Flash 资源包

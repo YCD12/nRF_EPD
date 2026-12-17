@@ -3,9 +3,8 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 rem Native Windows equivalent of build.sh.
 rem Usage: build.bat [clean|build|incremental|test|ota|flash|flash_full|flash_softdevice|erase|rebuild|size|info] [MAKE_VAR=VALUE ...]
-rem No argument builds a full business firmware with external-Flash writes enabled.
-rem The directly flashable full HEX is generated without auditing the Bootloader
-rem signing key.
+rem No arguments run ota to generate both the full HEX and signed OTA ZIP.
+rem Explicit build skips OTA packaging and the Bootloader signing key audit.
 rem Firmware compilation defaults to one Make job for reliable Windows builds.
 rem Set BUILD_JOBS to opt in to parallel compilation. A trailing -jN cannot
 rem override this setting, so build.bat build -j8 remains a one-job build.
@@ -27,6 +26,7 @@ if defined LITE_REQUESTED (
 )
 set "SOFTDEVICE_HEX=SDK\17.1.0_ddde560\components\softdevice\s112\hex\s112_nrf52_7.3.0_softdevice.hex"
 
+if "%~1"=="" goto :selectota
 if /I "%~1"=="clean" goto :select_clean
 if /I "%~1"=="build" goto :select_build
 if /I "%~1"=="incremental" goto :select_incremental
