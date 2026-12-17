@@ -670,15 +670,73 @@ async function broadcastRequest(op, payload, owner, timeoutMs = 30000, record = 
   }
 }
 
+function editBroadcast(button) {
+  if (button?.getAttribute?.('aria-pressed') === 'true') return;
+  if (button?.dataset.mode) document.getElementById('liteBroadcastMode').value = button.dataset.mode;
+  if (button?.dataset.ms) document.getElementById('liteBroadcastInterval').value = button.dataset.ms;
+  document.getElementById('liteBroadcastState').textContent = '保存并断开连接后生效。';
+  updateBroadcastFields();
+}
+
+function broadcastWindow() {
+  const start = broadcastMinutes('broadcastStart'), end = broadcastMinutes('broadcastEnd');
+  if (start === end) throw new Error('开启和关闭时间不能相同');
+  return { start, end };
+}
+
+function updateBroadcastPreview() {
+  const { start, end } = broadcastWindow();
+  const minutes = (end - start + 1440) % 1440;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  document.getElementById('broadcastDuration').textContent =
+    '每天广播' + (hours ? ' ' + hours + ' 小时' : '') + (rest ? ' ' + rest + ' 分钟' : '');
+  const overnight = start > end;
+  document.getElementById('broadcastNextDay').hidden = !overnight;
+  const span = document.getElementById('broadcastSpan');
+  span.style.left = start / 1440 * 100 + '%';
+  span.style.right = overnight ? '0' : (1440 - end) / 1440 * 100 + '%';
+  document.getElementById('broadcastWrap').style.width = overnight ? end / 1440 * 100 + '%' : '0';
+}
+
 function updateBroadcastFields(busy = !!DeviceOperations.current) {
-  const mode = document.getElementById('liteBroadcastMode').value;
-  document.getElementById('broadcastTimes').hidden = mode !== '3';
-  document.getElementById('broadcastRecovery').hidden = mode !== '2' && mode !== '3';
+  const select = document.getElementById('liteBroadcastMode');
+  const mode = select.value;
+  const daily = mode === '3', off = mode === '2';
+  select.hidden = broadcastScheduleSupported && !deviceOnDemandWakeSupported();
+  document.getElementById('broadcastModes').hidden = !select.hidden;
+  document.getElementById('broadcastTimes').hidden = !daily;
+  document.getElementById('broadcastWakeup').hidden = mode !== '1';
+  const recovery = document.getElementById('broadcastRecovery');
+  recovery.hidden = !off && !daily;
+  recovery.textContent = off
+    ? '断开后将搜不到设备。如需恢复，请重启设备并在 120 秒内连接。首次连接后，恢复窗口即关闭。'
+    : '按设备时间执行，时段外搜不到设备。重启后请在 120 秒内通过网页连接并校时，才能恢复定时广播。';
+  document.getElementById('broadcastIntervalField').hidden = off;
   const interval = document.getElementById('liteBroadcastInterval');
-  interval.disabled = busy || mode === '2';
+  interval.disabled = busy || off;
   document.getElementById('broadcastStart').disabled = busy;
   document.getElementById('broadcastEnd').disabled = busy;
-  if (mode === '2' && savedBroadcastInterval !== null) interval.value = String(savedBroadcastInterval * 0.625);
+  if (off && !interval.value && savedBroadcastInterval !== null) interval.value = String(savedBroadcastInterval * 0.625);
+  for (const button of document.querySelectorAll('#liteBroadcastSettings button[data-mode], #liteBroadcastSettings button[data-ms]')) {
+    button.disabled = busy;
+    button.setAttribute('aria-pressed', button.dataset.mode !== undefined
+      ? button.dataset.mode === mode : Number(button.dataset.ms) === Number(interval.value));
+  }
+  let error = '';
+  if (daily) {
+    try {
+      updateBroadcastPreview();
+    } catch (e) {
+      error = e.message;
+      document.getElementById('broadcastNextDay').hidden = true;
+    }
+    document.getElementById('broadcastPreview').hidden = !!error;
+  }
+  if (!off && !error && !(Number(interval.value) >= 20 && Number(interval.value) <= 10240))
+    error = '广播间隔须为 20–10240 毫秒';
+  if (off && savedBroadcastInterval === null) error = '未读取到设备广播间隔，请重新连接';
+  document.getElementById('broadcastError').textContent = error;
+  document.getElementById('saveBroadcastButton').disabled = busy || !!error;
 }
 
 function broadcastMinutes(id) {
@@ -706,10 +764,10 @@ async function loadBroadcastSettings(owner, timeoutMs) {
   const mode = daily ? 3 : broadcastScheduleSupported && response[5] === 2 ? 2 :
     demandSupported && response[5] === 1 ? 1 : 0;
   document.getElementById('liteBroadcastMode').value = String(mode);
-  updateBroadcastFields();
   savedBroadcastInterval = response[6] | response[7] << 8;
   document.getElementById('liteBroadcastInterval').value = String(savedBroadcastInterval * 0.625);
   document.getElementById('liteWakeupPin').value = demandSupported && lastDeviceConfig?.[8] < 32 ? String(lastDeviceConfig[8]) : '';
+  updateBroadcastFields();
   document.getElementById('liteBroadcastState').textContent = !demandSupported && (response[5] === 1 || response[10] === 1)
     ? '此产品不支持按需唤醒，请保存常驻广播设置并断开连接以应用。'
     : mode === 2 ? '已保存关闭广播，断开连接后无法搜索。'
@@ -743,8 +801,7 @@ async function saveBroadcastSettings() {
     }
     const payload = [mode, interval & 255, interval >> 8, 1, 0];
     if (mode === 3) {
-      const start = broadcastMinutes('broadcastStart'), end = broadcastMinutes('broadcastEnd');
-      if (start === end) throw new Error('开启和关闭时间不能相同');
+      const { start, end } = broadcastWindow();
       const packed = start << 11 | end;
       payload[0] = 0x80 | packed >>> 16;
       payload[3] = packed & 255;
@@ -2085,9 +2142,7 @@ function updateButtonStatus(forceDisabled = false) {
   const broadcastHint = document.getElementById('liteBroadcastHint');
   if (broadcastHint) broadcastHint.textContent = demandSupported
     ? '间隔越长，发现设备通常越慢。按需模式需要已接好的唤醒按键，GPIO 高电平唤醒；窗口结束后须按键才能再次连接。设置在下一次广播时生效。'
-    : '间隔越长，发现设备通常越慢。设置在下一次广播时生效。';
-  const saveBroadcast = document.getElementById('saveBroadcastButton');
-  if (saveBroadcast) saveBroadcast.disabled = !!status;
+    : '间隔越长越省电，发现设备越慢。';
   updateLiteIdleControls(forceDisabled);
   const holiday = document.getElementById('liteHolidaySettings');
   if (holiday) holiday.hidden = !(deviceCapabilities & (1 << 9));

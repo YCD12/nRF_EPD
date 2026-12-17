@@ -747,6 +747,40 @@ test('navigation hides unsupported workspaces without unmounting drafts; hashes 
   assert.equal(f.panels[2].hidden,false); assert.equal(f.panels[2].value,'draft stays');
 });
 
+test('discovery editor previews overnight windows, validates drafts and hides inactive controls', () => {
+  const f = fixture();
+  f.identity([0x21,1,3,0x7e,255,15]);
+  f.element('broadcastStart').value = '23:30';
+  f.element('broadcastEnd').value = '01:00';
+  f.run("savedBroadcastInterval = 1600; editBroadcast({dataset:{mode:'3'}})");
+  assert.equal(f.element('broadcastModes').hidden, false);
+  assert.equal(f.element('broadcastNextDay').hidden, false);
+  assert.equal(f.element('broadcastDuration').textContent, '每天广播 1 小时 30 分钟');
+  assert.equal(f.element('broadcastSpan').style.right, '0');
+  assert.equal(f.element('broadcastWrap').style.width, 60 / 1440 * 100 + '%');
+  f.element('broadcastStart').value = '01:00';
+  f.run('editBroadcast()');
+  assert.equal(f.element('broadcastPreview').hidden, true);
+  assert.match(f.element('broadcastError').textContent, /不能相同/);
+  assert.equal(f.element('saveBroadcastButton').disabled, true);
+  f.element('broadcastStart').value = '00:45';
+  f.element('liteBroadcastInterval').value = '19';
+  f.run('editBroadcast()');
+  assert.equal(f.element('broadcastNextDay').hidden, true);
+  assert.equal(f.element('broadcastDuration').textContent, '每天广播 15 分钟');
+  assert.match(f.element('broadcastError').textContent, /间隔/);
+  f.run("editBroadcast({dataset:{ms:'250'}})");
+  assert.equal(f.element('liteBroadcastInterval').value, '250');
+  assert.equal(f.element('saveBroadcastButton').disabled, false);
+  f.run("editBroadcast({dataset:{mode:'2'}})");
+  assert.equal(f.element('broadcastIntervalField').hidden, true);
+  assert.equal(f.element('broadcastTimes').hidden, true);
+  assert.match(f.element('broadcastRecovery').textContent, /120 秒/);
+  f.run("editBroadcast({dataset:{mode:'0'}})");
+  assert.equal(f.element('broadcastIntervalField').hidden, false);
+  assert.equal(f.element('liteBroadcastInterval').value, '250');
+});
+
 test('Full and Lite save and restore nightly discovery and complete shutdown', async () => {
   for (const high of [0x14, 0x7e]) {
     const f = fixture();

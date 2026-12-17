@@ -26,7 +26,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261216g">
+	<link rel="stylesheet" href="css/main.css?v=20261216h">
 </head>
 
 <body class="workspace-shell">
@@ -69,27 +69,50 @@
 					<button id="downloadHolidayButton" type="button" class="secondary" onclick="downloadHolidayTable()">导出已保存表</button>
 					<p id="liteHolidayState" role="status"></p>
 				</div>
-				<div id="liteBroadcastSettings" class="flex-group" hidden>
-					<label for="liteBroadcastMode">蓝牙发现方式</label>
-					<select id="liteBroadcastMode" onchange="updateBroadcastFields()">
+				<div id="liteBroadcastSettings" hidden>
+					<strong id="broadcastTitle">蓝牙发现方式</strong>
+					<div id="broadcastModes" role="group" aria-labelledby="broadcastTitle" hidden>
+						<button type="button" data-mode="0" onclick="editBroadcast(this)">常驻广播</button>
+						<button type="button" data-mode="3" onclick="editBroadcast(this)">定时广播</button>
+						<button type="button" data-mode="2" onclick="editBroadcast(this)">关闭广播</button>
+					</div>
+					<select id="liteBroadcastMode" aria-labelledby="broadcastTitle" onchange="editBroadcast()">
 						<option value="0">常驻可发现</option>
 						<option id="liteOnDemandOption" value="1" hidden disabled>按需唤醒（连接窗口 120 秒）</option>
 						<option id="broadcastDaily" value="3" hidden disabled>每天定时广播</option>
 						<option id="broadcastOff" value="2" hidden disabled>关闭广播</option>
 					</select>
 					<div id="broadcastTimes" hidden>
-						<label>每天开启 <input id="broadcastStart" type="time" value="08:00"></label>
-						<label>关闭 <input id="broadcastEnd" type="time" value="08:15"></label>
-						<p class="section-note">按设备本地时间执行，请先校时。结束早于开始时，次日关闭。</p>
+						<div class="broadcast-range">
+							<label>每天开启<input id="broadcastStart" type="time" value="08:00" oninput="editBroadcast()"></label>
+							<label>关闭 <span id="broadcastNextDay" hidden>次日</span><input id="broadcastEnd" type="time" value="08:15" oninput="editBroadcast()"></label>
+						</div>
+						<div id="broadcastPreview">
+							<div class="broadcast-track" aria-hidden="true"><i id="broadcastSpan"></i><i id="broadcastWrap"></i></div>
+							<div class="broadcast-scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+							<div id="broadcastDuration" aria-live="polite"></div>
+						</div>
 					</div>
-					<p class="section-note" id="broadcastRecovery" hidden>断开连接后，停播期间无法搜索设备。重启后可在 120 秒内重新连接，首次连接即结束恢复窗口。重启后请在窗口内连接校时，未校时不会按时段广播。</p>
-					<label for="liteBroadcastInterval">广播间隔（毫秒）</label>
-					<input id="liteBroadcastInterval" type="number" min="20" max="10240" step="0.625" value="1000">
-					<label id="liteWakeupPinLabel" for="liteWakeupPin" hidden>按需模式唤醒 GPIO</label>
-					<input id="liteWakeupPin" type="number" min="0" max="31" placeholder="0–31" hidden disabled>
-					<p id="liteBroadcastHint" class="section-note">间隔越长，发现设备通常越慢。设置在下一次广播时生效。</p>
-					<button id="saveBroadcastButton" type="button" onclick="saveBroadcastSettings()">保存广播设置</button>
-					<p id="liteBroadcastState" role="status"></p>
+					<div id="broadcastIntervalField">
+						<label for="liteBroadcastInterval">广播间隔（毫秒）</label>
+						<div class="broadcast-interval">
+							<input id="liteBroadcastInterval" type="number" min="20" max="10240" step="0.625" value="1000" oninput="editBroadcast()">
+							<button type="button" data-ms="250" onclick="editBroadcast(this)">250</button>
+							<button type="button" data-ms="1000" onclick="editBroadcast(this)">1000</button>
+							<button type="button" data-ms="2000" onclick="editBroadcast(this)">2000</button>
+						</div>
+						<p id="liteBroadcastHint" class="section-note"></p>
+					</div>
+					<div id="broadcastWakeup" hidden>
+						<label id="liteWakeupPinLabel" for="liteWakeupPin" hidden>按需模式唤醒 GPIO</label>
+						<input id="liteWakeupPin" type="number" min="0" max="31" placeholder="0–31" oninput="editBroadcast()" hidden disabled>
+					</div>
+					<p id="broadcastRecovery" hidden></p>
+					<p id="broadcastError" role="alert"></p>
+					<div class="broadcast-actions">
+						<button id="saveBroadcastButton" class="primary" type="button" onclick="saveBroadcastSettings()">保存广播设置</button>
+						<p id="liteBroadcastState" role="status"></p>
+					</div>
 				</div>
 				<div id="liteIdleSettings" class="flex-group" hidden>
 					<label for="liteIdleMode">空闲断开</label>
@@ -815,25 +838,25 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261216g"></script>
-	<script defer src="js/china_holidays.js?v=20261216g"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261216g"></script>
-	<script defer src="js/calendar_sync.js?v=20261216g"></script>
-	<script defer src="js/dithering.js?v=20261216g"></script>
-	<script defer src="js/paint.js?v=20261216g"></script>
-	<script defer src="js/paint_schedule.js?v=20261216g"></script>
-	<script defer src="js/crop.js?v=20261216g"></script>
-	<script defer src="js/rle.js?v=20261216g"></script>
-	<script defer src="js/ble_transfer.js?v=20261216g"></script>
-	<script defer src="js/calendar_annotations.js?v=20261216g"></script>
-	<script defer src="js/resource_store.js?v=20261216g"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261216g"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261216g"></script>
-	<script defer src="js/resource_builder.js?v=20261216g"></script>
-	<script defer src="js/todo_sync.js?v=20261216g"></script>
-	<script defer src="js/todo_calendar.js?v=20261216g"></script>
-	<script defer src="js/console_ui.js?v=20261216g"></script>
-	<script defer src="js/site_statistics.js?v=20261216g"></script>
+	<script defer src="js/main.js?v=20261216h"></script>
+	<script defer src="js/china_holidays.js?v=20261216h"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261216h"></script>
+	<script defer src="js/calendar_sync.js?v=20261216h"></script>
+	<script defer src="js/dithering.js?v=20261216h"></script>
+	<script defer src="js/paint.js?v=20261216h"></script>
+	<script defer src="js/paint_schedule.js?v=20261216h"></script>
+	<script defer src="js/crop.js?v=20261216h"></script>
+	<script defer src="js/rle.js?v=20261216h"></script>
+	<script defer src="js/ble_transfer.js?v=20261216h"></script>
+	<script defer src="js/calendar_annotations.js?v=20261216h"></script>
+	<script defer src="js/resource_store.js?v=20261216h"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261216h"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261216h"></script>
+	<script defer src="js/resource_builder.js?v=20261216h"></script>
+	<script defer src="js/todo_sync.js?v=20261216h"></script>
+	<script defer src="js/todo_calendar.js?v=20261216h"></script>
+	<script defer src="js/console_ui.js?v=20261216h"></script>
+	<script defer src="js/site_statistics.js?v=20261216h"></script>
 </body>
 
 </html>
