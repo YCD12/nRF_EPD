@@ -1,0 +1,82 @@
+name: CI and Pages
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Web and firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check HTML references and JavaScript
+        run: |
+          python3 tests/check_web_assets.py
+          find html -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Web tests
+        run: node --test --test-concurrency=2 tests/test_*.cjs
+      - name: Compile 7.5 inch Full and generate resources
+        run: bash build.sh incremental
+      - name: Compile 7.5 inch Lite
+        run: bash build_lite.sh nrf52811_xxaa
+      - name: Compile 4.2 inch Lite tricolor
+        run: bash build_lite_420.sh nrf52811_xxaa
+      - name: Compile 4.2 inch Lite monochrome
+        run: bash build_lite_420_bw.sh nrf52811_xxaa
+
+  pages:
+    needs: checks
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.changes.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: html
+          fetch-depth: 0
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- html .github/workflows/ci.yml; then
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          mkdir _site
+          cp -R html _site/html
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./html/"><title>nRF_EPD</title><a href="./html/">打开墨水屏控制台</a>' > _site/index.html
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.changes.outputs.publish == 'true'
+        with:
+          path: _site
+
+  deploy:
+    needs: pages
+    if: needs.pages.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency: github-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
