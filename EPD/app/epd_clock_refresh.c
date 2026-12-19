@@ -146,10 +146,9 @@ bool epd_clock_refresh_try(const epd_model_t *epd, const gui_data_t *data,
     /* OLD/NEW rendering uses the loaded UI resource. Accept only its geometry;
      * a legacy/unknown layout must fall back to a full scene refresh. */
     if (!geom.resource_geometry || !geom.partial_allowed) return false;
-    /* The setup overlay shares the clock canvas during the initial wall-clock
-     * month. Repainting only digits would erase the resource-defined message. */
-    if (geom.partial_sync_overlay && data->timestamp >= 1735689600U &&
-        data->timestamp < 1738368000U) return false;
+    /* The setup overlay shares the clock canvas until the clock is set.
+     * Repainting only digits would erase the resource-defined message. */
+    if (geom.partial_sync_overlay && data->time_pending) return false;
     if (prepare_only) return true;
     clock_refresh_window_t windows[CLOCK_REFRESH_WINDOWS_MAX];
     const uint8_t n = clock_refresh_resource_windows(&geom, s_clock_last_timestamp, data->timestamp,

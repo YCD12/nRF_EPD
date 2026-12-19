@@ -134,12 +134,12 @@
     }
     throw lastError || new Error('获取年度表失败');
   }
-  async function fetchYear(year, options = {}) {
+  async function fetchYear(year, options = {}, load = documentFor) {
     yearNumber(year);
-    const current = await documentFor(year, options);
-    if (!current.published) fail(`${year} 年正式年度安排尚未发布，保留设备原数据`);
+    const current = await load(year, options);
+    if (!current.published) throw Object.assign(new Error(`${year} 年正式年度安排尚未发布，保留设备原数据`), { unpublished: true });
     let following = null, missing = false;
-    try { following = await documentFor(year + 1, options); }
+    try { following = await load(year + 1, options); }
     catch (error) {
       if (options.signal?.aborted || error.invalidData) throw error;
       if (!error.notFound) throw new Error('无法核对次年数据，保留设备原表；请稍后重试：' + error.message);
@@ -149,6 +149,15 @@
     if (missing) result.warnings = ['次年数据文件尚不存在；公布后请重新检查本年度的跨年安排。'];
     return { ...result, fetchedAt: new Date().toISOString() };
   }
+  // Adjacent years share one source document for cross-year holidays.
+  function checkYears(years, options) {
+    const documents = new Map();
+    const load = year => {
+      if (!documents.has(year)) documents.set(year, documentFor(year, options));
+      return documents.get(year);
+    };
+    return Promise.allSettled(years.map(year => fetchYear(year, options, load)));
+  }
   function applyToCalendar(calendar, input) {
     const table = validateTable(input);
     if (!calendar || table.year < calendar.year_min || table.year > calendar.year_max)
@@ -157,7 +166,7 @@
       month: Number(row.date.slice(5, 7)), day: Number(row.date.slice(8, 10)), work: row.work
     })) };
   }
-  const api = { SOURCE, REPOSITORY, validDate, validateDocument, validateTable, normalize, endpoints, fetchYear, applyToCalendar };
+  const api = { SOURCE, REPOSITORY, validDate, validateDocument, validateTable, normalize, endpoints, fetchYear, checkYears, applyToCalendar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ChinaHolidays = api;
 })(globalThis);

@@ -128,8 +128,9 @@ int main(void) {
         load_boot_display();
         assert(m_epd.config.display_mode == modes[i] && m_timestamp == epoch);
         m_resetreas = 0U;
+        m_timestamp = 1767225600U; /* Startup initializer, before restoring an anchor. */
         load_boot_display();
-        assert(m_epd.config.display_mode == MODE_CALENDAR && m_timestamp == 0U);
+        assert(m_epd.config.display_mode == MODE_CALENDAR && m_timestamp == 1767225600U);
     }
     assert(!saves);
     ble_epd_t e={.config={.display_mode=MODE_CALENDAR}};rendered(&e);

@@ -11,7 +11,7 @@
  *                                colors and no conflicting overlapping component;
  *                                a SYNC_ONLY overlap only sets partial_sync_overlay.
  *   EPD/app/epd_clock_refresh.c:206-217  try() requires resource geometry +
- *                                partial_allowed + !(overlay in Jan-2025 month).
+ *                                partial_allowed + !(overlay before time sync).
  *   EPD/app/epd_clock_refresh.c:224-228  any failure invalidates OLD.
  * This test proves that with the production UIR2 default payload and the real
  * ui_resources.c / epd_clock_refresh.c code.
@@ -26,7 +26,7 @@
  *
  * FIXED 2026-11-04: epd_clock_refresh_try() grew a prepare_only parameter that
  * runs exactly the same eligibility checks (OLD baseline, UI geometry,
- * conditional-clock flags and the Jan-2025 overlay window) without drawing or
+ * conditional-clock flags and the unsynced overlay) without drawing or
  * touching the panel. EPD_service.c calls it with prepare_only=true before
  * init_partial() and skips the panel partial configuration when it returns
  * false. Measured cost: +144 B Flash (free 2,484 -> 2,340 B); no RAM change.
@@ -106,7 +106,7 @@ int main(void) {
     clock_refresh_geom_t split_geom, full_geom;
     static const uint8_t flags[] = {UI_FLAG_SYNC_ONLY, UI_FLAG_JIEQI_AHEAD,
                                     UI_FLAG_JIEQI_TODAY};
-    const uint32_t ts0 = 1789347600U; /* 2026, outside the Jan-2025 overlay month */
+    const uint32_t ts0 = 1789347600U; /* 2026, after time sync */
 
     assert(ui_resources_ready());
     clock = *ui_resource_component(UI_COMP_SPLIT_TIME);
@@ -166,21 +166,23 @@ int main(void) {
     }
 
     /* 3) Original bug guard: the default SYNC_ONLY banner shares the clock
-     *    canvas during the initial wall-clock month, so OLD/NEW is refused
+     *    canvas before the first time sync, so OLD/NEW is refused
      *    there even for an otherwise partial-eligible clock. */
     {
         gui_data_t data = {.mode = MODE_CLOCK, .width = 800, .height = 480,
-                           .timestamp = 1735689660U}; /* 2025-01-01 */
+                           .timestamp = 1767225660U, .time_pending = true}; /* 2026-01-01 */
         assert(ui_resources_clock_geom(true, 800U, 480U, &full_geom));
         assert(full_geom.partial_allowed && full_geom.partial_sync_overlay);
         assert(!epd_clock_refresh_try(&model, &data, true));
-        epd_clock_refresh_mark_valid(1735689600U);
+        epd_clock_refresh_mark_valid(1767225600U);
         s_draw_calls = s_push_calls = s_refresh_calls = 0U;
         assert(!epd_clock_refresh_try(&model, &data, false));
         assert(s_draw_calls == 0U && s_push_calls == 0U && s_refresh_calls == 0U);
         /* Same guard style: try() refuses without invalidating; the service
          * invalidates when it falls back to the full refresh. */
         assert(epd_clock_refresh_is_valid());
+        data.time_pending = false;
+        assert(epd_clock_refresh_try(&model, &data, true));
     }
 
     /* 4) Control: an unconditional split clock in 2026 still uses the real

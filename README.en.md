@@ -34,6 +34,8 @@ Under **设备连接 → 蓝牙发现方式**, select a discovery mode, save the
 
 For a desk calendar, sync the clock and set a short daily window for updates. Configure idle disconnection separately. Full stays connected by default and Lite disconnects after 120 seconds of inactivity.
 
+All four models start at 2026-01-01 00:00:00 on cold power-up until synced. On connection, the console checks lunar and solar-term coverage through 2032 and published holiday schedules for this year and next in China. Reviewing an update does not write to the device. Syncing a holiday year replaces the previous override.
+
 **To reconnect while advertising is off**, power-cycle the device and connect within 120 seconds. Enabling EPD notifications or writing a nonempty EPD command ends the window. If discovery fails before then, retry within the original window. Connecting alone does not set the clock. Select a display mode to sync, or click Disconnect and wait for the device to report its time. Closing the page, losing the link or letting it time out skips this step and may leave scheduled advertising inactive. If you miss the window, power-cycle the device again.
 
 ## Web console

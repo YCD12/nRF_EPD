@@ -16,7 +16,7 @@
 #define CRITICAL_REGION_EXIT() do { assert(critical_depth == 1U); critical_depth--; } while (0)
 #define app_timer_stop(...) assert(!"set_timestamp must leave the RTC timer running")
 
-#define INITIAL_TIMESTAMP 1735689600U
+#define INITIAL_TIMESTAMP 1767225600U
 #define WEEK_SECONDS 604800U
 
 static unsigned critical_depth, counter_reads, timer_starts, timer_callbacks;

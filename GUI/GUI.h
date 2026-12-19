@@ -20,7 +20,7 @@ typedef struct {
     uint16_t color;       // 颜色模式（1:黑白, 2:三色, 3:四色）
     uint16_t width;       // 屏宽（像素）
     uint16_t height;      // 屏高（像素）
-    bool todo_time_pending; // Full 待办尚未校时
+    bool time_pending; // Full 尚未校时，默认日期不能作为校时依据
     uint32_t timestamp;   // UNIX 时间戳（秒）
     uint8_t week_start;   // 一周起始日（0:周日, 1:周一）
     int8_t temperature;   // 温度（℃）

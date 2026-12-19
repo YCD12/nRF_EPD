@@ -486,7 +486,7 @@
             });
         }
         for (const c of ui.components) {
-            if (!(c.modes & (1 << ((runtime.mode ?? 4) - 1))) || (c.flags & 1) || (c.flags & 2) && !(year === 2025 && month === 1) || (c.flags & 4) && !jq.days || (c.flags & 8) && jq.days)
+            if (!(c.modes & (1 << ((runtime.mode ?? 4) - 1))) || (c.flags & 1) || (c.flags & 2) && !runtime.timePending || (c.flags & 4) && !jq.days || (c.flags & 8) && jq.days)
                 continue;
             clip = [c.x, c.y, c.x + c.width, c.y + c.height];
             slot = c.fonts[0];

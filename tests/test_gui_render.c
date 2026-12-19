@@ -132,8 +132,8 @@ static void test_clock_strips(void) {
                       .init_partial=init_partial,.busy_error=busy_error};
     epd_model_t model={.drv=&drv,.width=800,.height=480};
     const uint32_t times[]={12*3600+34*60,12*3600+39*60,12*3600+59*60};
-    gui_data_t setup={.mode=MODE_CLOCK,.width=800,.height=480,.timestamp=1735689660U};
-    epd_clock_refresh_mark_valid(1735689600U);pushes=refreshes=0;
+    gui_data_t setup={.mode=MODE_CLOCK,.width=800,.height=480,.timestamp=1767225660U,.time_pending=true};
+    epd_clock_refresh_mark_valid(1767225600U);pushes=refreshes=0;
     assert(!epd_clock_refresh_try(&model,&setup,false)&&pushes==0&&refreshes==0);
     for (unsigned mode=MODE_CLOCK_CALENDAR;mode<=MODE_CLOCK;mode++) {
         for (unsigned t=0;t<3;t++) {
@@ -520,7 +520,7 @@ static void test_todo_layout_text_io_failure(void)
 static void test_todo_screen_before_sync(void)
 {
     gui_data_t data = {.mode=MODE_TODO_CALENDAR, .color=2U, .width=800U, .height=480U,
-                       .timestamp=1735689600U, .week_start=1, .todo_time_pending=true};
+                       .timestamp=1735689600U, .week_start=1, .time_pending=true};
     install_todos(2U, 5U, 12U, data.timestamp);
     todo_selection_t selection;
     assert(todo_items_select(data.timestamp, false, &selection));
@@ -532,7 +532,7 @@ static void test_todo_screen_before_sync(void)
     data.timestamp += 86400U;
     DrawGUI(&data, capture, NULL);
     assert(GUI_RenderValid() && hash() == before);
-    data.todo_time_pending = false;
+    data.time_pending = false;
     DrawGUI(&data, capture, NULL);
     assert(GUI_RenderValid() && hash() != before);
 }
@@ -1245,7 +1245,7 @@ static void test_calendar_edges(void) {
         for(unsigned week=0;week<=6;week+=3) {
             for(unsigned mode=1;mode<=2;mode++) {
                 gui_data_t data={.mode=mode,.color=2,.width=800,.height=480,
-                    .timestamp=dates[d],.week_start=week,.temperature=-12,.voltage_mv=2700,
+                    .timestamp=dates[d],.time_pending=(d==0),.week_start=week,.temperature=-12,.voltage_mv=2700,
                     .ssid="NRF_EPD_0123456789"};
                 memset(frame,255,sizeof(frame));DrawGUI(&data,capture,NULL);
 #ifdef GUI_LAYOUT_REFERENCE

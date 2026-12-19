@@ -33,7 +33,7 @@ clock = source[source.index("static volatile uint32_t m_uptime_seconds"):
 handlers = "\n".join(function(source, name) for name in (
     "clock_timer_timeout_handler", "application_timers_start"))
 timestamp_state = re.search(r"static uint32_t\s+m_timestamp\s*=\s*\d+;", source)
-assert timestamp_state
+assert timestamp_state and "1767225600" in timestamp_state.group(0)
 timer_interval = re.search(r"^#define CLOCK_TIMER_INTERVAL\s+[^\r\n]+", source,
                            re.MULTILINE)
 assert timer_interval

@@ -48,6 +48,67 @@
 
   function covers(source, year) { return year >= source.year_min && year <= source.year_max; }
 
+  // Lite's year_min/year_max span the built-in and override tables. There can
+  // be a gap between them, so check each table separately.
+  function liteInventory(status, override, matchesHoliday) {
+    const builtin = { year_min: 2026, year_max: 2029 };
+    let min, max;
+    if (override) {
+      const view = new DataView(override.buffer, override.byteOffset, override.byteLength);
+      min = view.getUint16(0, true);
+      max = view.getUint16(2, true);
+      if (max < min || liteBytes(max - min + 1) !== override.length)
+        throw new Error('历法覆盖表年份与长度不符');
+    }
+    if (status.min !== Math.min(builtin.year_min, min ?? builtin.year_min) ||
+        status.max !== Math.max(builtin.year_max, max ?? builtin.year_max))
+      throw new Error('内置历法范围与当前网页不匹配');
+    const overridden = year => override && year >= min && year <= max;
+    return {
+      covers: year => covers(builtin, year) || !!overridden(year),
+      differs(year) {
+        if (!overridden(year)) return false;
+        const expected = encodeLite(selectYears(bundledData, year, year), 18);
+        const offset = 4 + (year - min) * 7;
+        // The preceding lunar row is used before Spring Festival, but its
+        // three solar-term bytes belong to the previous Gregorian year.
+        return expected.slice(4).some((byte, i) => (i < 4 || i >= 7) && byte !== override[offset + i]);
+      },
+      holidayYear: status.length ? status.year : 2026,
+      matchesHoliday: table => status.length && table.year === status.year
+        ? matchesHoliday(table) : table.year === 2026,
+    };
+  }
+
+  function fullInventory(data) {
+    const days = new Set(data.holidays.map(row => (row.month * 32 + row.day) * 2 + Number(row.work)));
+    return {
+      covers: year => covers(data, year),
+      differs(year) {
+        const expected = selectYears(bundledData, year, year);
+        const actual = selectYears(data, year, year);
+        return baseDays.some((day, i) => data.jieqi_base_days[i] !== day) ||
+          tables.some(key => expected[key].some((value, i) =>
+            (key !== 'jieqi_year_bits' || i >= 3) && value !== actual[key][i]));
+      },
+      holidayYear: data.holiday_year,
+      matchesHoliday: table => data.holiday_year === table.year && days.size === table.days.length &&
+        table.days.every(row => {
+          const [, month, day] = row.date.split('-').map(Number);
+          return days.has((month * 32 + day) * 2 + Number(row.work));
+        }),
+    };
+  }
+
+  function availableYears(inventory, first) {
+    const missing = [], different = [];
+    for (let year = Math.max(first, bundledData.year_min); year <= bundledData.year_max; year++) {
+      if (!inventory.covers(year)) missing.push(year);
+      else if (inventory.differs(year)) different.push(year);
+    }
+    return { missing, different };
+  }
+
   function selectYears(source, min, max) {
     if (!Number.isInteger(min) || !Number.isInteger(max) || min > max || !covers(source, min) || !covers(source, max))
       throw new Error(`请选择 ${source.year_min}–${source.year_max} 年内的连续年份`);
@@ -218,7 +279,7 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  const api = { validate, encodeLite, merge, updateConnection };
+  const api = { validate, encodeLite, merge, updateConnection, liteInventory, fullInventory, availableYears };
   if (typeof module !== 'undefined' && module.exports) module.exports = { ...api, bundledData, selectYears, liteYears };
   else root.CalendarSync = api;
 })(globalThis);

@@ -6,6 +6,23 @@ const paper = 'https://www.gov.cn/zhengce/notice.htm';
 const doc = (year, days = [{ name: '元旦', date: `${year}-01-01`, isOffDay: true }]) => ({ year, papers: [paper], days });
 const response = (value, status = 200) => ({ ok: status === 200, status, text: async () => JSON.stringify(value) });
 
+test('two-year check shares cross-year documents and never proposes an unpublished table', async () => {
+  for (const published of [false, true]) {
+    const requests = [];
+    const results = await h.checkYears([2026, 2027], { fetch: async url => {
+      const year = Number(url.match(/(\d{4})\.json$/)[1]);
+      requests.push(year);
+      if (year === 2028) return response(null, 404);
+      if (!published && year === 2027) return response({year, papers: [], days: []});
+      return response(doc(year));
+    } });
+    assert.equal(results[0].status, 'fulfilled');
+    assert.equal(results[1].status, published ? 'fulfilled' : 'rejected');
+    if (!published) assert.ok(results[1].reason.unpublished);
+    assert.deepEqual(requests, published ? [2026, 2027, 2028] : [2026, 2027]);
+  }
+});
+
 test('source dates map isOffDay to work without inventing normal weekends', () => {
   const result = h.normalize(2026, doc(2026, [
     { name: '春节', date: '2026-02-28', isOffDay: false },

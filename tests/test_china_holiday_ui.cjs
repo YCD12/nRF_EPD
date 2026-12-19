@@ -11,6 +11,7 @@ function fixture(options={}){
   function node(){return {value:'',checked:true,disabled:false,hidden:false,open:false,textContent:'',children:[],listeners:{},dataset:{},classList:{toggle(){}},
     appendChild(child){this.children.push(child);child.parentNode=this;},remove(){this.parentNode=null;},addEventListener(name,handler){this.listeners[name]=handler;},click(){}};}
   const elements=Object.fromEntries(['Year','Auto','Fetch','Sync','Export','Backup','BackupInfo','Warnings','Status','Preview','Panel','Summary','Overview','Manual'].map(x=>['chinaHoliday'+x,node()]));
+  if(options.inventory) for (const id of ['annualUpdates','calendarCheck','holidayCheck','reviewCalendar','reviewHolidays','calendarDataPanel']) elements[id]=node();
   if(options.manualForm)elements.liteHolidaySettings=node();
   elements.chinaHolidayYear.value='2026';
   let fetches=0,saves=0,loads=0;
@@ -24,6 +25,39 @@ function fixture(options={}){
   const info={connected:true,ready:true,busy:false,generation:1,deviceId:'one',supported:true,capabilities:0x10ff};
   return {api:context.ChinaHolidayUI,context,elements,info,counts:()=>({fetches,saves,loads})};
 }
+
+test('connection suggests next year, opens preview only on request, and discards late results', async () => {
+  const f = fixture({inventory:true});
+  const year = Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Shanghai',year:'numeric'}).format(new Date()));
+  const info = {...f.info, inventory: {holidayYear:year, matchesHoliday:t=>t.year===year, covers:()=>true}};
+  f.context.CalendarSync = {availableYears:()=>({missing:[2031,2032],different:[]})};
+  const results = [year,year+1].map(y=>({status:'fulfilled',value:{...result(),table:{year:y,days:[{date:y+'-01-01',work:false}]}}}));
+  f.context.ChinaHolidays.checkYears = async () => results;
+  f.api.updateConnection(info); await tick();
+  assert.match(f.elements.calendarCheck.textContent,/2031、2032/);
+  assert.ok(f.elements.holidayCheck.textContent.includes((year+1)+' 年可同步'));
+  const toggle = checked => {
+    f.elements.chinaHolidayAuto.checked = checked;
+    f.elements.chinaHolidayAuto.listeners.change();
+  };
+  toggle(false);
+  assert.equal(f.elements.annualUpdates.hidden,true);
+  toggle(true); await tick();
+  assert.equal(f.elements.annualUpdates.hidden,false);
+  assert.equal(f.elements.chinaHolidayPanel.open,false);
+  f.elements.reviewHolidays.listeners.click();
+  assert.equal(f.elements.chinaHolidayPanel.open,true);
+  assert.equal(Number(f.elements.chinaHolidayYear.value),year+1);
+  assert.equal(f.elements.reviewHolidays.hidden,false);
+  assert.deepEqual(f.counts(),{fetches:0,saves:0,loads:0});
+  let finish;
+  f.context.ChinaHolidays.checkYears = () => new Promise(resolve=>{finish=resolve;});
+  f.api.updateConnection({...info,generation:2});
+  f.api.updateConnection({...info,generation:3,connected:false,ready:false});
+  finish(results); await tick();
+  assert.equal(f.elements.annualUpdates.hidden,true);
+  assert.equal(f.counts().saves,0);
+});
 test('offline fetch/export is allowed and synchronization requires a connected capable device',async()=>{
   const f=fixture();await f.api.fetchTable();
   assert.equal(f.elements.chinaHolidayExport.disabled,false);assert.equal(f.elements.chinaHolidaySync.disabled,true);
@@ -39,6 +73,23 @@ test('connection checks data once without writing; explicit sync uses the Full a
   assert.match(f.elements.chinaHolidayStatus.textContent,/回读核验/);
   assert.match(f.elements.chinaHolidaySummary.textContent,/已同步/);
   assert.equal(f.elements.chinaHolidaySummary.dataset.state,'success');
+});
+
+test('toggling checks after a calendar write cannot reuse the old inventory',async()=>{
+  const f=fixture({inventory:true});
+  f.context.CalendarSync={availableYears:()=>({missing:[2032],different:[]})};
+  f.context.ChinaHolidays.checkYears=async()=>[];
+  f.api.updateConnection({...f.info,inventory:{}});
+  await tick();
+  assert.equal(f.elements.annualUpdates.hidden,false);
+  f.api.invalidateDeviceTable();
+  for(const checked of [false,true]){
+    f.elements.chinaHolidayAuto.checked=checked;
+    f.elements.chinaHolidayAuto.listeners.change();
+  }
+  await tick();
+  assert.equal(f.elements.annualUpdates.hidden,true);
+  assert.equal(f.counts().saves,0);
 });
 
 test('automatic refresh and cached reconnection preserve the user disclosure choice',async()=>{

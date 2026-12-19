@@ -5,6 +5,69 @@
   let syncing = false, checkedConnection = null, sequence = 0, backup = null;
   let compactState = null;
   const cache = new Map();
+  let checking = null, suggestion = null, inventoryStale = false;
+  function currentYear() {
+    return Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date()));
+  }
+  function clearCheck() {
+    checking?.abort();
+    checking = suggestion = null;
+    if ($('annualUpdates')) $('annualUpdates').hidden = true;
+  }
+  function openPanel(id) {
+    const panel = $(id);
+    panel.open = true;
+    panel.scrollIntoView?.({ block: 'nearest' });
+  }
+  async function checkUpdates(inventory) {
+    clearCheck();
+    $('annualUpdates').hidden = false;
+    $('reviewCalendar').hidden = $('reviewHolidays').hidden = true;
+    $('holidayCheck').textContent = '';
+    if (inventory.error) {
+      $('calendarCheck').textContent = '设备日历核对失败，请重新连接。' + inventory.error;
+      return;
+    }
+    const year = currentYear();
+    const { missing, different } = root.CalendarSync.availableYears(inventory, year);
+    const hints = [];
+    if (missing.length) hints.push(`可补充 ${missing.join('、')} 年`);
+    if (different.length) hints.push(`${different.join('、')} 年与网页数据不同，请核对自定义内容`);
+    $('calendarCheck').textContent = '农历与节气：' + (hints.join('；') || '网页内置数据暂无可更新年份。');
+    $('reviewCalendar').hidden = !hints.length;
+    $('holidayCheck').textContent = '正在核对放假调休安排…';
+    const controller = new AbortController();
+    checking = controller;
+    const results = await root.ChinaHolidays.checkYears([year, year + 1], { signal: controller.signal });
+    if (checking !== controller) return;
+    checking = null;
+    const notices = [];
+    for (const [i, result] of results.entries()) {
+      const y = year + i;
+      if (result.status === 'rejected') {
+        const unavailable = result.reason?.notFound || result.reason?.unpublished;
+        notices.push(`${y} 年${unavailable ? '暂无已发布数据' : '在线核对失败'}`);
+        continue;
+      }
+      const { table } = result.value;
+      if (!inventory.covers(y)) {
+        notices.push(`${y} 年已有安排，请先补齐农历与节气`);
+      } else if (inventory.matchesHoliday(table)) {
+        notices.push(`${y} 年已有安排`);
+      } else if (y < inventory.holidayYear) {
+        notices.push(`设备已保存 ${inventory.holidayYear} 年安排，未建议回退至 ${y} 年`);
+      } else {
+        notices.push(`${y} 年${inventory.holidayYear === y ? '安排有差异' : '可同步'}`);
+        suggestion = result.value;
+      }
+    }
+    if (suggestion) {
+      $('reviewHolidays').hidden = false;
+      $('reviewHolidays').textContent = `查看 ${suggestion.table.year} 年休班安排`;
+      notices.push('同步会替换原年度表');
+    }
+    $('holidayCheck').textContent = '放假调休：' + notices.join('；') + '。';
+  }
   function supported(info = connection) {
     return !!info.supported && (info.capabilities == null || !!(info.capabilities & ((1 << 5) | (1 << 9))));
   }
@@ -36,6 +99,7 @@
     const valid = selected && selected.table.year === year;
     const validYear = Number.isInteger(year) && year >= 1900 && year <= 4094;
     const busy = syncing || connection.busy;
+    if ($('reviewHolidays')) $('reviewHolidays').disabled = busy || !!fetching;
     if ($('chinaHolidayFetch')) $('chinaHolidayFetch').disabled = !validYear || !!fetching || busy;
     if ($('chinaHolidayYear')) $('chinaHolidayYear').disabled = !!fetching || busy;
     if ($('chinaHolidaySync')) $('chinaHolidaySync').disabled = !validYear || !connection.ready || !supported() || busy || !!fetching;
@@ -139,6 +203,13 @@
           throw new Error('设备同步结果尚未确认');
       }
       check();
+      inventoryStale = true;
+      if ($('annualUpdates') && !$('annualUpdates').hidden) {
+        checking?.abort();
+        checking = suggestion = null;
+        $('holidayCheck').textContent = `放假调休：${table.year} 年已核验。`;
+        $('reviewHolidays').hidden = true;
+      }
       message(result?.changed === false ? `${table.year} 年年度表与设备一致，无需重复写入。`
         : `${table.year} 年年度表已同步并回读核验；图片模式保留画面，日历模式更新显示。`,
         false, result?.changed === false ? '与设备一致' : '已同步', 'device');
@@ -170,7 +241,10 @@
   function invalidateDeviceTable() {
     // The active synchronizer performs its own complete verification. Other
     // write paths retire the old result without polling or touching Flash.
-    if (!connection.connected || syncing) return;
+    if (!connection.connected) return;
+    inventoryStale = true;
+    if (syncing) return;
+    clearCheck();
     compactState = null;
     message('设备日历数据可能已通过其他入口更改，请重新核对年度表。', false, '待核对', 'device');
   }
@@ -184,6 +258,9 @@
     const changed = connection.generation !== next.generation || connection.deviceId !== next.deviceId ||
       connection.connected !== next.connected;
     connection = next;
+    if (changed) inventoryStale = false;
+    if (!$('chinaHolidayAuto')?.checked) checkedConnection = null;
+    if (changed || !$('chinaHolidayAuto')?.checked) clearCheck();
     if (changed && fetching) {
       ++sequence; fetching.abort(); fetching = null;
       message('连接已变化，在线检查已取消；可重新获取年度表。', false, '待重新获取');
@@ -193,14 +270,25 @@
     controls();
     if (!next.ready || next.busy || !supported(next) || !$('chinaHolidayAuto')?.checked) return;
     const key = `${next.generation}:${next.deviceId}`;
-    if (checkedConnection === key) return;
+    if (checkedConnection === key || inventoryStale) return;
     checkedConnection = key;
-    void fetchTable(true);
+    if (next.inventory && $('annualUpdates')) void checkUpdates(next.inventory);
+    else void fetchTable(true);
   }
   function init() {
     const year = $('chinaHolidayYear');
     if (!year) return;
-    if (!year.value) year.value = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date());
+    if (!year.value) year.value = currentYear();
+    $('reviewCalendar')?.addEventListener('click', () => openPanel('calendarDataPanel'));
+    $('reviewHolidays')?.addEventListener('click', () => {
+      if (!suggestion || connection.busy || fetching || syncing) return;
+      selected = suggestion;
+      year.value = selected.table.year;
+      render(selected);
+      message('请核对年度和日期。点击“获取并同步到设备”才会替换原年度表。', false, '可同步', 'device');
+      controls();
+      openPanel('chinaHolidayPanel');
+    });
     // Reuse the Lite form and its handlers. The Full baseline has no such form.
     const manual = $('liteHolidaySettings'), destination = $('chinaHolidayManual');
     if (manual && destination) destination.appendChild(manual);

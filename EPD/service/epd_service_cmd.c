@@ -293,7 +293,8 @@ static void cmd_sync_time_silent(ble_epd_t *p_epd, uint8_t *p_data, uint16_t len
 #if EPD_IS_LITE
     bool needs_sync = !lite_time_valid();
 #elif EPD_FEATURE_TODO
-    bool needs_sync = !app_time_valid() && epd_is_todo_mode((display_mode_t)p_epd->config.display_mode);
+    /* Clear the setup overlay even when the first sync stays on the boot date. */
+    bool needs_sync = !app_time_valid() && p_epd->config.display_mode != MODE_PICTURE;
 #endif
     uint32_t ts = epd_parse_time_payload(p_data, length);
     set_timestamp(ts);

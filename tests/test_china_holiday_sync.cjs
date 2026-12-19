@@ -12,6 +12,23 @@ const template=require('../html/resources/default-project.json');
 const originalBundle=store.prepareBundle(template.files.map(f=>({name:f.name,bytes:new Uint8Array(Buffer.from(f.base64,'base64'))})));
 const calendar=()=>builder.decodeCalendar(originalBundle.packages.find(x=>x.pack.id===5).pack.payload);
 const table={year:2026,days:[{date:'2026-01-01',work:false},{date:'2026-01-04',work:true}]};
+test('device inventories distinguish missing years, edited data and Lite override gaps', () => {
+  const full = calendar();
+  const snapshot = calendarSync.fullInventory(full);
+  assert.deepEqual(calendarSync.availableYears(snapshot,2026),{missing:[2028,2029,2030,2031,2032],different:[]});
+  full.jieqi_year_bits[full.jieqi_year_bits.length-1] ^= 1;
+  assert.deepEqual(calendarSync.availableYears(snapshot,2026).different,[2027]);
+  assert.equal(snapshot.matchesHoliday(table),false);
+  const override = calendarSync.encodeLite(calendarSync.selectYears(publishedCalendar,2031,2032),123);
+  const lite = calendarSync.liteInventory({min:2026,max:2032,length:20,year:2027},override,()=>true);
+  assert.deepEqual(calendarSync.availableYears(lite,2026),{missing:[2030],different:[]});
+  assert.ok(lite.matchesHoliday({year:2026}));
+  assert.ok(lite.matchesHoliday({year:2027}));
+  override[8] ^= 1;
+  assert.deepEqual(calendarSync.availableYears(lite,2026).different,[]);
+  override[15] ^= 1;
+  assert.deepEqual(calendarSync.availableYears(lite,2026).different,[2031]);
+});
 function fixture(options={}) {
   const model=options.model ?? calendar(), calls=[],uploads=[];
   const payload=builder.encodeCalendar(model);

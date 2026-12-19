@@ -261,7 +261,7 @@ void DrawGUI(gui_data_t *data, buffer_callback callback, void *ctx)
     if (!epd_resources_ready()) { render_valid = true; tick(); return; } /* NO DATA */
     todo_selection_t selection;
     todo_item_t item;
-    render_valid = todo_items_select(data->timestamp, !data->todo_time_pending, &selection);
+    render_valid = todo_items_select(data->timestamp, !data->time_pending, &selection);
     rendered_selection = selection;
     for (unsigned i = 0U; i < selection.count; i++) {
         if (!todo_items_read(selection.index[i], &item)) render_valid = false;

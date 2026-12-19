@@ -232,7 +232,7 @@ static bool epd_perform_full_refresh(ble_epd_t *p_epd, const epd_model_t *epd,
 #endif
     p_epd->force_full_refresh = false;
     epd_display_retry_reset();
-    if (epd_is_todo_mode(data->mode) && !data->todo_time_pending) {
+    if (epd_is_todo_mode(data->mode) && !data->time_pending) {
         todo_items_successful_refresh(data->timestamp);
     }
 #if EPD_FEATURE_LITE_TODO
@@ -356,7 +356,7 @@ void epd_gui_update(void* p_event_data, uint16_t event_size) {
         .width       = epd->width,
         .height      = epd->height,
 #if EPD_FEATURE_TODO
-        .todo_time_pending = epd_is_todo_mode(mode) && !app_time_valid(),
+        .time_pending = !app_time_valid(),
 #endif
         .timestamp   = requested_timestamp,
         .week_start  = p_epd->config.week_start,

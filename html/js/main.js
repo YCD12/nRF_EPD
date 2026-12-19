@@ -162,6 +162,39 @@ const LITE_HOLIDAY_STATUS_TODO_FONT_UPLOAD = 64;
 const LITE_HOLIDAY_STATUS_TODO_COUNTS = 128;
 let liteCalendarSyncSupported = false;
 let liteCalendarCapacity = 0;
+let calendarInventory = null;
+let calendarReader = null;
+
+// The resource management workspace is lazy-loaded. Check the calendar without
+// opening a maintenance session or loading the editor during BLE setup.
+async function readCalendarInventory(owner, holiday, calendar) {
+  if (holiday) {
+    const rows = calendar ? await readLiteCalendarRecord(calendar, owner, LITE_CALENDAR_RECORD) : null;
+    return window.CalendarSync.liteInventory(holiday, rows, table => {
+      const bytes = encodeHolidayTable(table, holiday.min, holiday.max);
+      return bytes.length === holiday.length && holidayCrc32(bytes) === holiday.crc;
+    });
+  }
+  const reader = new window.EPDResourceStore.ResourceClient(async bytes => {
+    DeviceOperations.assert(owner);
+    if (!await write(bytes[0], bytes.subarray(1), true, false, true, owner))
+      throw new Error('未能发送日历读取请求');
+  }, 3000, currentMtuValue);
+  calendarReader = reader;
+  try {
+    await reader.status();
+    const status = reader.capabilities;
+    if (status.code || status.entered || status.active || !status.hotReload || !status.verify)
+      throw new Error('请先检查设备日历资源和更新状态');
+    const partition = (await reader.partitions()).find(part => part.id === 5 && part.type === 5);
+    if (!partition) throw new Error('缺少日历分区');
+    const bytes = await reader.readPackage(partition);
+    return window.CalendarSync.fullInventory(window.EPDResourceBuilder.decodeCalendar(bytes.subarray(32)));
+  } finally {
+    if (calendarReader === reader) calendarReader = null;
+    reader.disconnect();
+  }
+}
 let liteTimedTodoSupported = false;
 let liteTodo16px = false;
 let liteTodoCalendarFont = false;
@@ -1137,6 +1170,9 @@ function resetVariables() {
   holidayWaiter = null;
   liteCalendarSyncSupported = false;
   liteCalendarCapacity = 0;
+  calendarInventory = null;
+  calendarReader?.disconnect();
+  calendarReader = null;
   liteTimedTodoSupported = false;
   liteTodo16px = false;
   liteTodoCalendarFont = false;
@@ -2118,6 +2154,7 @@ function updateButtonStatus(forceDisabled = false) {
     full: EpdFirmwarePolicy.isNewFirmware(appVersion) && deviceSupports(5),
     saveLite: liteCalendarSyncSupported ? uploadLiteCalendar : null });
   window.ChinaHolidayUI?.updateConnection({
+    inventory: calendarInventory,
     connected, ready: connected && !isConnecting, generation: connectionGeneration,
     deviceId: bleDevice?.id || '', supported: EpdFirmwarePolicy.isNewFirmware(appVersion),
     busy: !!(forceDisabled || DeviceOperations.current),
@@ -2740,6 +2777,7 @@ function handleNotify(value) {
     return;
   }
 
+  if (calendarReader && data[0] === 0xa7) { calendarReader.receive(data); return; }
   if (window.ExternalResourceInstaller && window.ExternalResourceInstaller.notification(data)) return;
 
   if (data.length === 17 && data[0] === 0xA9) {
@@ -3140,14 +3178,16 @@ async function connect() {
       await loadBroadcastSettings(setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
       ensureConnected();
     }
+    let holidayState, calendarState;
     if (deviceCapabilities & (1 << 9)) {
-      await loadHolidayStatus(setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
+      holidayState = await loadHolidayStatus(setupOperation, LITE_PANEL_REPLY_TIMEOUT_MS);
       ensureConnected();
       if (liteCalendarSyncSupported) {
         try {
           const state = await litePersonalState(LITE_CALENDAR_RECORD, setupOperation, 5000);
           ensureConnected();
           liteCalendarCapacity = state.max;
+          calendarState = state;
         } catch (error) {
           ensureConnected();
           addLog(`读取历法容量失败，同步时会重试：${error.message}`);
@@ -3166,6 +3206,19 @@ async function connect() {
       }
     }
 
+    if (document.getElementById('chinaHolidayAuto')?.checked &&
+        (holidayState || deviceSupports(5)) && window.CalendarSync) {
+      try {
+        if (liteCalendarSyncSupported && !calendarState) throw new Error('未取得历法覆盖表状态');
+        const inventory = await readCalendarInventory(setupOperation, holidayState, calendarState);
+        ensureConnected();
+        calendarInventory = inventory;
+      } catch (error) {
+        ensureConnected();
+        calendarInventory = { error: error.message };
+        addLog('未能核对设备日历：' + error.message);
+      }
+    }
     if (clearLogOnNextSuccessfulConnect) {
       if (reconnectKeepFromIndex != null) {
         clearLogBeforeIndex(reconnectKeepFromIndex);

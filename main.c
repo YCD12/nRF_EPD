@@ -169,8 +169,8 @@ static const ble_uuid_t m_adv_uuid = {BLE_UUID_EPD_SVC, EPD_SVC_UUID_TYPE};     
 BLE_EPD_DEF(m_epd);                                                                     /**< Structure to identify the EPD Service. */
 static volatile bool m_wakeup_armed;
                                                                                         /**< 用于标识EPD服务的结构体 */
-static uint32_t                          m_timestamp = 1735689600;                      /**< Current timestamp. */
-                                                                                        /**< 当前时间戳，初始值为2025-01-01 00:00:00 UTC */
+static uint32_t                          m_timestamp = 1767225600;                      /**< Current timestamp. */
+                                                                                        /**< 当前时间戳，初始值为2026-01-01 00:00:00 UTC */
 APP_TIMER_DEF(m_clock_timer_id);                                                        /**< Clock timer. */
                                                                                         /**< 时钟定时器 */
 static nrf_drv_wdt_channel_id            m_wdt_channel_id;                              /**< 看门狗定时器通道ID */
@@ -1264,7 +1264,8 @@ int main(void) {
     services_init();
 #if EPD_IS_LITE
     const bool power_on = m_resetreas == 0U;
-    m_timestamp = lite_time_boot(power_on);
+    const uint32_t restored_date = lite_time_boot(power_on);
+    if (restored_date) m_timestamp = restored_date;
     if (power_on) m_epd.config.display_mode = MODE_CALENDAR;
 #endif
     // 初始化服务（EPD服务和DFU服务）
@@ -1288,8 +1289,8 @@ int main(void) {
     // 根据复位原因决定显示内容
     if (m_resetreas & NRF_POWER_RESETREAS_DOG_MASK) {
         // 看门狗复位：保留当前显示模式(用户原本停留在哪个模式就回到哪个),
-        // 时间戳沿用 m_timestamp 默认值(2025-01-01)而不是 0,避免出现 1970 日期。
-        // 若需要同步,Web 端连接后会重新下发时间。
+        // 时间戳沿用 m_timestamp 默认值(2026-01-01)而不是 0,避免出现 1970 日期。
+        // 网页会在切换模式或主动断开连接时下发时间。
         NRF_LOG_WARNING("[EPD]: Recovered from watchdog reset, redrawing with default time\n");
         ble_epd_on_timer(&m_epd, timestamp(), true);
     } else {
