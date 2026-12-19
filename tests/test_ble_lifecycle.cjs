@@ -156,7 +156,71 @@ test('time packets preserve local wall time in whole, half and quarter-hour zone
   }
 });
 
-test('automatic time and mode sync use the send instant after waiting in the GATT queue', async () => {
+function disconnectFixture() {
+  const state = setup();
+  const { context, run } = state;
+  const writes = [];
+  context.navigator = { bluetooth: {} };
+  context.capture = data => writes.push(Array.from(data));
+  run(`appVersion = 0x21;
+    bleDevice = {gatt: gattServer};
+    gattServer.disconnect = () => { gattServer.connected = false; disconnect(); };
+    epdCharacteristic = { writeValueWithResponse: async data => capture(data) };`);
+  function reply(value) {
+    context.reply = new TextEncoder().encode('t=' + value);
+    run('handleNotify(new DataView(reply.buffer))');
+  }
+  return { ...state, writes, reply };
+}
+
+test('manual disconnect waits for matching device time, ignoring stale INIT replies and double clicks', async () => {
+  const { run, writes, reply } = disconnectFixture();
+  const pending = run('preConnect()');
+  await new Promise(setImmediate);
+  assert.equal(await run('preConnect()'), false);
+  assert.deepEqual(writes.map(p => p[0]), [0x23]);
+  reply(1735689600);
+  await new Promise(setImmediate);
+  assert.equal(run('bleDevice.gatt.connected'), true);
+  const data = new DataView(Uint8Array.from(writes[0]).buffer);
+  reply(data.getUint32(1) + data.getInt8(5) * 3600);
+  assert.equal(await pending, true);
+  assert.equal(run('bleDevice.gatt.connected'), false);
+  assert.equal(run('timeWaiter'), null);
+});
+
+test('only confirmed mode changes skip sync on disconnect', async () => {
+  for (const result of [0, 3]) {
+    const { run, writes, reply } = disconnectFixture();
+    const mode = run('sendTimeCommand(1, "calendar")');
+    await new Promise(setImmediate);
+    assert.equal(writes[0][0], 0x22);
+    run(`handleNotify(new DataView(Uint8Array.of(0xaa, ${writes[0][2]}, ${result}, 1).buffer))`);
+    assert.equal(await mode, result === 0);
+    const pending = run('preConnect()');
+    await new Promise(setImmediate);
+    if (result) reply(run('timeWaiter.expected'));
+    assert.equal(await pending, true);
+    assert.deepEqual(writes.map(p => p[0]), result ? [0x22, 0x23] : [0x22]);
+    assert.equal(run('modeTimeConfirmed'), false);
+  }
+});
+
+test('missing time confirmation retains connection and a retry cannot disconnect a newer session', async () => {
+  const { run, writes } = disconnectFixture();
+  run('const normalTimeout = withTimeout; withTimeout = () => Promise.reject(new Error("timeout")); showToast = () => {};');
+  assert.equal(await run('preConnect()'), false);
+  assert.equal(run('bleDevice.gatt.connected && !timeWaiter && !DeviceOperations.current'), true);
+  run('withTimeout = normalTimeout');
+  const pending = run('preConnect()');
+  await new Promise(setImmediate);
+  run('resetVariables(); gattServer = {connected:true}; epdCharacteristic = {};');
+  assert.equal(await pending, false);
+  assert.equal(run('bleDevice.gatt.connected'), true);
+  assert.equal(writes.length, 2);
+});
+
+test('disconnect and mode sync use the send instant after waiting in the GATT queue', async () => {
   for (const operation of ['silent', 'mode']) {
     for (const finalOffset of [480, 345, -210]) {
       const { context, run, elements } = setup();
@@ -175,10 +239,11 @@ test('automatic time and mode sync use the send instant after waiting in the GAT
       run(`appVersion = 0x3B; gattWriteTail = blocked;
         epdCharacteristic = {writeValueWithResponse: async data => {
           capture(data);
+          if (data[0] === EpdCmd.SYNC_TIME_SILENT) timeWaiter.resolve(true);
           if (data[0] === EpdCmd.SET_MODE)
             handleNotify(new DataView(Uint8Array.of(0xaa, data[2], 0, data[1]).buffer));
         }};`);
-      const pending = run(operation === 'silent' ? 'syncTimeOnConnect()' : 'sendTimeCommand(4, "test mode")');
+      const pending = run(operation === 'silent' ? 'syncBeforeDisconnect(null)' : 'sendTimeCommand(4, "test mode")');
       await new Promise(setImmediate);
       assert.equal(writes.length, 0);
       assert.equal(snapshots, 0, 'clock snapshot must wait until the queued operation runs');
@@ -726,6 +791,56 @@ test('mode write waits for matching ACK and reports busy or disconnect', async (
   run('resetVariables()');
   assert.equal(await third, false);
 });
+
+for (const failure of ['disconnect', 'timeout']) {
+  test('service discovery retries on a fresh link after ' + failure, async () => {
+    const { context, run, logs } = setup();
+    const listeners = new Set();
+    const delays = [];
+    context.setTimeout = (fn, ms) => {
+      delays.push(ms);
+      return setTimeout(fn, ms >= 7000 ? 20 : 0);
+    };
+    let discoveries = 0, connects = 0, drops = 0;
+    context.device = {
+      name: 'NRF_EPD_TEST',
+      addEventListener(_, callback) { listeners.add(callback); },
+      removeEventListener(_, callback) { listeners.delete(callback); },
+      gatt: {
+        connected: false,
+        async connect() { ++connects; this.connected = true; return this; },
+        disconnect() {
+          ++drops;
+          this.connected = false;
+          for (const callback of [...listeners]) callback({ target: context.device });
+        },
+        async getPrimaryService() {
+          if (++discoveries === 1) {
+            if (failure === 'disconnect') this.disconnect();
+            return new Promise(() => {});
+          }
+          return { async getCharacteristic() {
+            return { async readValue() { return new DataView(Uint8Array.of(0x20).buffer); } };
+          } };
+        },
+      },
+    };
+    run("bleDevice = device; resetVariables(); device.addEventListener('gattserverdisconnected', disconnect); showLegacyFirmwareDialog = async () => 'cancel';");
+    const pending = run('connect()');
+    assert.equal(await run('preConnect()'), false);
+    assert.equal(await run('reConnect()'), false);
+    await pending;
+    assert.equal(connects, 2);
+    assert.equal(discoveries, 2);
+    assert.equal(drops, 2); // failed link, then old firmware dialog
+    assert.equal(listeners.size, 1);
+    assert.equal(delays.filter(ms => ms === 12000).length, 2);
+    assert.equal(logs.some(line => line.includes('获取服务超时')), failure === 'timeout');
+    assert.ok(logs.some(line => line.includes('第 1 次尝试在「发现 EPD 服务」失败') &&
+      line.includes(failure === 'timeout' ? '仍显示连接' : '已断开')));
+    assert.ok(logs.some(line => line.includes('0x20')));
+  });
+}
 
 test('current page disconnects firmware below 0x21 before sending INIT', async () => {
   const { run, context, logs } = setup();

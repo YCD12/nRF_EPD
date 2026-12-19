@@ -720,6 +720,16 @@ static void on_adv_evt(ble_adv_evt_t ble_adv_evt) {
     }
 }
 
+/* A browser can lose the link during service discovery. Only consume the
+ * original boot window when the client actually uses the EPD service. */
+static void boot_discovery_write(const ble_gatts_evt_write_t *write)
+{
+    if ((write->handle == m_epd.char_handles.value_handle && write->len) ||
+        (write->handle == m_epd.char_handles.cccd_handle && write->len == 2U &&
+         ble_srv_is_notification_enabled(write->data)))
+        m_boot_discovery = false;
+}
+
 /**@brief Function for the application's SoftDevice event handler.
  * 应用程序的SoftDevice事件处理函数
  *
@@ -731,7 +741,6 @@ static void on_ble_evt(ble_evt_t* p_ble_evt) {
         case BLE_GAP_EVT_CONNECTED:
             // BLE连接建立事件
             NRF_LOG_INFO("CONNECTED\n");
-            m_boot_discovery = false;
             m_advertising.adv_mode_current = BLE_ADV_MODE_IDLE;
             m_conn_handle = p_ble_evt->evt.gap_evt.conn_handle;  // 保存连接句柄
             {
@@ -791,6 +800,10 @@ static void on_ble_evt(ble_evt_t* p_ble_evt) {
                 NULL));
             break;
         }
+
+        case BLE_GATTS_EVT_WRITE:
+            boot_discovery_write(&p_ble_evt->evt.gatts_evt.params.write);
+            break;
 
         case BLE_GATTS_EVT_SYS_ATTR_MISSING:
             // No system attributes have been stored.
@@ -1061,7 +1074,7 @@ static void advertising_process(void)
     uint32_t policy = epd_config_ble_settings().adv_policy;
     bool valid = app_time_valid();
 #endif
-    /* Reset permits recovery until first connection or two minutes.
+    /* Reset permits recovery until EPD use or two minutes.
      * Reuse the RTC tick, including after a local clock correction. */
     if (m_boot_discovery && app_uptime_seconds() >= APP_ADV_TIMEOUT_IN_SECONDS)
         m_boot_discovery = false;

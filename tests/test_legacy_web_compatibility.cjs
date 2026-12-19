@@ -143,7 +143,7 @@ test('4-byte full identity retains resource initialization on the shared page', 
   assert(state.events.some(event=>event.type==='resource-refresh'));
 });
 
-test('4-byte lite identity skips panel INIT/full queries and loads its own settings after time sync', async () => {
+test('4-byte lite identity skips panel INIT/full queries and loads its own settings without syncing time', async () => {
   const state=fixture(0x21,'cancel',{identityBytes:[0x21,1,3,0x7e],installer:true});
   state.run(`globalThis.liteLoads=[];
     loadBroadcastSettings=async()=>{liteLoads.push('broadcast');};
@@ -153,7 +153,7 @@ test('4-byte lite identity skips panel INIT/full queries and loads its own setti
   assert.equal(state.elements.get('firmwareProfile').innerText,'Lite 精简版');
   assert.deepEqual(Array.from(state.run('liteLoads')),['broadcast','holiday']);
   assert(!state.events.some(event=>event.type==='resource-bind'||event.type==='resource-refresh'));
-  assert.deepEqual(state.writes.map(packet=>packet[0]),[0x23,0x27]);
+  assert.deepEqual(state.writes.map(packet=>packet[0]),[0x27]);
 });
 
 test('Lite connects and discovers timed TODO when a full refresh delays setup replies', async () => {
@@ -214,7 +214,7 @@ test('the changed page boundary permits its exact version without changing proto
   await state.run('connect()');
   assert.equal(state.events.some(event => event.type === 'dialog'), false);
   assert.equal(state.device.gatt.connected, true);
-  assert.deepEqual(state.writes.map(packet => packet[0]), [1, 0x23]);
+  assert.deepEqual(state.writes.map(packet => packet[0]), [1]);
   assert.equal(state.run('EpdCmd.SET_MODE'), 0x22);
   assert.equal(state.location.href, undefined);
 });
@@ -257,7 +257,7 @@ for (const version of [0x21, 0x22, 0x31, 0x32, 0x36, 0x37, 0x38]) {
     await state.run('connect()');
     assert.equal(state.events.some(event => event.type === 'dialog'), false);
     assert.equal(state.events.some(event => event.type === 'notifications'), true);
-    assert.deepEqual(state.writes.map(packet => packet[0]), [1, 0x23]);
+    assert.deepEqual(state.writes.map(packet => packet[0]), [1]);
     assert.equal(state.writes[0].length, 3);
     assert.equal(state.device.gatt.connected, true);
     assert.equal(state.location.href, undefined);
@@ -338,16 +338,16 @@ test('opening the upgrade page directly loads the DFU runtime and guided steps',
 });
 
 for (const version of [0x21, 0x22, 0x33, 0x34, 0x38]) {
-  test(`supported firmware 0x${version.toString(16)} initializes resources after INIT and time sync`, async () => {
+  test(`supported firmware 0x${version.toString(16)} initializes resources after INIT without syncing time`, async () => {
     const state = fixture(version, 'legacy', { installer: true });
     await state.run('connect()');
-    assert.deepEqual(state.writes.map(packet => packet[0]), [1, 0x23]);
+    assert.deepEqual(state.writes.map(packet => packet[0]), [1]);
     assert.equal(state.device.gatt.connected, true);
     assert.equal(state.location.href, undefined);
     const resourceEvents = state.events.filter(event => event.type.startsWith('resource-'));
     assert.deepEqual(resourceEvents, [
       { type: 'resource-bind' },
-      { type: 'resource-refresh', commands: [1, 0x23] },
+      { type: 'resource-refresh', commands: [1] },
     ]);
   });
 }

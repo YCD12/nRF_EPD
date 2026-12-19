@@ -195,7 +195,16 @@ subprocess.run([str(exe.resolve())], check=True)
 radio_source = (ROOT / 'main.c').read_text(encoding='utf-8')
 radio_handlers = '\n'.join(function(radio_source, name) for name in (
     'advertising_start', 'clock_set_period', 'advertising_process', 'gpiote_disable_wakeup', 'GPIOTE_IRQHandler',
-    'setup_wakeup_pin', 'disconnect_for_run', 'on_adv_evt'))
+    'setup_wakeup_pin', 'disconnect_for_run', 'on_adv_evt', 'boot_discovery_write'))
+# Exercise the actual GAP transitions and GATT write dispatch. Substituting
+# the post-connect state here would hide premature consumption of the window.
+ble_handler = function(radio_source, 'on_ble_evt')
+radio_handlers += ble_handler[:ble_handler.index('case BLE_GAP_EVT_CONNECTED:')]
+for event in ('BLE_GAP_EVT_CONNECTED', 'BLE_GAP_EVT_DISCONNECTED', 'BLE_GATTS_EVT_WRITE'):
+    case = ble_handler.index('case ' + event + ':')
+    end = ble_handler.index('case ', case + 5)
+    radio_handlers += ble_handler[case:end]
+radio_handlers += '\n    }\n}\n'
 radio_fixture = (ROOT / 'tests/offline_radio_fixture.c').read_text(encoding='utf-8')
 generated = out / 'offline_radio_generated.c'
 generated.write_text(radio_fixture.replace('/* PRODUCTION_HANDLERS */', radio_handlers), encoding='utf-8')

@@ -116,6 +116,8 @@ let connectionGeneration = 0;
 let initWaiter = null;
 let initToken = 0;
 let modeWaiter = null;
+let timeWaiter = null;
+let modeTimeConfirmed = false;
 let modeToken = 0;
 let displayWaiter = null;
 let displayToken = 0;
@@ -709,8 +711,8 @@ function updateBroadcastFields(busy = !!DeviceOperations.current) {
   const recovery = document.getElementById('broadcastRecovery');
   recovery.hidden = !off && !daily;
   recovery.textContent = off
-    ? '断开后将搜不到设备。如需恢复，请重启设备并在 120 秒内连接。首次连接后，恢复窗口即关闭。'
-    : '按设备时间执行，时段外搜不到设备。重启后请在 120 秒内通过网页连接并校时，才能恢复定时广播。';
+    ? '停播后请重启设备，在启动后 120 秒内选中设备并完成连接。打开选择窗口不会暂停倒计时。'
+    : '按设备时间执行，时段外搜不到设备。重启后请在 120 秒内连接，选择显示模式或点击「断开」完成校时，才能恢复定时广播。';
   document.getElementById('broadcastIntervalField').hidden = off;
   const interval = document.getElementById('liteBroadcastInterval');
   interval.disabled = busy || off;
@@ -1146,6 +1148,9 @@ function resetVariables() {
   initWaiter = null;
   if (modeWaiter) modeWaiter.resolve(false);
   modeWaiter = null;
+  if (timeWaiter) timeWaiter.resolve(false);
+  timeWaiter = null;
+  modeTimeConfirmed = false;
   if (displayWaiter) displayWaiter.resolve(false);
   displayWaiter = null;
   if (window.CalendarAnnotations) {
@@ -1317,6 +1322,7 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
         await characteristic.writeValueWithoutResponse(Uint8Array.from(payload));
       if (waiter && !await withTimeout(waiter.promise, 30000, "屏幕初始化确认超时")) return false;
       if (modeReply && !await withTimeout(modeReply.promise, 45000, "模式应用确认超时")) return false;
+      if (modeReply && generation === connectionGeneration) modeTimeConfirmed = true;
       if (displayReply && !await withTimeout(displayReply.promise, cmd === EpdCmd.SET_LED ? 5000 : 90000,
           cmd === EpdCmd.SET_LED ? '指示灯确认超时' : '屏幕刷新确认超时')) return false;
     } catch (e) {
@@ -1501,15 +1507,49 @@ async function waitForNegotiatedMtu(timeoutMs = 2000) {
   return negotiatedDataLength > 0;
 }
 
-async function syncTimeOnConnect(owner = null) {
-  if (!EpdFirmwarePolicy.isNewFirmware(appVersion)) {
-    addLog('当前固件不支持静默校时，已跳过自动时间同步');
+async function syncBeforeDisconnect(owner) {
+  const waiter = { generation: connectionGeneration };
+  waiter.promise = new Promise(resolve => { waiter.resolve = resolve; });
+  // Arm at the head of the GATT queue, before even a synchronous notification.
+  const payload = () => {
+    const bytes = buildTimeData();
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    waiter.expected = view.getUint32(0) + view.getInt8(4) * 3600;
+    waiter.sentAt = Date.now();
+    timeWaiter = waiter;
+    return bytes;
+  };
+  try {
+    const sent = write(EpdCmd.SYNC_TIME_SILENT, payload, true, true, true, owner);
+    return await withTimeout(sent.then(ok => ok && waiter.promise), 8000, '等待设备确认校时超时');
+  } catch (error) {
+    addLog(error.message);
     return false;
+  } finally {
+    if (timeWaiter === waiter) timeWaiter = null;
   }
+}
 
-  const ok = await write(EpdCmd.SYNC_TIME_SILENT, () => buildTimeData(), true, true, true, owner);
-  addLog(ok ? '已自动同步当前时间到设备' : '自动时间同步失败');
-  return ok;
+async function disconnectFromConsole() {
+  const device = bleDevice;
+  if (!device?.gatt.connected) return false;
+  return runDeviceOperation('disconnecting', async owner => {
+    if (!modeTimeConfirmed && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
+      addLog('断开前正在校时，等待设备回传时间…');
+      const confirmed = await syncBeforeDisconnect(owner);
+      DeviceOperations.assert(owner);
+      if (!confirmed) {
+        const message = '未确认设备时间，已保留连接。请稍后再次点击「断开」。';
+        addLog(message);
+        showToast(message, 5000);
+        return false;
+      }
+      addLog('设备已回传校准后的时间，正在断开。');
+    }
+    if (device !== bleDevice || !device.gatt.connected) return false;
+    device.gatt.disconnect();
+    return true;
+  });
 }
 
 function displayModeName(mode) {
@@ -2606,21 +2646,28 @@ async function requestBleDevice() {
 }
 
 async function preConnect() {
+  if (isConnecting) {
+    addLog('正在连接或重试，请稍候。');
+    return false;
+  }
   if (!webBluetoothSupported()) {
     addLog(BLE_UNSUPPORTED_MESSAGE);
     if (typeof showToast === 'function') showToast(BLE_UNSUPPORTED_SHORT, 4600);
     return false;
   }
   if (gattServer != null && gattServer.connected) {
-    if (bleDevice != null && bleDevice.gatt.connected) {
-      bleDevice.gatt.disconnect();
-    }
+    return disconnectFromConsole();
   }
   else {
     resetVariables();
+    isConnecting = true;
     try {
-      bleDevice = await requestBleDevice();
-      if (!bleDevice) return;
+      const selected = await requestBleDevice();
+      if (!selected) return;
+      if (selected !== bleDevice) {
+        bleDevice?.removeEventListener?.('gattserverdisconnected', disconnect);
+        bleDevice = selected;
+      }
     } catch (e) {
       if (e && (e.name === 'NotFoundError' || (e.message && e.message.toLowerCase().includes('cancel')))) {
         addLog('已取消蓝牙设备选择');
@@ -2633,24 +2680,37 @@ async function preConnect() {
       addLog("• Android: Chrome/Edge");
       addLog("• iOS: Bluefy 浏览器");
       return;
+    } finally {
+      isConnecting = false;
     }
 
-    await bleDevice.addEventListener('gattserverdisconnected', disconnect);
-    setTimeout(async function () { await connect(); }, 300);
+    bleDevice.addEventListener('gattserverdisconnected', disconnect);
+    await connect();
   }
 }
 
 async function reConnect() {
+  if (isConnecting) {
+    addLog('正在连接或重试，请稍候。');
+    return false;
+  }
   if (!webBluetoothSupported()) {
     addLog(BLE_UNSUPPORTED_MESSAGE);
     if (typeof showToast === 'function') showToast(BLE_UNSUPPORTED_SHORT, 4600);
     return false;
   }
-  if (bleDevice != null && bleDevice.gatt.connected)
-    bleDevice.gatt.disconnect();
+  if (bleDevice?.gatt.connected) {
+    isConnecting = true;
+    try {
+      bleDevice.gatt.disconnect();
+      await new Promise(resolve => setTimeout(resolve, 300));
+    } finally {
+      isConnecting = false;
+    }
+  }
   resetVariables();
   addLog("正在重连");
-  setTimeout(async function () { await connect(); }, 300);
+  await connect();
 }
 
 function handleNotify(value) {
@@ -2769,8 +2829,15 @@ function handleNotify(value) {
     return;
   }
 
-  if (msg.startsWith('t=') && msg.length > 2) {
-    const t = parseInt(msg.substring(2), 10) + new Date().getTimezoneOffset() * 60;
+  if (/^t=\d+$/.test(msg)) {
+    const reported = Number(msg.slice(2));
+    // INIT also sends t=. Ignore an old clock or a different connection.
+    if (timeWaiter && timeWaiter.generation === connectionGeneration) {
+      const elapsed = Math.ceil((Date.now() - timeWaiter.sentAt) / 1000);
+      if (reported >= timeWaiter.expected && reported <= timeWaiter.expected + elapsed)
+        timeWaiter.resolve(true);
+    }
+    const t = reported + new Date().getTimezoneOffset() * 60;
     addLog(`远端时间: ${new Date(t * 1000).toLocaleString()}`);
     addLog(`本地时间: ${new Date().toLocaleString()}`);
     return;
@@ -2786,7 +2853,7 @@ function handleNotify(value) {
       lastDate: view.getUint32(4, true), generation, token: data[12] };
     if (deviceTimeStatus.needsSync) {
       addLog('设备需要校时：最后日期不代表当前日期；图片画面保持不变。');
-      showToast('设备需要校时，校时后恢复日历自动跨日', 4500);
+      showToast('请选择显示模式或点击「断开」校时，恢复日历自动跨日', 4500);
     } else {
       addLog('设备时间有效，日历可自动跨日。');
     }
@@ -2874,6 +2941,8 @@ async function connect() {
 
   try {
     for (let retry = 0; retry < MAX_CONNECT_RETRIES; retry++) {
+      let phase = '建立 GATT 连接';
+      let startedAt;
       try {
         if (retry > 0) {
           addLog(`重试连接 (${retry}/${MAX_CONNECT_RETRIES - 1})...`);
@@ -2884,6 +2953,7 @@ async function connect() {
           }
         }
 
+        startedAt = Date.now();
         addLog("正在连接: " + targetDevice.name);
         if (targetDevice.gatt.connected) {
           // 设备端已连接时优先复用连接，避免重复connect导致状态冲突。
@@ -2897,6 +2967,7 @@ async function connect() {
           );
         }
         addLog('  找到 GATT Server');
+        phase = '等待连接稳定';
 
         // 等待连接稳定（部分平台刚连上会短暂抖动）
         await new Promise(r => setTimeout(r, 220));
@@ -2906,33 +2977,41 @@ async function connect() {
           throw new Error('Connection lost after connect');
         }
 
+        // Some browsers leave discovery pending after a disconnect.
+        // Reject this attempt immediately and ignore any late GATT result.
+        const server = gattServer;
+        let onLost;
+        const lost = new Promise((_, reject) => {
+          onLost = () => reject(new Error('Connection lost after connect'));
+        });
+        targetDevice.addEventListener?.('gattserverdisconnected', onLost);
         try {
-          epdService = await withTimeout(
-            gattServer.getPrimaryService('62750001-d828-918d-fb46-b6c11c675aec'),
-            SERVICE_TIMEOUT_MS,
-            `获取服务超时(${SERVICE_TIMEOUT_MS}ms)`
+          phase = '发现 EPD 服务';
+          const service = await withTimeout(
+            Promise.race([lost, server.getPrimaryService('62750001-d828-918d-fb46-b6c11c675aec')]),
+            SERVICE_TIMEOUT_MS, `获取服务超时(${SERVICE_TIMEOUT_MS}ms)`
           );
-        } catch (serviceErr) {
-          // 某些平台首次服务发现偶发超时，短暂等待后再尝试一次。
-          await new Promise(r => setTimeout(r, 300));
-          epdService = await withTimeout(
-            gattServer.getPrimaryService('62750001-d828-918d-fb46-b6c11c675aec'),
-            SERVICE_TIMEOUT_MS,
-            `获取服务超时(${SERVICE_TIMEOUT_MS}ms)`
+          addLog('  找到 EPD Service');
+          phase = '发现 EPD 特征';
+          const characteristic = await withTimeout(
+            Promise.race([lost, service.getCharacteristic('62750002-d828-918d-fb46-b6c11c675aec')]),
+            CHARACTERISTIC_TIMEOUT_MS, `获取特征超时(${CHARACTERISTIC_TIMEOUT_MS}ms)`
           );
+          if (!server.connected || server !== gattServer || targetDevice !== bleDevice)
+            throw new Error('Connection lost after connect');
+          epdService = service;
+          epdCharacteristic = characteristic;
+        } finally {
+          targetDevice.removeEventListener?.('gattserverdisconnected', onLost);
         }
-        addLog('  找到 EPD Service');
-        epdCharacteristic = await withTimeout(
-          epdService.getCharacteristic('62750002-d828-918d-fb46-b6c11c675aec'),
-          CHARACTERISTIC_TIMEOUT_MS,
-          `获取特征超时(${CHARACTERISTIC_TIMEOUT_MS}ms)`
-        );
         addLog('  找到 Characteristic');
 
         // 连接成功，跳出重试循环
         break;
       } catch (e) {
         const errMsg = e && e.message ? e.message : String(e);
+        const elapsed = Date.now() - startedAt;
+        addLog(`第 ${retry + 1} 次尝试在「${phase}」失败，尝试耗时 ${elapsed} ms，GATT ${targetDevice.gatt?.connected ? '仍显示连接' : '已断开'}`);
         const isTransientConnectError =
           errMsg.includes('Connection lost after connect') ||
           errMsg.includes('GATT Server is disconnected') ||
@@ -2948,7 +3027,7 @@ async function connect() {
           epdCharacteristic = null;
           if (targetDevice.gatt && targetDevice.gatt.connected) {
             try {
-              const shouldForceReset =
+              const shouldForceReset = errMsg.includes('超时') ||
                 errMsg.includes('GATT Server is disconnected') ||
                 errMsg.includes('Connection lost after connect');
               if (shouldForceReset) {
@@ -2966,6 +3045,8 @@ async function connect() {
           // 最后一次重试也失败
           console.error(e);
           if (errMsg) addLog("connect: " + errMsg);
+          if (targetDevice.gatt.connected) targetDevice.gatt.disconnect();
+          addLog('若设备已停播，请确认设备已重启，并在启动后 120 秒内选中设备。');
           internalDisconnectInProgress = false;
           internalDisconnectSuppressUntil = 0;
           disconnect();
@@ -3036,13 +3117,10 @@ async function connect() {
     }
 
     ensureConnected();
-    const timeSynced = await syncTimeOnConnect(setupOperation);
     if (deviceCapabilities & (1 << 11)) {
       await write(0x27, [0, 1, 1, 1], true, true, true, setupOperation);
       ensureConnected();
     }
-    ensureConnected();
-    if (EpdFirmwarePolicy.isNewFirmware(appVersion) && !timeSynced) throw new Error('连接后自动时间同步失败');
     if (await waitForNegotiatedMtu()) {
       addLog(`传图MTU已就绪: ${currentMtuValue()}`);
     } else {

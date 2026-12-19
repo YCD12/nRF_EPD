@@ -52,6 +52,7 @@
     let status = 'disconnected';
     const operationNames = {
       connecting: '正在初始化设备',
+      disconnecting: '正在确认设备时间，请保持蓝牙连接',
       image: '正在传送图片',
       mode: '正在切换显示模式',
       control: '正在执行设备操作',

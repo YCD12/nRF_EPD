@@ -168,6 +168,23 @@ test('page wires the update banner and the lazy workspace loader', () => {
   assert.match(HTML, /id="lazyScriptManifest"/);
 });
 
+test('local files skip the manifest while served pages link it once', () => {
+  for (const page of [HTML, DFU]) {
+    assert.doesNotMatch(page, /<link[^>]*rel="manifest"/);
+    const script = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+      .find(match => match[1].includes('manifest.webmanifest'))[1];
+    for (const protocol of ['file:', 'http:', 'https:']) {
+      const links = [];
+      vm.runInNewContext(script, { location: { protocol }, document: {
+        createElement(tag) { return { tag }; },
+        head: { appendChild(link) { links.push(link); } },
+      } });
+      assert.deepEqual(links, protocol === 'file:' ? [] :
+        [{ tag: 'link', rel: 'manifest', href: 'manifest.webmanifest' }]);
+    }
+  }
+});
+
 test('manifest stays installable with id and real screenshot sizes', () => {
   const manifest = JSON.parse(read('html/manifest.webmanifest'));
   assert.equal(manifest.id, './');

@@ -11,7 +11,7 @@
 #define NRF_ERROR_INVALID_STATE 8U
 #define BLE_CONN_HANDLE_INVALID 65535U
 #define BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION 0x13U
-#define NRF_LOG_INFO(...) ((void)0)
+#define NRF_LOG_INFO(...) ((void)sizeof(printf(__VA_ARGS__)))
 #define NRF_LOG_DEBUG(...) ((void)0)
 #define APP_ERROR_CHECK(code) assert((code) == NRF_SUCCESS)
 typedef enum { BLE_ADV_EVT_FAST, BLE_ADV_EVT_IDLE } ble_adv_evt_t;
@@ -69,7 +69,24 @@ epd_ble_settings_t epd_config_ble_settings(void) { return settings; }
 static unsigned app_uptime_seconds(void) { return uptime; }
 static unsigned timestamp(void) { return now; }
 static unsigned sd_ble_gap_adv_stop(unsigned handle) { assert(handle==5); ++stops; return 0; }
-static struct { epd_config_t config; } m_epd;
+typedef struct { unsigned handle, len; uint8_t data[2]; } ble_gatts_evt_write_t;
+enum { BLE_GAP_EVT_CONNECTED, BLE_GAP_EVT_DISCONNECTED, BLE_GATTS_EVT_WRITE };
+typedef struct { unsigned max_conn_interval, slave_latency, conn_sup_timeout; } ble_gap_conn_params_t;
+typedef struct {
+    struct { unsigned evt_id; } header;
+    struct {
+        struct {
+            unsigned conn_handle;
+            struct {
+                struct { ble_gap_conn_params_t conn_params; } connected;
+                struct { uint8_t reason; } disconnected;
+            } params;
+        } gap_evt;
+        struct { struct { ble_gatts_evt_write_t write; } params; } gatts_evt;
+    } evt;
+} ble_evt_t;
+static bool ble_srv_is_notification_enabled(const uint8_t *data) { return data[0] & 1U; }
+static struct { epd_config_t config; struct { unsigned value_handle, cccd_handle; } char_handles; } m_epd;
 static unsigned m_conn_handle = BLE_CONN_HANDLE_INVALID;
 static bool m_wakeup_armed, ready;
 static uint8_t m_wakeup_pin = 0xFFU;
@@ -156,6 +173,34 @@ int main(void)
     unsigned baseline = starts;
     settings.adv_policy = ADV_OFF;
     m_boot_discovery = true;
+    m_epd.char_handles.value_handle = 7;
+    m_epd.char_handles.cccd_handle = 8;
+    ble_evt_t link = {.header.evt_id = BLE_GAP_EVT_CONNECTED, .evt.gap_evt.conn_handle = 42};
+    on_ble_evt(&link);
+    assert(m_conn_handle == 42 && m_advertising.adv_mode_current == BLE_ADV_MODE_IDLE);
+    boot_discovery_write(&(ble_gatts_evt_write_t){9,2,{1}});
+    boot_discovery_write(&(ble_gatts_evt_write_t){8,2,{0}});
+    boot_discovery_write(&(ble_gatts_evt_write_t){7,0,{0}});
+    uptime=90; advertising_process(); assert(starts==baseline && m_boot_discovery);
+    link.header.evt_id = BLE_GAP_EVT_DISCONNECTED;
+    on_ble_evt(&link);
+    advertising_process(); assert(starts==baseline+1);
+    baseline = starts;
+    link.header.evt_id = BLE_GAP_EVT_CONNECTED;
+    on_ble_evt(&link);
+    ble_evt_t write = {.header.evt_id = BLE_GATTS_EVT_WRITE, .evt.gatts_evt.params.write = {8,2,{1}}};
+    on_ble_evt(&write);
+    assert(!m_boot_discovery);
+    link.header.evt_id = BLE_GAP_EVT_DISCONNECTED;
+    on_ble_evt(&link);
+    advertising_process(); assert(starts==baseline);
+    m_boot_discovery = true;
+    write.evt.gatts_evt.params.write = (ble_gatts_evt_write_t){7,1,{1}};
+    on_ble_evt(&write);
+    assert(!m_boot_discovery);
+    m_boot_discovery = true;
+    advertising_start();
+    baseline = starts;
     uptime=119; advertising_process(); assert(!stops);
     uptime=120; advertising_process(); advertising_process(); assert(stops==1 && starts==baseline);
     settings.adv_policy = ADV_DAILY | (480U << 11) | 495U;
