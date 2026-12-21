@@ -1604,7 +1604,9 @@ async function syncTime(mode) {
   }
   if (!confirm(confirmMsg)) return false;
 
-  return await sendTimeCommand(mode, modeName);
+  const accepted = await sendTimeCommand(mode, modeName);
+  window.FirstUseGuide?.modeResult(mode, accepted);
+  return accepted;
 }
 
 // 全屏时钟 (MODE_CLOCK=3，仅适用于 UC8179 7.5 寸)
@@ -2319,6 +2321,7 @@ async function navigateToDevicePage(page, device = bleDevice) {
         sessionStorage.setItem(DFU_PAGE_HANDOFF_KEY, JSON.stringify(handoff));
       } catch (_) { }
     }
+    if (page === 'dfu.html') window.FirstUseGuide?.handoff('dfu');
     if (page) window.location.href = page;
     return true;
   } finally {
@@ -2708,10 +2711,12 @@ async function preConnect() {
     } catch (e) {
       if (e && (e.name === 'NotFoundError' || (e.message && e.message.toLowerCase().includes('cancel')))) {
         addLog('已取消蓝牙设备选择');
+        window.FirstUseGuide?.connectionError('已取消选择。请重新点「连接设备」并选择目标墨水屏。');
         return;
       }
       console.error(e);
       if (e.message) addLog("requestDevice: " + e.message);
+      window.FirstUseGuide?.connectionError(e.message || '请检查蓝牙和浏览器权限。');
       addLog("请检查蓝牙是否已开启，且使用的浏览器支持蓝牙！建议使用以下浏览器：");
       addLog("• 电脑: Chrome/Edge");
       addLog("• Android: Chrome/Edge");
@@ -3083,6 +3088,7 @@ async function connect() {
           // 最后一次重试也失败
           console.error(e);
           if (errMsg) addLog("connect: " + errMsg);
+          window.FirstUseGuide?.connectionError(errMsg || '请检查供电和广播状态。');
           if (targetDevice.gatt.connected) targetDevice.gatt.disconnect();
           addLog('若设备已停播，请确认设备已重启，并在启动后 120 秒内选中设备。');
           internalDisconnectInProgress = false;
@@ -3238,6 +3244,7 @@ async function connect() {
     updateButtonStatus();
   } catch (e) {
     addLog(`连接初始化失败: ${e.message || e}`);
+    window.FirstUseGuide?.connectionError(e.message || String(e));
     if (targetDevice === bleDevice) {
       if (targetDevice.gatt && targetDevice.gatt.connected) {
         try { targetDevice.gatt.disconnect(); }

@@ -177,6 +177,7 @@
   // font partition can be retried with the exact merged glyphs prepared before
   // the failure. This is an in-page recovery journal, not an atomic rollback.
   let recoveryData = null;
+  let completedInstalls = 0;
   const readbackFiles = [
     { id: 1, name: 'partition-table.ers' }, { id: 5, name: 'calendar.ers' },
     { id: 6, name: 'ui.ers' }, { id: 7, name: 'fonts.ers' },
@@ -235,6 +236,7 @@
     if (typeof root.addLog === 'function') root.addLog(message);
     if (error && status) status.classList.add('error');
     else if (status) status.classList.remove('error');
+    if (error) root.FirstUseGuide?.resourcesChanged();
   }
 
   function partitionReadError(status) {
@@ -273,6 +275,7 @@
   }
 
   function controls() {
+    root.FirstUseGuide?.resourcesChanged();
     const connected = !!client && (typeof root.deviceSupports !== 'function' || root.deviceSupports(5));
     const busy = running || !!root.DeviceOperations?.current || !!root.ExternalResourceEditor?.busy();
     $('externalResourceInstall').disabled = busy || !connected || !bundle;
@@ -995,6 +998,7 @@
       // redundant STATUS now waits behind the first blocking panel refresh
       // and must not turn an acknowledged installation into a failed task.
       installationCompleted = true;
+      completedInstalls++;
       attempt.state = 'complete'; renderRecovery();
       if (current.status.hotReload) {
         completionMessage = '资源已应用，设备已断开连接。';
@@ -1166,7 +1170,38 @@
   }
   renderBundle(); renderUsage(); renderVersions(); renderReadback(); renderRecovery();
   controls();
+  // A valid partition table does not prove the individual resources are usable.
+  function guideState() {
+    const snapshot = deviceSnapshot?.stale ? null : deviceSnapshot;
+    const code = snapshot?.status?.code;
+    const result = {
+      busy: running || !!root.ExternalResourceEditor?.busy(),
+      loaded: !!bundle, ready: !!bundle && !root.ExternalResourceEditor?.isDirty?.(),
+      differentDevice: !!(client && recoveryData?.deviceId && recoveryData.deviceId !== deviceIdentity()),
+      completedInstalls, attempt: recoveryData?.state, retry: canRetry(), error: recoveryData?.error,
+      // Identity only: a no-op install still requires a new read for verification.
+      read: snapshot?.status, state: 'unread'
+    };
+    if (code === 4) return { ...result, state: 'blank' };
+    if (code !== 0) {
+      if (snapshot) return { ...result, state: 'error', message: snapshot.message };
+      return result;
+    }
+    const missing = [], failed = [], unchecked = [];
+    for (const id of resourceIds) {
+      const module = snapshot.modules.get(id);
+      if (!module) failed.push(names[id] + '分区缺失');
+      else if (module.state === 'missing') missing.push(names[id]);
+      else if (module.state === 'header-only') unchecked.push(names[id]);
+      else if (module.state !== 'verified') failed.push(names[id] + '：' + module.note);
+    }
+    if (failed.length) return { ...result, state: 'error', message: failed.join('、') };
+    if (missing.length) return { ...result, state: 'missing', message: missing.join('、') };
+    if (unchecked.length) return { ...result, state: 'unchecked', message: '设备仅读取了包头，无法确认完整性。请回读资源并核对校验结果。' };
+    return { ...result, state: 'verified' };
+  }
   root.ExternalResourceInstaller = { bind, disconnect, notification, refresh, readback, saveReadback, saveRecovery, retry, install, runOffline,
+    guideState,
     erase, ensureFonts, saveTodo, readTodo, saveHolidays, saveCalendar, loadBundle, loadLatestOutput, controls, getBundle: () => bundle,
     selectionVersion: () => bundleGeneration, busy: () => running, probeTodoCounts,
     supportsTodoCounts: () => client?.capabilities?.todoCounts === true };

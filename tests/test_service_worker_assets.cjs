@@ -16,10 +16,10 @@ const DFU = read('html/dfu.html');
 const SW = read('html/sw.js');
 const CONSOLE_UI = read('html/js/console_ui.js');
 
-const EAGER_COUNT = 19;
+const EAGER_COUNT = 20;
 const LAZY_COUNT = 15;
-const PRECACHE_TOTAL = 29;
-const CORE_COUNT = 10;
+const PRECACHE_TOTAL = 30;
+const CORE_COUNT = 11;
 const OPTIONAL_COUNT = 19;
 
 function loadServiceWorker() {

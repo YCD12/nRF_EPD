@@ -1289,3 +1289,66 @@ body.theme-dark .back-to-top { box-shadow: 0 10px 24px rgba(0, 0, 0, .4); }
     .holiday-file-actions button { flex: 1 1 100%; }
 }
 /* End holiday management. */
+
+/* The walkthrough reserves its own space. The highlighted control stays clickable. */
+.page-actions #guideOpen { color: var(--accent-text); background: var(--accent-bg); border-color: var(--drop-zone-border); }
+.guide-menu {
+    width: min(540px, calc(100% - 28px));
+    max-height: 85dvh;
+    padding: 20px;
+    border: 1px solid var(--border-color);
+    border-radius: 18px;
+    color: var(--text-color);
+    background: var(--section-bg);
+    box-shadow: var(--shadow-raised);
+}
+.guide-menu::backdrop { background: rgb(12 25 48 / 42%); }
+.guide-menu form, .guide-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.guide-menu h2 { margin: 0; font-size: 20px; }
+.guide-menu p { margin: 4px 0 16px; color: var(--muted-color); }
+.guide-menu form button, .guide-panel [data-action="close"] {
+    padding: 0; min-height: 32px; width: 32px; color: var(--muted-color); font-size: 22px; background: transparent; border: none;
+}
+.guide-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.guide-list button { justify-content: space-between; text-align: left; padding: 12px; background: var(--surface-soft); }
+.guide-list button::after { content: "›"; color: var(--accent-text); font-size: 18px; }
+.guide-list button:first-child { color: var(--accent-text); background: var(--accent-bg); border-color: var(--drop-zone-border); }
+.guide-list button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.guide-list button:hover { border-color: var(--primary-color); }
+.guide-panel:not([hidden]) {
+    position: fixed; bottom: calc(9px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%);
+    width: min(960px, calc(100% - 24px)); z-index: 1200; display: flex; align-items: center;
+    max-height: 46dvh; overflow: auto; gap: 16px; padding: 15px 52px 15px 18px;
+    border-radius: 14px; border: 1px solid var(--drop-zone-border); background: var(--section-bg);
+    box-shadow: 0 5px 28px rgb(16 45 88 / 17%);
+}
+.guide-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.guide-copy small { display: block; color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.guide-copy strong { display: block; font-size: 17px; }
+.guide-copy p { margin: 2px 0 0; line-height: 1.55; }
+.guide-panel [data-action="close"] { position: absolute; top: 8px; right: 8px; }
+.guide-panel progress { position: absolute; top: 0; left: 0; width: 100%; height: 4px; accent-color: var(--primary-color); }
+.guide-actions button { padding: 7px 11px; white-space: nowrap; }
+.guide-target { outline: 3px solid #f97316 !important; outline-offset: 3px; scroll-margin-block: 34px; }
+.guide-pointer {
+    pointer-events: none; position: fixed; z-index: 1100; width: 20px; height: 17px;
+    background: #f97316; clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+html.guiding { scroll-behavior: auto; scroll-padding-bottom: var(--guide-height); }
+.guiding .workspace-viewport { scroll-padding-top: 90px; }
+.guiding .toast-message, .guiding .update-banner { bottom: var(--guide-height); }
+.guiding .back-to-top { display: none; }
+.guiding body { padding-bottom: calc(var(--guide-height) + env(safe-area-inset-bottom, 0px)); }
+@media (max-width: 760px) {
+    .guide-panel:not([hidden]) { display: block; padding: 12px; font-size: 13px; }
+    .guide-copy strong { font-size: 16px; padding-right: 26px; }
+    .guide-actions { margin-top: 10px; }
+    .guide-actions button { flex: 1; padding: 6px 4px; }
+    .console-page .page-actions { gap: 6px; }
+    .console-page .page-actions .connection-badge { flex-basis: 100%; justify-content: flex-start; }
+}
+@media (max-width: 460px) {
+    .guide-list { grid-template-columns: 1fr; }
+    .guide-list button { padding: 8px 12px; }
+    .guide-menu { padding: 14px; }
+}

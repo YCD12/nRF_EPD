@@ -141,6 +141,8 @@ Full 首刷后，可在网页的「设备资源」工作区安装日历、UI 布
 
 ## 快速开始
 
+点控制台顶部的「首次使用教程」，选择任务后跟随橙色标记操作。从 0x20 升级时选「旧版升级到 0x21」，进入固件升级页后教程会继续。Full 设备外置 Flash 为空时，选「Full 外置 Flash 恢复」逐步生成、发送并校验资源。
+
 1. 按屏型、屏幕颜色和配置选择 `*-full.hex` 或 `*-ota.zip`。首次安装或更新 Bootloader 时，通过 SWD 写入完整 HEX。设备已安装匹配的 Bootloader 时，可用签名 OTA ZIP 更新应用。
 2. 用支持 Web Bluetooth 的浏览器打开[在线控制台](https://ycd12.github.io/nRF_EPD/html/index.html) 或通过 `http://localhost` 访问本地控制台，连接 `NRF_EPD` 设备并校时。若页面提示使用旧版网页，可在旧版页重新连接。
 3. Full 首次使用日历、时钟或待办前，在「设备资源」安装默认资源。Lite 连接校时后即可使用内置日历。

@@ -23,11 +23,11 @@
  */
 'use strict';
 
-const ASSET_VERSION = '20261219d';
+const ASSET_VERSION = '20261219f';
 const asset = path => path + '?v=' + ASSET_VERSION;
 
 const CACHE_PREFIX = 'epd-console-';
-const CACHE_VERSION = '20261219-4';
+const CACHE_VERSION = '20261219-6';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 // Mandatory shell: if any of these is missing the install must fail so the
@@ -43,6 +43,7 @@ const CORE_PRECACHE = [
   asset('./js/china_holiday_ui.js'),
   asset('./js/calendar_sync.js'),
   asset('./js/console_ui.js'),
+  asset('./js/first_use.js'),
 ];
 
 // Best-effort assets: failures are logged (console.warn) but never block the

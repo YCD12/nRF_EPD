@@ -146,6 +146,7 @@
         : `原设备 ${name}。请确认附近只留这台设备处于升级模式，再选择 DfuTarg。`;
     }
     document.getElementById('dfuPickHint').textContent = hint;
+    window.FirstUseGuide?.dfuChanged(state);
   }
 
   function loadHandoffState() {
@@ -187,6 +188,7 @@
             return;
           }
         }
+        window.FirstUseGuide?.handoff('console');
         window.location.href = 'index.html';
       });
     }

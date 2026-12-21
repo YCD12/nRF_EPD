@@ -94,6 +94,7 @@
   let appHandoff = null;
   let verificationDevice = null;
   let expectedApplication = null;
+  let selfCheckPassed = false, transferConfirmed = false, dfuError = '';
   const pendingNames = new Map();
 
   function getDfuPageState() {
@@ -106,7 +107,8 @@
       bootloaderName: pendingManualSession?.device?.name || '',
       hasBootloader: !!pendingManualSession?.device,
       nameConfirmed: !!pendingManualSession?.nameConfirmed,
-      canVerify: !!verificationDevice
+      canVerify: !!verificationDevice,
+      selfCheckPassed, transferConfirmed, error: dfuError
     };
   }
 
@@ -147,10 +149,12 @@
   }
 
   function setDfuStatus(message, isError) {
+    dfuError = isError ? message : '';
     const statusEl = document.getElementById('dfuStatus');
     if (!statusEl) return;
     statusEl.textContent = `状态：${message}`;
     statusEl.classList.toggle('error', !!isError);
+    if (!dfuBusy) window.FirstUseGuide?.dfuChanged(getDfuPageState());
   }
 
   function setDfuRetryInfo(text) {
@@ -1312,6 +1316,8 @@
     // abandoned. A new selection must never silently replace those images.
     if (dfuBusy || pendingManualSession) return;
     const generation = ++packageLoadGeneration;
+    transferConfirmed = false;
+    dfuError = '';
     dfuPackage = null;
     packageReady = false;
     verificationDevice = null;
@@ -1337,6 +1343,10 @@
       dfuPackage = pkg;
       packageReady = !precheck.sizeError;
       notifyDfuPageStateChange();
+      if (!packageReady) {
+        setDfuStatus(`${file.name} 的应用镜像超过设备容量。`, true);
+        return;
+      }
       setDfuStatus(`固件包已就绪：${file.name}`);
       emitLog(`固件包已加载: ${file.name}`);
     } catch (err) {
@@ -1450,6 +1460,7 @@
         // Only lock the session once its Control Point and Packet are present
         // and the link is ready to start writing this image.
         session.device = device;
+        notifyDfuPageStateChange();
       });
       session.completedImages++;
       remainingImages.shift();
@@ -1459,6 +1470,7 @@
       }
     }
 
+    transferConfirmed = true;
     verificationDevice = session.matchedApplication ? session.appDevice : null;
     expectedApplication = verificationDevice ? dfuPackage.application : null;
     dfuPackage = null;
@@ -1523,7 +1535,7 @@
       verificationDevice = null;
       expectedApplication = null;
     } catch (error) {
-      setDfuStatus(`固件写入已确认，应用暂未验证：${getErrorMessage(error)}。可稍后重试。`);
+      setDfuStatus(`固件写入已确认，应用暂未验证：${getErrorMessage(error)}。可稍后重试。`, true);
     } finally {
       try { device.gatt.disconnect(); } finally { setBusy(false); }
     }
@@ -1586,6 +1598,7 @@
     }
 
     const failed = checks.filter(item => !item.ok);
+    selfCheckPassed = failed.length === 0;
     for (const item of checks) {
       emitLog(`自检 ${item.ok ? '通过' : '失败'}: ${item.name} - ${item.detail}`);
     }

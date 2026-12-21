@@ -20,7 +20,7 @@
   <meta name="apple-mobile-web-app-title" content="墨水屏控制台">
   <title>固件升级 · EPD 控制台</title>
   <link rel="shortcut icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="css/main.css?v=20261219d">
+  <link rel="stylesheet" href="css/main.css?v=20261219f">
 </head>
 
 <body>
@@ -31,6 +31,7 @@
         <p class="page-subtitle">选择固件、连接设备，按步骤完成蓝牙升级。</p>
       </div>
       <div class="page-actions">
+        <button type="button" class="secondary" id="guideOpen" aria-haspopup="dialog">首次使用教程</button>
         <button id="themeToggle" type="button" class="secondary" aria-pressed="false">深色主题</button>
         <button id="dfuBackButton" type="button" class="secondary">返回主界面</button>
       </div>
@@ -183,10 +184,11 @@
     });
   }
   </script>
-  <script defer src="js/console_ui.js?v=20261219d"></script>
-  <script defer src="js/dfu.js?v=20261219d"></script>
-  <script defer src="js/dfu_page.js?v=20261219d"></script>
-  <script defer src="js/site_statistics.js?v=20261219d"></script>
+  <script defer src="js/console_ui.js?v=20261219f"></script>
+  <script defer src="js/dfu.js?v=20261219f"></script>
+  <script defer src="js/dfu_page.js?v=20261219f"></script>
+  <script defer src="js/first_use.js?v=20261219f"></script>
+  <script defer src="js/site_statistics.js?v=20261219f"></script>
 </body>
 
 </html>

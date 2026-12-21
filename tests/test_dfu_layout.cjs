@@ -50,6 +50,7 @@ function fixture() {
     visible: () => element('dfuPrecheck').style.display,
     warned: () => element('dfuPrecheck').classes.has('warn'),
     status: () => element('dfuStatus').textContent,
+    state: window.getDfuPageState,
     loadedName: () => window.__dfuPackage()?.file.name,
     pending: value => window.__setDfuSession(value),
     fileDisabled: () => element('dfuPackageFile').disabled,
@@ -154,12 +155,16 @@ test('rechecking a package within 56 KiB clears stale size errors', () => {
 test('selecting another real ZIP package clears prior size and combo-cache warnings', async () => {
   const f = fixture();
   await f.select(packageFile('oversize.zip', 56 * 1024 + 1));
-  assert.match(f.status(), /固件包已就绪：oversize\.zip/);
+  assert.match(f.status(), /oversize\.zip.*超过设备容量/);
+  assert.equal(f.state().packageReady, false);
+  assert.match(f.state().error, /超过设备容量/);
   assert.match(f.text(), /错误: 应用镜像超过工程配置应用区上限/);
   assert.equal(f.warned(), true);
 
   await f.select(packageFile('combo.zip', 56 * 1024, 56 * 1024 + 1));
   assert.match(f.status(), /固件包已就绪：combo\.zip/);
+  assert.equal(f.state().packageReady, true);
+  assert.equal(f.state().error, '');
   assert.doesNotMatch(f.text(), /错误:/);
   assert.match(f.text(), cacheEstimateHint);
   assert.equal(f.warned(), true);

@@ -64,6 +64,52 @@ function fixture({ blank = false, verify = true, offline = false } = {}) {
   return { installed, node, installer, context, uploads, backups, state, bind, archive, calendarChanges };
 }
 
+test('guide distinguishes blank, verified, missing, read failure and stale device state', async () => {
+  const f = fixture();
+  const state = f.installer.guideState;
+  f.bind();
+  assert.equal(state().state, 'unread');
+  await f.installer.refresh();
+  assert.equal(state().state, 'verified');
+  f.installed.delete(7);
+  await f.installer.refresh();
+  assert.equal(state().state, 'missing');
+  assert.match(state().message, /字体/);
+  f.state.panelBusy = true;
+  await f.installer.refresh();
+  assert.equal(state().state, 'error');
+  assert.match(state().message, /超时/);
+  f.state.panelBusy = false;
+  f.installed.clear();
+  await f.installer.refresh();
+  assert.equal(state().state, 'blank');
+  f.installer.disconnect();
+  assert.equal(state().state, 'unread');
+});
+
+test('guide requires full readback when device only exposes headers', async () => {
+  const f = fixture({ verify: false });
+  f.bind();
+  await f.installer.refresh();
+  assert.equal(f.installer.guideState().state, 'unchecked');
+  await f.installer.readback();
+  assert.equal(f.installer.guideState().state, 'verified');
+});
+
+test('guide counts only successful installations, including retry after failed activation', async () => {
+  const f = fixture({ blank: true });
+  await f.installer.loadBundle(base.packages);
+  f.bind();
+  f.state.leaveFail = true;
+  await f.installer.install();
+  assert.equal(f.installer.guideState().completedInstalls, 0);
+  assert.equal(f.installer.guideState().retry, true);
+  f.state.leaveFail = false;
+  await f.installer.retry();
+  assert.equal(f.installer.guideState().completedInstalls, 1);
+  assert.equal(f.installer.guideState().retry, false);
+});
+
 test('installing a resource bundle with a short reminder stops before the first Flash write', async () => {
   const f = fixture({ blank: true });
   const payload = todo.pack({ limit: 5, fontSize: 9, items: [
