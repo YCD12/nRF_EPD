@@ -57,3 +57,6 @@ bin-release/
 /Keil/EPD-nRF52_analysis.xlsx
 /Keil/EPD-nRF52_sort_by_flash.csv
 /Keil/EPD-nRF52_sort_by_ram.csv
+/statistics/.wrangler/
+/statistics/wrangler.json
+/statistics/node_modules/

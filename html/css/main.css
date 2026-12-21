@@ -689,6 +689,13 @@ dialog.device-modal::backdrop { background: rgba(12, 24, 45, .5); backdrop-filte
 .site-statistics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; width: 100%; padding-top: 4px; }
 .site-statistics > span { max-width: 100%; overflow-wrap: anywhere; }
 .site-statistics strong { color: var(--text-color); font-weight: 600; font-variant-numeric: tabular-nums; }
+#deviceStats:not([hidden]) { display: flex; flex-wrap: wrap; width: 100%; align-items: center; gap: 4px 16px; }
+#deviceStats strong { color: var(--text-color); font-variant-numeric: tabular-nums; }
+#deviceStats details { flex: 1 1 120px; min-width: 0; }
+#deviceStats details[open], #deviceStats [data-breakdown] { flex-basis: 100%; overflow-wrap: anywhere; }
+#deviceStats summary { cursor: pointer; color: var(--accent-text); }
+#deviceStats label { display: inline-flex; gap: 6px; align-items: center; }
+#deviceStats input { width: auto; margin: 0; }
 .dfu-page { max-width: 1000px; }
 .dfu-steps-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 20px 0; }
 .dfu-step-card { display: flex; align-items: flex-start; gap: 16px; padding: 20px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-soft); }

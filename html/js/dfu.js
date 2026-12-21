@@ -313,6 +313,7 @@
   }
 
   async function confirmApplicationTarget(device, { service, identity }) {
+    window.SiteStats?.identity(device.name, identity);
     const packageProfile = dfuPackage.profile;
     const deviceProfile = applicationProfile(identity);
     if (packageProfile && deviceProfile && packageProfile !== deviceProfile) {
@@ -1400,6 +1401,7 @@
         throw new Error('所选设备与主界面记录的设备不同，请重新选择原设备');
       }
       session.appDevice = device;
+      session.originalName = device.name;
       setDfuStatus(`正在连接 ${device.name || '墨水屏'} 并读取设备信息…`);
       const result = await session.dfu.switchToDfuMode(device, useTemporaryName, confirmApplicationTarget);
       if (!result) {
@@ -1450,7 +1452,7 @@
     return window.confirm(message) ? { device, matchedApplication: false } : null;
   }
 
-  async function performDfuTransfer(session, device) {
+  async function performDfuTransfer(session, device, onWriteReady) {
     const { dfu, remainingImages } = session;
     while (remainingImages.length) {
       const image = remainingImages[0];
@@ -1460,6 +1462,7 @@
         // Only lock the session once its Control Point and Packet are present
         // and the link is ready to start writing this image.
         session.device = device;
+        onWriteReady();
         notifyDfuPageStateChange();
       });
       session.completedImages++;
@@ -1489,6 +1492,7 @@
   async function continueDfu(useFallback = false) {
     if (dfuBusy || (!pendingManualSession && (!useFallback || !canStartDfu()))) return;
     const session = pendingManualSession || newDfuSession();
+    let started = false;
     setDfuRetryInfo('');
     setBusy(true);
     try {
@@ -1499,7 +1503,8 @@
       }
       session.matchedApplication = selection.matchedApplication;
       setPendingManualSession(session);
-      await performDfuTransfer(session, selection.device);
+      // A retained session.device alone does not imply this retry reached the writer.
+      await performDfuTransfer(session, selection.device, () => { started = true; });
     } catch (error) {
       if (isPickerCancelled(error)) {
         setDfuStatus('未选中升级设备，可再次打开蓝牙列表');
@@ -1515,6 +1520,7 @@
     } finally {
       setBusy(false);
       if (!pendingManualSession && verificationDevice) document.getElementById('dfuVerifyButton').focus?.();
+      if (started) window.SiteStats?.transfer(transferConfirmed ? session.originalName : null, transferConfirmed);
     }
   }
 
@@ -1526,6 +1532,7 @@
     try {
       const server = await withTimeout(device.gatt.connect(), CONNECT_TIMEOUT_MS, '设备仍在重启或暂时无法连接');
       const { identity } = await readApplicationIdentity(server);
+      window.SiteStats?.identity(device.name, identity);
       if (expectedApplication && (applicationProfile(identity) !== expectedApplication.profile ||
           identity.getUint8(0) !== expectedApplication.protocol)) {
         throw new Error('重连后的型号或协议版本与固件包不一致，请核对设备和升级包');

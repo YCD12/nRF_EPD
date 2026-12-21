@@ -1,0 +1,14 @@
+{
+  "name": "nrf-epd-stats",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "52811", "simple": { "limit": 90, "period": 60 } }
+  ],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "nrf-epd-stats-db" }
+  ],
+  "triggers": { "crons": ["5 16 * * *"] }
+}

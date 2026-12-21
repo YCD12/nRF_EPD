@@ -130,6 +130,8 @@ async function fixture({ renameResult = 1, confirm = false, handoff = null, inte
 
 test('sets a per-device name before ENTER, waits for a separate click, then verifies the original app', async () => {
   const f = await fixture({ confirm: true });
+  const outcomes = [];
+  f.window.SiteStats = { identity() {}, transfer(name, success) { outcomes.push([name, success]); } };
   f.picks.push(f.app);
   await f.click('dfuSwitchModeButton');
   assert.equal(f.requests.length, 1);
@@ -144,7 +146,11 @@ test('sets a per-device name before ENTER, waits for a separate click, then veri
   await f.click('dfuStartButton');
   assert.equal(f.element('dfuPackageFile').disabled, true);
   assert.deepEqual(f.transfers, []);
+  assert.deepEqual(outcomes, [], 'cancelling the chooser is not a write attempt');
+  f.app.name = temporaryName;
   await f.click('dfuStartButton');
+  assert.deepEqual(outcomes, [['NRF_EPD_ONE', true]], 'use the name captured before switching to DFU');
+  f.app.name = 'NRF_EPD_ONE';
   assert.deepEqual(f.requests.slice(1).map(request => request.filters), [[{ name: temporaryName }], [{ name: temporaryName }]]);
   assert.deepEqual(f.control.writes, [[2, 12, 0]]);
   assert.deepEqual(f.transfers, ['init', 'firmware']);
@@ -368,15 +374,23 @@ for (const [tag, identity, message] of [
 
 test('interrupted writes can only resume on the previously validated bootloader', async () => {
   const f = await fixture({ confirm: true, interrupt: true });
+  const outcomes = [];
+  f.window.SiteStats = { identity() {}, transfer(name, success) { outcomes.push([name, success]); } };
   f.picks.push(f.app, f.boot);
   await f.click('dfuSwitchModeButton');
   await f.click('dfuStartButton');
   assert.match(f.status(), /link lost/);
   assert.equal(f.window.getDfuPageState().hasBootloader, true);
   assert.equal(f.element('dfuPackageFile').disabled, true);
+  const connect = f.boot.gatt.connect;
+  f.boot.gatt.connect = async () => { throw new Error('bootloader offline'); };
+  await f.click('dfuStartButton');
+  assert.deepEqual(outcomes, [[null, false]], 'reconnect without a new write is not a second failed attempt');
+  f.boot.gatt.connect = connect;
   await f.click('dfuStartButton');
   assert.equal(f.requests.length, 2);
   assert.deepEqual(f.transfers, ['init', 'firmware', 'init', 'firmware']);
+  assert.deepEqual(outcomes, [[null, false], ['NRF_EPD_ONE', true]]);
   assert.equal(f.confirmations.length, 1);
   assert.match(f.status(), /Bootloader 已确认/);
 });

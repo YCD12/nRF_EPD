@@ -3121,6 +3121,7 @@ async function connect() {
     }
     ensureConnected();
     if (appVersion < NEW_WEB_MIN_FIRMWARE_VERSION) {
+      window.SiteStats?.connected(targetDevice.name, appVersion);
       const action = await showLegacyFirmwareDialog(appVersion);
       const page = action === 'legacy' ? LEGACY_PAGE_URL : action === 'upgrade' ? 'dfu.html' : null;
       await navigateToDevicePage(page, targetDevice);
@@ -3236,6 +3237,7 @@ async function connect() {
     }
 
     document.getElementById("connectbutton").innerHTML = '断开';
+    window.SiteStats?.connected(targetDevice.name, appVersion, deviceCapabilitiesKnown ? deviceCapabilities : null, deviceModelId);
     if (deviceCapabilities & (1 << 13)) {
       const description = liteIdleDescription();
       addLog(description);
