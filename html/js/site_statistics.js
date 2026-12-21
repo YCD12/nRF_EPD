@@ -6,7 +6,7 @@
 
   // Filled by statistics/deploy.ps1. Public URL only. Forks and local previews
   // must never silently report events to the original project.
-  const endpoint = '';
+  const endpoint = 'https://nrf-epd-stats.1227562610dyc.workers.dev/';
   const panel = document.getElementById?.('deviceStats');
   const configured = !!endpoint && !!panel && window.location.origin === 'https://ycd12.github.io'
     && window.location.pathname.startsWith('/nRF_EPD/');
