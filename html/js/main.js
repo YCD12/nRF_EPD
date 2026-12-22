@@ -3760,13 +3760,21 @@ function updateOrientationBadge() {
   const badge = document.getElementById('orientationBadge');
   if (badge) badge.innerText = `${names[screenQuarterTurns]} · ${canvas.width} × ${canvas.height}`;
   const edit = document.getElementById('editCrop');
-  if (edit) edit.hidden = paintManager.imageFit !== 'cover' || !paintManager.baseImageData || cropManager?.isCropMode();
+  if (edit) edit.disabled = !paintManager.baseImageData;
+  const options = document.getElementById('imageFitOptions');
+  const actions = document.getElementById('cropActions');
+  if (options) {
+    options.hidden = !!cropManager?.isCropMode();
+    for (const button of options.querySelectorAll?.('[data-fit]') || [])
+      button.setAttribute('aria-pressed', String(button.dataset.fit === paintManager.imageFit));
+  }
+  if (actions) actions.hidden = !cropManager?.isCropMode();
   const hint = document.getElementById('imageLayoutHint');
   if (hint) {
     const placement = ['按屏幕原方向放置', '将屏幕顺时针转 90°，原上边朝右', '将屏幕旋转 180°', '将屏幕逆时针转 90°，原上边朝左'];
     const sizing = {
       contain: '等比居中，空白处可添加文字',
-      cover: cropManager?.isCropMode() ? '拖动或缩放照片后点击“完成裁剪”' : '等比铺满，可用“调整裁剪”移动和缩放照片',
+      cover: cropManager?.isCropMode() ? '拖动或缩放照片后点击“完成裁剪”' : '等比铺满，超出部分会裁去，可拖动裁剪调整取景',
       stretch: '填满屏幕，照片比例可能改变'
     };
     hint.textContent = `${placement[screenQuarterTurns]}。${sizing[paintManager.imageFit]}。`;
@@ -3840,9 +3848,8 @@ function ensurePhotoSource() {
   }
 }
 
-function updateImageFit() {
+function updateImageFit(fit = document.getElementById('imageFit').value) {
   flushImageAdjustments();
-  const fit = document.getElementById('imageFit').value;
   if (fit === paintManager.imageFit) return;
   if (cropManager.isCropMode()) cropManager.exitCropMode();
   ensurePhotoSource();
@@ -3855,9 +3862,25 @@ function updateImageFit() {
 function editImageCrop() {
   flushImageAdjustments();
   ensurePhotoSource();
-  if (!paintManager.photo || paintManager.imageFit !== 'cover') return;
+  if (!paintManager.photo || cropManager.isCropMode()) return;
   paintManager.setActiveTool(null, '');
   cropManager.initializeCrop();
+  updateOrientationBadge();
+  const actions = document.getElementById('cropActions');
+  if (actions?.scrollIntoView) {
+    actions.style.scrollMarginTop = (document.querySelector('.image-action-bar').offsetHeight + 12) + 'px';
+    actions.scrollIntoView({ block: 'start' });
+  }
+}
+
+function cancelImageCrop() {
+  if (!cropManager.isCropMode()) return;
+  const resized = cropManager.cancelCrop();
+  if (resized) reflowImageLayout();
+  const latest = imageAdjustmentSettings();
+  const changed = Object.keys(latest).some(key => paintManager.imageAdjustments?.[key] !== latest[key]);
+  if (resized || changed) convertDithering();
+  else paintManager.redrawAll();
   updateOrientationBadge();
 }
 
@@ -3959,6 +3982,7 @@ function applyCanvasTransform(transformType) {
   }
   renderPhoto();
   convertDithering();
+  updateOrientationBadge();
 }
 
 function rotateCanvas() {
@@ -4044,36 +4068,55 @@ function syncImageAdjustmentControls() {
     : '从原图重新计算，保留文字、画笔和课表。此浏览器会记住算法、强度和对比度。';
 }
 
-function renderImageAdjustments(original, settings, frame = null) {
-  // Dither just the photograph. Contrast and error diffusion must never
-  // introduce dots in the white margins used for captions or drawings.
-  if (frame && (frame.width !== original.width || frame.height !== original.height)) {
-    const { x, y, width, height } = frame;
-    const photo = new ImageData(width, height);
-    const output = new ImageData(original.width, original.height);
-    output.data.fill(255);
-    const stride = width * 4;
-    for (let row = 0; row < height; row++) {
-      const start = ((y + row) * original.width + x) * 4;
-      photo.data.set(original.data.subarray(start, start + stride), row * stride);
+// Only live slider previews are speculative. Export, undo and change still
+// flush synchronously using the exact same renderer and the latest controls.
+let previewWorker = null, previewSource = null, previewBusy = false, previewFailed = false;
+let previewIdleTimer;
+function releasePreviewWorker() {
+  previewWorker?.terminate();
+  previewWorker = previewSource = null;
+  previewBusy = false;
+}
+function previewImageAdjustments() {
+  if (!imageAdjustmentPending || cropManager.isCropMode() || previewBusy) return;
+  const source = paintManager.baseImageData;
+  if (!source || previewFailed || typeof Worker === 'undefined') return convertDithering(false);
+  const settings = imageAdjustmentSettings();
+  const revision = paintManager.workspaceRevision;
+  const fallback = () => {
+    releasePreviewWorker();
+    previewFailed = true;
+    if (imageAdjustmentPending && !cropManager.isCropMode()) convertDithering(false);
+  };
+  try {
+    if (!previewWorker) {
+      previewWorker = new Worker(document.getElementById('ditherScript').src);
+      previewWorker.onerror = previewWorker.onmessageerror = fallback;
     }
-    const adjusted = renderImageAdjustments(photo, settings);
-    for (let row = 0; row < height; row++) {
-      const start = ((y + row) * original.width + x) * 4;
-      output.data.set(adjusted.data.subarray(row * stride, (row + 1) * stride), start);
-    }
-    return output;
-  }
-  const image = new ImageData(new Uint8ClampedArray(original.data), original.width, original.height);
-  // Transparent source pixels have the same white backing as the canvas.
-  for (let i = 0; i < image.data.length; i += 4) {
-    const alpha = image.data[i + 3] / 255;
-    for (let channel = 0; channel < 3; channel++)
-      image.data[i + channel] = image.data[i + channel] * alpha + 255 * (1 - alpha);
-    image.data[i + 3] = 255;
-  }
-  adjustContrast(image, settings.contrast);
-  return ditherImage(image, settings.algorithm, settings.strength, settings.mode);
+    clearTimeout(previewIdleTimer);
+    previewBusy = true;
+    previewWorker.onmessage = ({ data }) => {
+      previewBusy = false;
+      previewWorker.onmessage = null;
+      previewIdleTimer = setTimeout(releasePreviewWorker, 15000);
+      if (!imageAdjustmentPending || cropManager.isCropMode()) return;
+      const latest = imageAdjustmentSettings();
+      if (paintManager.workspaceRevision !== revision || paintManager.baseImageData !== source) {
+        previewImageAdjustments();
+        return;
+      }
+      paintManager.processedBaseImageData = data;
+      paintManager.imageAdjustments = settings;
+      paintManager.workspaceRevision++;
+      paintManager.redrawAll();
+      // During a long drag, display completed frames and coalesce the queue
+      // to the newest setting. A committed change invalidates pending frames.
+      if (Object.keys(settings).some(key => settings[key] !== latest[key])) previewImageAdjustments();
+    };
+    previewWorker.postMessage({ source: previewSource === source ? null : source,
+      settings, frame: paintManager.photoFrame });
+    previewSource = source;
+  } catch (_) { fallback(); }
 }
 
 function convertDithering(saveHistory = true) {
@@ -4127,7 +4170,7 @@ function initEventHandlers() {
       imageAdjustmentPending = true;
       if (imageAdjustmentFrame === null) imageAdjustmentFrame = requestAnimationFrame(() => {
         imageAdjustmentFrame = null;
-        if (!cropManager.isCropMode()) convertDithering(false);
+        previewImageAdjustments();
       });
       if (imageAdjustmentTimer !== null) clearTimeout(imageAdjustmentTimer);
       imageAdjustmentTimer = setTimeout(flushImageAdjustments, 300);

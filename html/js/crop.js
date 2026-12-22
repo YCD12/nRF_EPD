@@ -25,7 +25,9 @@ class CropManager {
     return this.canvasContainer().classList.contains('crop-mode');
   }
 
-  exitCropMode() {
+  exitCropMode(commit = false) {
+    if (!commit && this.beforeCrop) this.paintManager.imageFit = this.beforeCrop.fit;
+    this.beforeCrop = null;
     this.isPanning = false;
     this.lastTouchDistance = 0;
     this.canvas.style.cursor = '';
@@ -45,7 +47,12 @@ class CropManager {
 
   initializeCrop() {
     this.exitCropMode();
-    this.backgroundZoom = this.paintManager.photo.zoom || 1;
+    const manager = this.paintManager;
+    this.beforeCrop = { fit: manager.imageFit, photo: manager.photo,
+      width: this.canvas.width, height: this.canvas.height };
+    manager.imageFit = 'cover';
+    manager.photo = { ...manager.photo };
+    this.backgroundZoom = manager.photo.zoom || 1;
     renderPhoto(true);
     // add event listeners for zoom and pan
     this.canvas.addEventListener('wheel', this.handleBackgroundZoom);
@@ -64,9 +71,27 @@ class CropManager {
     this.canvasContainer().classList.add('crop-mode');
   }
 
+  resetCrop() {
+    if (!this.isCropMode()) return;
+    this.backgroundZoom = 1;
+    Object.assign(this.paintManager.photo, { zoom: 1, focusX: 0.5, focusY: 0.5 });
+    renderPhoto(true);
+  }
+
+  cancelCrop() {
+    const { photo, width, height } = this.beforeCrop;
+    const resized = width !== this.canvas.width || height !== this.canvas.height ||
+      photo.bounds !== this.paintManager.photo.bounds;
+    // A resize reflows the layers against the current crop bounds.
+    if (resized) photo.bounds = this.paintManager.photo.bounds;
+    this.paintManager.photo = photo;
+    this.exitCropMode();
+    return resized;
+  }
+
   finishCrop(callback) {
     if (!this.isCropMode()) return;
-    this.exitCropMode();
+    this.exitCropMode(true);
     if (callback) callback();
   }
 

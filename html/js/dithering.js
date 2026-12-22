@@ -27,10 +27,13 @@ const threeColorPalette = [
 
 function adjustContrast(imageData, factor) {
   const data = imageData.data;
+  if (factor === 1) return imageData;
+  const lookup = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) lookup[i] = (i - 128) * factor + 128;
   for (let i = 0; i < data.length; i += 4) {
-    data[i] = Math.min(255, Math.max(0, (data[i] - 128) * factor + 128));
-    data[i + 1] = Math.min(255, Math.max(0, (data[i + 1] - 128) * factor + 128));
-    data[i + 2] = Math.min(255, Math.max(0, (data[i + 2] - 128) * factor + 128));
+    data[i] = lookup[data[i]];
+    data[i + 1] = lookup[data[i + 1]];
+    data[i + 2] = lookup[data[i + 2]];
   }
   return imageData;
 }
@@ -98,11 +101,12 @@ function findClosestColor(r, g, b, mode) {
   // 三色与四色共用调色板最近色（Lab 距离）分类；预览与发送必须同源，
   // 避免阈值判定与最近色判定在预览/设备像素上不一致。
   const inputLab = rgbToLab(r, g, b);
+  const labs = paletteLabs.get(palette);
   let minDistance = Infinity;
   let closestColor = palette[0];
 
   for (let i = 0; i < palette.length; i++) {
-    const color = palette[i], colorLab = paletteLabs.get(palette)[i];
+    const color = palette[i], colorLab = labs[i];
     const distance = labDistance(inputLab, colorLab);
     if (distance < minDistance) {
       minDistance = distance;
@@ -117,21 +121,34 @@ function findClosestColor(r, g, b, mode) {
 // rounds every small diffusion contribution away, especially at low strength.
 function errorDiffusionDither(imageData, strength, mode, kernel, divisor) {
   const { width, height, data } = imageData;
-  const errors = new Float32Array(data);
+  // All four kernels reach at most two rows forward and two pixels sideways.
+  // Padding absorbs out-of-bounds writes. Keep the same Float32 rounding and
+  // tap order as the full-image buffer, including for one-pixel-wide images.
+  const stride = (width + 4) * 4;
+  const rows = new Float32Array(3 * stride);
+  const offsets = [0, 1, 2].map(row => kernel.map(([dx, dy]) =>
+    ((row + dy) % 3 - row) * stride + dx * 4));
+  const weights = kernel.map(tap => tap[2] / divisor);
+  const load = y => {
+    const start = y * width * 4;
+    rows.set(data.subarray(start, start + width * 4), (y % 3) * stride + 8);
+  };
+  load(0);
+  if (height > 1) load(1);
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const at = (y * width + x) * 4;
-      const r = Math.min(255, Math.max(0, errors[at]));
-      const g = Math.min(255, Math.max(0, errors[at + 1]));
-      const b = Math.min(255, Math.max(0, errors[at + 2]));
+    if (y + 2 < height) load(y + 2);
+    const taps = offsets[y % 3];
+    let pos = (y % 3) * stride + 8, at = y * width * 4;
+    for (let x = 0; x < width; x++, pos += 4, at += 4) {
+      const r = Math.min(255, Math.max(0, rows[pos]));
+      const g = Math.min(255, Math.max(0, rows[pos + 1]));
+      const b = Math.min(255, Math.max(0, rows[pos + 2]));
       const closest = findClosestColor(r, g, b, mode);
       data[at] = closest.r; data[at + 1] = closest.g; data[at + 2] = closest.b;
       const er = (r - closest.r) * strength, eg = (g - closest.g) * strength, eb = (b - closest.b) * strength;
-      for (const [dx, dy, weight] of kernel) {
-        const nx = x + dx, ny = y + dy;
-        if (nx < 0 || nx >= width || ny >= height) continue;
-        const next = (ny * width + nx) * 4, fraction = weight / divisor;
-        errors[next] += er * fraction; errors[next + 1] += eg * fraction; errors[next + 2] += eb * fraction;
+      for (let k = 0; k < taps.length; k++) {
+        const next = pos + taps[k], fraction = weights[k];
+        rows[next] += er * fraction; rows[next + 1] += eg * fraction; rows[next + 2] += eb * fraction;
       }
     }
   }
@@ -413,4 +430,47 @@ function processImageData(imageData, mode) {
   }
 
   return processedData;
+}
+
+function renderImageAdjustments(original, settings, frame = null) {
+  // Dither just the photograph. Contrast and error diffusion must never
+  // introduce dots in the white margins used for captions or drawings.
+  if (frame && (frame.width !== original.width || frame.height !== original.height)) {
+    const { x, y, width, height } = frame;
+    const photo = new ImageData(width, height);
+    const output = new ImageData(original.width, original.height);
+    output.data.fill(255);
+    const stride = width * 4;
+    for (let row = 0; row < height; row++) {
+      const start = ((y + row) * original.width + x) * 4;
+      photo.data.set(original.data.subarray(start, start + stride), row * stride);
+    }
+    const adjusted = renderImageAdjustments(photo, settings);
+    for (let row = 0; row < height; row++) {
+      const start = ((y + row) * original.width + x) * 4;
+      output.data.set(adjusted.data.subarray(row * stride, (row + 1) * stride), start);
+    }
+    return output;
+  }
+  const image = new ImageData(new Uint8ClampedArray(original.data), original.width, original.height);
+  // Transparent source pixels have the same white backing as the canvas.
+  for (let i = 0; i < image.data.length; i += 4) {
+    if (image.data[i + 3] === 255) continue;
+    const alpha = image.data[i + 3] / 255;
+    for (let channel = 0; channel < 3; channel++)
+      image.data[i + channel] = image.data[i + channel] * alpha + 255 * (1 - alpha);
+    image.data[i + 3] = 255;
+  }
+  adjustContrast(image, settings.contrast);
+  return ditherImage(image, settings.algorithm, settings.strength, settings.mode);
+}
+
+// This same versioned script also runs as a dedicated slider-preview worker.
+if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof DedicatedWorkerGlobalScope) {
+  let source;
+  self.onmessage = ({ data }) => {
+    if (data.source) source = data.source;
+    const result = renderImageAdjustments(source, data.settings, data.frame);
+    self.postMessage(result, [result.data.buffer]);
+  };
 }

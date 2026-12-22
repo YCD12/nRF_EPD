@@ -883,8 +883,25 @@ body.theme-dark .theme-icon-moon { display: none; }
 .image-section .options > .debug { flex-basis: 100%; flex-direction: row; align-items: center; max-width: none; }
 .image-section .image-layout-options, .image-section .image-effect-options {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-bottom: 6px;
+}
+.image-fit-options:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 14px 0 6px;
+}
+.image-fit-options button { flex: 1 1 0; padding-inline: 4px; min-height: 42px; }
+.image-fit-options button[aria-pressed=true] {
+    border-color: var(--accent-text);
+    background: var(--accent-bg);
+    color: var(--accent-text);
+    box-shadow: inset 0 0 0 1px var(--accent-text);
+}
+@media (max-width: 480px) {
+    #imageFitOptions:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .image-fit-options button { font-size: 13px; }
 }
 .image-section .image-effect-options { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
 .image-section :is(.image-layout-options, .image-effect-options) > .flex-group { max-width: none; }
@@ -897,7 +914,6 @@ body.theme-dark .theme-icon-moon { display: none; }
 }
 @media (max-width: 600px) {
     .image-section .image-layout-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .image-layout-options > :first-child { grid-column: 1 / -1; }
     .image-section :is(.image-layout-options, .image-effect-options) { gap: 10px; }
     .image-section :is(.image-layout-options, .image-effect-options) select { padding-inline: 8px; }
 }

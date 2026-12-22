@@ -177,6 +177,36 @@ test('keyboard undo stays inside form controls and crop interaction is left to c
   p.setActiveTool('brush'); s.canvas.parentNode.classList.add('crop-mode'); p.startPaint(s.point(10, 10)); assert.equal(p.lineSegments.length, 0);
 });
 
+test('large bitmap edits reuse one PNG and roll back an interrupted draft write', () => {
+  const {paint,storage} = setup();
+  paint.baseImageUrl = 'data:image/png;base64,' + 'a'.repeat(70000);
+  paint.saveCanvasToLocalStorage();
+  const first = JSON.parse(storage.get('canvasState'));
+  assert.equal(storage.get(first.bitmapKey), paint.baseImageUrl);
+  assert.equal(first.baseDataUrl, undefined);
+  paint.imageFit = 'cover';
+  paint.saveCanvasToLocalStorage();
+  const previous = storage.get('canvasState');
+  assert.equal(JSON.parse(previous).bitmapKey, first.bitmapKey);
+  const write = storage.set.bind(storage);
+  storage.set = (key,value) => {
+    if (key === 'canvasState') throw Error('quota');
+    return write(key,value);
+  };
+  paint.baseImageUrl += 'b';
+  paint.saveCanvasToLocalStorage();
+  assert.equal(storage.get('canvasState'), previous);
+  assert.deepEqual([...storage.keys()].filter(key => key.startsWith('epd.canvas.png.')), [first.bitmapKey]);
+  storage.set = write;
+  paint.saveCanvasToLocalStorage();
+  const second = JSON.parse(storage.get('canvasState'));
+  assert.equal(storage.has(first.bitmapKey), false);
+  assert.equal(storage.get(second.bitmapKey), paint.baseImageUrl);
+  paint.clearCanvasCache();
+  assert.equal(storage.has(second.bitmapKey), false);
+  assert.equal(storage.has('canvasState'), false);
+});
+
 test('cache retains all strokes, restores nondefault canvas, and rejects a late bitmap over new ink', async () => {
   const s = setup(), p = s.paint;
   p.lineSegments = Array.from({ length: 150 }, (_, index) => ({ type: 'dot', x: index, y: 20, size: 2, color: '#000000' }));

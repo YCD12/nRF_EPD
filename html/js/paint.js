@@ -215,7 +215,7 @@ class PaintManager {
         baseCanvas.getContext('2d').putImageData(this.baseImageData, 0, 0);
         this.baseImageUrl = baseCanvas.toDataURL('image/png');
       }
-      localStorage.setItem('canvasState', JSON.stringify({
+      const state = {
         version: 2, baseDataUrl: this.baseImageUrl,
         preset: this.value('canvasSize'), imageFit: this.imageFit, photoFrame: this.photoFrame,
         imageAdjustments: this.imageAdjustments,
@@ -223,11 +223,50 @@ class PaintManager {
         todoItems: this.todoItems, schedule: this.scheduleSnapshot(),
         width: this.canvas.width, height: this.canvas.height,
         orientation: typeof captureCanvasOrientation === 'function' ? captureCanvasOrientation() : 0
-      }));
+      };
+      this.storeCanvasState(state);
     } catch (error) {
       // Keep the last complete cache if the browser storage quota is exhausted.
       this.report('当前画布可继续编辑；浏览器缓存空间不足，请及时保存图片。', true);
     }
+  }
+
+  // Keep large PNGs out of routine edits. Publish the new pointer only after
+  // the image is stored, so a quota failure leaves the previous draft intact.
+  storeCanvasState(state) {
+    const old = this.cachedBitmapKey();
+    const url = state.baseDataUrl;
+    let created;
+    if (url && url.length > 65536) {
+      if (old && this.cachedBitmapUrl === url && old === this.bitmapKey && localStorage.getItem(old) === url) {
+        state.bitmapKey = old;
+      } else {
+        const key = 'epd.canvas.png.' + Date.now() + '.' + Math.random().toString(36).slice(2);
+        try {
+          localStorage.setItem(key, url);
+          created = state.bitmapKey = key;
+        } catch (_) {
+          // A legacy inline draft can still be replaced in place near quota.
+        }
+      }
+      if (state.bitmapKey) delete state.baseDataUrl;
+    }
+    try {
+      localStorage.setItem('canvasState', JSON.stringify(state));
+    } catch (error) {
+      if (created) localStorage.removeItem(created);
+      throw error;
+    }
+    this.bitmapKey = state.bitmapKey;
+    this.cachedBitmapUrl = state.bitmapKey ? url : null;
+    if (old && old !== state.bitmapKey) localStorage.removeItem(old);
+  }
+
+  cachedBitmapKey() {
+    try {
+      const key = JSON.parse(localStorage.getItem('canvasState'))?.bitmapKey;
+      return typeof key === 'string' && key.startsWith('epd.canvas.png.') ? key : null;
+    } catch (_) { return null; }
   }
 
   rememberLegacyTodoItems(items) {
@@ -302,7 +341,14 @@ class PaintManager {
         this.refreshCanvasView();
         return true;
       };
-      const imageUrl = data.version === 2 ? data.baseDataUrl : data.imageDataUrl;
+      let imageUrl = data.version === 2 ? data.baseDataUrl : data.imageDataUrl;
+      if (data.version === 2 && data.bitmapKey) {
+        if (typeof data.bitmapKey !== 'string' || !data.bitmapKey.startsWith('epd.canvas.png.')) return false;
+        imageUrl = localStorage.getItem(data.bitmapKey);
+        if (!imageUrl?.startsWith('data:image/png;base64,')) return false;
+        this.bitmapKey = data.bitmapKey;
+        this.cachedBitmapUrl = imageUrl;
+      }
       if (imageUrl) {
         const pending = new Promise(resolve => {
           const image = new Image();
@@ -339,7 +385,12 @@ class PaintManager {
   }
 
   clearCanvasCache() {
-    try { localStorage.removeItem('canvasState'); } catch (error) { /* Storage can be disabled. */ }
+    try {
+      const key = this.cachedBitmapKey();
+      localStorage.removeItem('canvasState');
+      if (key) localStorage.removeItem(key);
+      this.bitmapKey = this.cachedBitmapUrl = null;
+    } catch (error) { /* Storage can be disabled. */ }
   }
 
   undo() {
