@@ -161,7 +161,7 @@ void epd_panel_acquire(ble_epd_t *p_epd)
         EPD_GPIO_Init();
         p_epd->gpio_connection_ref = true;
     }
-    if (EPD_IS_LITE) p_epd->image_last_activity = app_uptime_seconds();
+    p_epd->image_last_activity = app_uptime_seconds();
 }
 
 EPD_SERVICE_NOINLINE
@@ -194,13 +194,10 @@ static bool epd_init_checked(ble_epd_t *p_epd, epd_model_id_t model)
     return p_epd->epd != NULL;
 }
 
-/* 时钟刷新会睡眠面板并可能清空 p_epd->epd。
- * 仅当连接时的引用已失效时才重新打开 GPIO，再 drv->init。 */
+/* Image commands acquire their own reference before touching the controller. */
 bool epd_ensure_display(ble_epd_t *p_epd)
 {
-#if EPD_IS_LITE
     if (!p_epd->gpio_connection_ref) epd_panel_acquire(p_epd);
-#endif
     if (p_epd->epd != NULL) {
         return true;
     }
@@ -255,7 +252,7 @@ EPD_SERVICE_SCHED_NOINLINE void epd_service_schedule_display(ble_epd_t *p_epd)
  *
  * @details 处理BLE连接事件:
  * 1. 保存连接句柄
- * 2. 主循环取得 GPIO 引用并闪烁 LED
+ * 2. 完整版由主循环闪烁 LED，连接本身不打开屏幕电源
  *
  * @param[in] p_epd  EPD服务结构
  * @param[in] p_ble_evt 从BLE协议栈接收的事件指针
@@ -269,7 +266,9 @@ static void on_connect(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
     p_epd->idle_disconnect_requested = false;
     p_epd->connection_was_busy = false;
 #endif
-    /* Main acquires GPIO before accepting display writes. */
+#if !EPD_IS_LITE
+    p_epd->connect_blink_pending = true;
+#endif
 }
 
 /**@brief BLE断开事件处理函数
@@ -324,7 +323,7 @@ EPD_SERVICE_NOINLINE
 static void epd_picture_entry_process(ble_epd_t *p_epd)
 {
     if (!p_epd->picture_entry_pending || p_epd->conn_handle == BLE_CONN_HANDLE_INVALID ||
-        p_epd->disconnect_pending || (!EPD_IS_LITE && !p_epd->gpio_connection_ref) ||
+        p_epd->disconnect_pending ||
         p_epd->is_refreshing || p_epd->init_pending || p_epd->init_running ||
         p_epd->init_ack_pending || resource_protocol_entered() || resource_transfer_running()) return;
 
@@ -334,9 +333,7 @@ static void epd_picture_entry_process(ble_epd_t *p_epd)
     bool ready = epd_prepare_picture_mode(p_epd);
     if (!ready) {
         p_epd->force_full_refresh = true;
-#if EPD_IS_LITE
         epd_panel_retire(p_epd);
-#endif
     }
     CRITICAL_REGION_ENTER();
     /* on_disconnect cancels pending before the next connection can write. */
@@ -350,7 +347,7 @@ static void epd_picture_entry_process(ble_epd_t *p_epd)
 EPD_SERVICE_NOINLINE
 static void epd_init_process(ble_epd_t *p_epd)
 {
-    if (p_epd->disconnect_pending || (!EPD_IS_LITE && !p_epd->gpio_connection_ref) ||
+    if (p_epd->disconnect_pending ||
         p_epd->conn_handle == BLE_CONN_HANDLE_INVALID) return;
     if (p_epd->init_pending && p_epd->init_prior_commands == 0U &&
         !p_epd->init_ack_pending && !p_epd->is_refreshing) {
@@ -411,7 +408,7 @@ static void epd_init_process(ble_epd_t *p_epd)
         }
         CRITICAL_REGION_EXIT();
         if (!init_ok || !connected) {
-            if (attempted && (trial || EPD_IS_LITE)) epd_panel_retire(p_epd);
+            if (attempted) epd_panel_retire(p_epd);
             if (trial) EPD_GPIO_Load(&p_epd->config);
         }
         p_epd->is_refreshing = false;
@@ -436,7 +433,7 @@ static void epd_init_process(ble_epd_t *p_epd)
     }
 }
 
-/* Full connection / lite operation references retire in main only. */
+/* Retire idle INIT, prepared RAM and interrupted transfers in main only. */
 static void epd_connection_process(ble_epd_t *p_epd)
 {
     bool disconnect, retire, refresh;
@@ -445,7 +442,7 @@ static void epd_connection_process(ble_epd_t *p_epd)
     bool transfer = p_epd->transfer_ctx.transfer_active;
     bool preparing = p_epd->picture_entry_pending;
     retire = disconnect ||
-        ((transfer || preparing || (EPD_IS_LITE && p_epd->gpio_connection_ref)) &&
+        ((transfer || preparing || p_epd->gpio_connection_ref) &&
          (uint32_t)(app_uptime_seconds() - p_epd->image_last_activity) >= EPD_IMAGE_RX_TIMEOUT_S);
     /* A read-only connection does not change panel RAM or the visible screen. */
     refresh = transfer || (!disconnect && preparing);
@@ -473,11 +470,12 @@ static void epd_connection_process(ble_epd_t *p_epd)
             if (p_epd->config.display_mode != MODE_PICTURE) epd_display_request(p_epd);
         }
     }
-    if (!EPD_IS_LITE && !p_epd->disconnect_pending &&
-        p_epd->conn_handle != BLE_CONN_HANDLE_INVALID && !p_epd->gpio_connection_ref) {
-        epd_panel_acquire(p_epd);
-        EPD_LED_BLINK();
+#if !EPD_IS_LITE
+    if (p_epd->connect_blink_pending) {
+        p_epd->connect_blink_pending = false;
+        if (p_epd->conn_handle != BLE_CONN_HANDLE_INVALID) EPD_LED_BLINK();
     }
+#endif
 }
 
 static bool epd_resource_idle(const ble_epd_t *p_epd)
@@ -844,7 +842,8 @@ static void on_write(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
             NRF_LOG_DEBUG("notification enabled\n");
             p_epd->is_notification_enabled = true;
             ble_log("[SYS]:mtu=%d rst=0x%X", p_epd->max_data_len, get_reset_reason());
-            p_epd->initial_notify |= EPD_NOTIFY_CONNECTED;
+            /* Full also reports time when the web client skips connection INIT. */
+            p_epd->initial_notify |= EPD_NOTIFY_CONNECTED | (EPD_IS_LITE ? 0U : EPD_NOTIFY_TIME);
         } else {
             p_epd->is_notification_enabled = false;
 #if EPD_IS_LITE
@@ -957,7 +956,8 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
 #else
             0xFFU,
 #endif
-            EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER | EPD_CAP_EXT_ADV_SCHEDULE,
+            EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER | EPD_CAP_EXT_ADV_SCHEDULE |
+                (EPD_IS_LITE ? 0U : EPD_CAP_EXT_PANEL_ON_DEMAND),
             'F', 'W', (uint8_t)EPD_FIRMWARE_REVISION, (uint8_t)(EPD_FIRMWARE_REVISION >> 8),
         },
     };
@@ -1018,12 +1018,14 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
  */
 void ble_epd_sleep_prepare(ble_epd_t* p_epd) {
     EPD_LED_ReleaseRGB();
-#if EPD_IS_LITE
-    /* Main only, after active render/INIT/commands return. Do not initialize
-     * an absent panel just to shut it down. Failed INIT still owns GPIO. */
-    EPD_ClearBusyAbort();
-    epd_panel_retire(p_epd);
+    /* User shutdown runs in main. Never start a panel transaction in an IRQ. */
+#if !EPD_IS_LITE
+    if (!__get_IPSR())
 #endif
+    {
+        EPD_ClearBusyAbort();
+        epd_panel_retire(p_epd);
+    }
     EPD_LED_OFF();
     // 配置唤醒脚
     if (p_epd->config.wakeup_pin != 0xFF
@@ -1041,7 +1043,7 @@ void ble_epd_sleep_prepare(ble_epd_t* p_epd) {
  * 1. 初始化服务结构
  * 2. 初始化命令队列
  * 3. 加载或创建默认配置
- * 4. 初始化GPIO和EPD驱动
+ * 4. 加载引脚配置，等待显示操作再上电
  * 5. 添加BLE服务
  *
  *

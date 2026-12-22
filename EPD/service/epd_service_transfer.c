@@ -131,11 +131,11 @@ void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 
     /* The BLE callback only validates and streams. Main owns all resets,
      * BUSY waits, configuration writes and the visible mode transition. */
     if (epd_picture_write_blocked(p_epd->is_refreshing) || p_epd->disconnect_pending ||
-        (!EPD_IS_LITE && !p_epd->gpio_connection_ref) || p_epd->cmd_queue.is_processing ||
+        p_epd->cmd_queue.is_processing ||
         p_epd->init_pending || p_epd->init_running || p_epd->init_ack_pending ||
         p_epd->picture_entry_pending) goto reply;
 
-    bool cold = !p_epd->epd || (EPD_IS_LITE && !p_epd->gpio_connection_ref) ||
+    bool cold = !p_epd->epd || !p_epd->gpio_connection_ref ||
                 (epd_is_clock_mode((display_mode_t)p_epd->config.display_mode) && !rx->prepared);
     if (cold && id) goto reply;
     status = EPD_BLOCK_STATUS_INVALID;

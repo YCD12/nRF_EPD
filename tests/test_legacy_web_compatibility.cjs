@@ -139,8 +139,18 @@ test('4-byte full identity retains resource initialization on the shared page', 
   await state.run('connect()');
   assert.equal(state.device.gatt.connected,true);
   assert.equal(state.elements.get('firmwareProfile').innerText,'Full 完整版');
+  assert(state.writes.some(packet => packet[0] === 1));
   assert(state.events.some(event=>event.type==='resource-bind'));
   assert(state.events.some(event=>event.type==='resource-refresh'));
+});
+
+test('Full on-demand panel skips connection INIT while keeping resource discovery', async () => {
+  const state=fixture(0x21,'cancel',{identityBytes:[0x21,1,0xff,0x10,0xff,0x10],installer:true});
+  await state.run('connect()');
+  assert.equal(state.device.gatt.connected,true);
+  assert(state.events.some(event=>event.type==='notifications'));
+  assert(state.events.some(event=>event.type==='resource-refresh'));
+  assert(!state.writes.some(packet => packet[0] === 1));
 });
 
 test('4-byte lite identity skips panel INIT/full queries and loads its own settings without syncing time', async () => {

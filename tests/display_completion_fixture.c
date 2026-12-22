@@ -14,7 +14,7 @@ typedef struct { void (*clear)(const model_t *, bool); void (*refresh)(const mod
 struct model { const driver_t *drv; };
 typedef struct {
     const model_t *epd;
-    uint32_t connection_generation;
+    uint32_t connection_generation, image_last_activity;
     bool disconnect_pending, mode_ack_pending;
     uint8_t mode_ack[4];
     image_transfer_ctx_t transfer_ctx;
@@ -43,6 +43,8 @@ static void epd_update_display_mode(ble_epd_t *p, unsigned mode, unsigned week) 
     assert(week == p->config.week_start); p->config.display_mode = mode;
 }
 static void epd_display_request(ble_epd_t *p) { assert(p->force_full_refresh); ++requests; }
+static void epd_panel_retire(ble_epd_t *p) { p->epd = NULL; }
+static uint32_t app_uptime_seconds(void) { return 7; }
 /* PRODUCTION_HANDLERS */
 int main(void) {
     ble_epd_t service = {.connection_generation = 1}; current = &service;
@@ -81,9 +83,14 @@ int main(void) {
     clear[1] = 0;
     cmd_display(&service, clear, 2); /* legacy refresh=false flag remains unchanged */
     assert(calls == 4 && !clear_full && !service.mode_ack_pending);
+    assert(service.epd == &panel && service.image_last_activity == 7);
     assert(service.transfer_ctx.prepared && !service.transfer_ctx.expired && service.config.display_mode == 1);
+    epd_panel_retire(&service);
+    cmd_display(&service, refresh, sizeof(refresh));
+    assert(calls == 4 && service.mode_ack_pending && service.mode_ack[2] == RS_INVALID && !service.epd);
+    service.mode_ack_pending = false;
     cmd_display(&service, clear, 1);
-    assert(calls == 5 && clear_full && !service.mode_ack_pending);
+    assert(calls == 5 && clear_full && !service.mode_ack_pending && !service.epd);
     cmd_display(&service, clear, 3);
     assert(calls == 6 && !clear_full && service.mode_ack_pending && service.mode_ack[1] == 43);
     service.mode_ack_pending = false;

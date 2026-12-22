@@ -132,18 +132,18 @@ int main(void) {
 #endif
     reset();m_epd.config.wakeup_pin=16;
     cmd_sys_sleep(&m_epd,&q,1);assert(requests==1 && !replies);
-    assert(!sleep_calls && refs==1); /* lite cleanup is deferred, full unchanged. */
+    assert(sleep_calls==!EPD_IS_LITE && refs==EPD_IS_LITE); /* Lite defers cleanup. */
     if(EPD_IS_LITE) assert(!wakes && !leds);
     /* Simulate main reaching the final phase after accepted NVM drains. */
     ble_epd_sleep_prepare(&m_epd);
     assert(wakes==(EPD_IS_LITE?1U:2U));
-    assert(sleep_calls==(EPD_IS_LITE?1U:0U));
-    assert(refs==(EPD_IS_LITE?0U:1U));
+    assert(sleep_calls==1);
+    assert(refs==0);
     ble_epd_sleep_prepare(&m_epd);
-    assert(sleep_calls==(EPD_IS_LITE?1U:0U)); /* idempotent panel/ref release */
+    assert(sleep_calls==1); /* idempotent panel/ref release */
     reset();m_epd.epd=NULL; /* INIT failed but connection still owns GPIO. */
     ble_epd_sleep_prepare(&m_epd);
-    assert(!sleep_calls && releases==(EPD_IS_LITE?1U:0U) && !wakes);
+    assert(!sleep_calls && releases==1 && !wakes);
     reset();m_epd.epd=NULL;m_epd.gpio_connection_ref=false;refs=0;
     ble_epd_sleep_prepare(&m_epd);assert(!sleep_calls && !releases);
     /* Critical battery bypasses the user guard, even without a wakeup pin. */
@@ -154,7 +154,7 @@ int main(void) {
 #if !EPD_IS_LITE
     assert(flash_sleeps == 1);
     reset();ipsr=1;sleep_mode_enter();ipsr=0;
-    assert(requests==1 && flash_sleeps==1);
+    assert(requests==1 && flash_sleeps==1 && !sleep_calls && refs==1);
 #endif
     reset();q=EPD_CMD_SYS_RESET;
     cmd_sys_reset(&m_epd,&q,1);
@@ -179,7 +179,7 @@ int main(void) {
 '''
 production = '\n'.join([
     function('SDK/17.1.0_ddde560/components/libraries/pwr_mgmt/nrf_pwr_mgmt.c', 'nrf_pwr_mgmt_shutdown'),
-    '#if EPD_IS_LITE\n' + function('EPD/service/EPD_service.c', 'epd_panel_retire') + '\n#endif',
+    function('EPD/service/EPD_service.c', 'epd_panel_retire'),
     function('EPD/app/lite_broadcast.c', 'lite_broadcast_wakeup_valid'),
     function('EPD/service/EPD_service.c', 'ble_epd_sleep_prepare'),
     function('main.c', 'sleep_mode_enter'),

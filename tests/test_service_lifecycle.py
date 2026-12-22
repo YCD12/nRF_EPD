@@ -98,7 +98,6 @@ finish = 'static void finish_refresh(ble_epd_t *p_epd, bool refresh_succeeded) {
      * 只有刷新收尾段，需要在这里补同样的局部变量。 */
     bool ble_disconnected;
     bool clock_mode;
-    bool power_down_display;
 ''' + source[start:end] + '\n}\n'
 pin = function((ROOT / 'EPD/hal/EPD_driver.c').read_text(encoding='utf-8'), 'pinMode')
 fixture = (ROOT / 'tests/service_lifecycle_fixture.c').read_text(encoding='utf-8')
@@ -158,7 +157,7 @@ subprocess.run([str(exe.resolve())], check=True)
 refresh_handlers = ('static volatile uint32_t s_display_retry_at;\n' + retry_reset +
                     '\n'.join(function(source, name) for name in (
     'epd_display_retry_failed',
-    'epd_display_retry_scheduled', 'epd_display_retry_waiting',
+    'epd_display_retry_scheduled', 'epd_display_retry_waiting', 'epd_panel_retire',
     'epd_parse_time_payload', 'epd_display_request', 'epd_display_complete', 'epd_shutdown_critical_battery',
     'epd_update_display_mode', 'epd_command_ack',
     'epd_todo_font_valid', 'cmd_set_mode', 'ble_epd_on_timer', 'epd_gui_update',

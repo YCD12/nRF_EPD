@@ -41,7 +41,7 @@ fixture = r'''
 typedef struct {
     uint16_t conn_handle, max_data_len;
     uint32_t connection_last_activity;
-    bool idle_disconnect_requested, disconnect_pending, connection_was_busy;
+    bool idle_disconnect_requested, disconnect_pending, connection_was_busy, connect_blink_pending;
     epd_offline_t offline;
     bool is_refreshing, init_pending, init_running, init_ack_pending;
     bool mode_ack_pending, picture_entry_pending, is_notification_enabled;
@@ -268,7 +268,13 @@ subprocess.run([str(binary)], check=True)
 full_checks = r'''
 int main(void) {
     ble_epd_t p = connect_at(100);
-    p.is_notification_enabled = true;
+    assert(p.connect_blink_pending);
+    p.char_handles.cccd_handle = 2;
+    ble_evt_t write = {.evt.gatts_evt.params.write={.handle=2,.len=2,.data={1,0}}};
+    on_write(&p, &write);
+    assert(p.is_notification_enabled && !p.init_pending);
+    assert(p.initial_notify == (EPD_NOTIFY_CONNECTED | EPD_NOTIFY_TIME));
+    p.initial_notify = 0;
     idle_timeout = 0;
     now = 10000; ble_epd_idle_process(&p); assert(!disconnects);
     idle_timeout = 120;

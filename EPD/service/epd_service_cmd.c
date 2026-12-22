@@ -109,8 +109,8 @@ void epd_config_defaults(epd_config_t *cfg)
     cfg->display_mode = EPD_IS_LITE ? MODE_CALENDAR : MODE_CLOCK_CALENDAR;
 }
 
-/* Main only. Retire the old hardware before loading new pins; the connection,
- * INIT or GUI worker acquires/rebuilds it on its next turn. Display-only edits
+/* Main only. Retire the old hardware before loading new pins. INIT, image
+ * or GUI work will acquire it when needed. Display-only edits
  * keep the GPIO reference and panel instance intact. */
 bool epd_config_apply(ble_epd_t *p_epd, epd_config_t *candidate)
 {
@@ -181,7 +181,9 @@ static void cmd_display(ble_epd_t *p_epd, uint8_t *data, uint16_t length)
     bool incomplete = rx->transfer_active &&
         (!epd_transfer_status_complete(rx->received_blocks, rx->total_blocks) ||
          rx->incomplete_planes || !p_epd->epd);
-    if (!clear && (rx->expired || incomplete)) {
+    /* A GUI refresh can power down a RAM-only CLEAR before REFRESH arrives.
+     * Reinitializing the controller cannot recover that prepared frame. */
+    if (!clear && (rx->expired || incomplete || (rx->prepared && !p_epd->epd))) {
         epd_command_ack(p_epd, data, length, RS_INVALID);
         return;
     }
@@ -195,12 +197,9 @@ static void cmd_display(ble_epd_t *p_epd, uint8_t *data, uint16_t length)
         else panel->drv->refresh(panel);
         if (EPD_BusyAbortRequested() || epd_service_busy_error(p_epd)) result = RS_IO;
     }
-#if EPD_IS_LITE
+    /* A RAM-only CLEAR must survive until the next plane or REFRESH. */
     if (result != RS_OK || visible) epd_panel_retire(p_epd);
     else p_epd->image_last_activity = app_uptime_seconds();
-#else
-    if (result != RS_OK) p_epd->epd = NULL; /* Retry with a fresh init. */
-#endif
     CRITICAL_REGION_ENTER();
     if (generation == p_epd->connection_generation && !p_epd->disconnect_pending) {
         if (result == RS_OK && visible) {
@@ -227,14 +226,7 @@ static void cmd_display(ble_epd_t *p_epd, uint8_t *data, uint16_t length)
 static void cmd_sleep(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 面板睡眠 */
 {
     (void)p_data; (void)length;
-#if EPD_IS_LITE
     epd_panel_retire(p_epd);
-#else
-    if (p_epd->epd != NULL) {
-        p_epd->epd->drv->sleep(p_epd->epd);
-        p_epd->epd = NULL;
-    }
-#endif
     if (p_epd->transfer_ctx.transfer_active && p_epd->config.display_mode != MODE_PICTURE)
         epd_display_request(p_epd);
     bool expired = p_epd->transfer_ctx.expired || p_epd->transfer_ctx.transfer_active ||
@@ -650,7 +642,6 @@ void epd_process_next_command(void* p_event_data, uint16_t event_size) {
     p_epd->cmd_queue.is_scheduled = false;
     p_epd->cmd_queue.is_processing = (!p_epd->init_pending || p_epd->init_prior_commands != 0U) &&
                                     !p_epd->mode_ack_pending && !p_epd->disconnect_pending &&
-                                    (EPD_IS_LITE || p_epd->gpio_connection_ref) &&
                                     p_epd->conn_handle != BLE_CONN_HANDLE_INVALID;
     if (p_epd->cmd_queue.is_processing) {
         available = epd_cmd_queue_pop(&p_epd->cmd_queue, &cmd_item);

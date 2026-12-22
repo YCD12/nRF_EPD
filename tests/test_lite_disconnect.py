@@ -40,7 +40,7 @@ typedef struct { void (*sleep)(panel_t *); } driver_t;
 struct panel { driver_t *drv; };
 typedef struct {
     panel_t *epd;
-    bool disconnect_pending, gpio_connection_ref, picture_entry_pending;
+    bool disconnect_pending, gpio_connection_ref, picture_entry_pending, connect_blink_pending;
     bool bulk_reply_pending, force_full_refresh, is_refreshing;
     struct { bool transfer_active, expired, prepared; } transfer_ctx;
     struct { unsigned display_mode; } config;
@@ -54,7 +54,7 @@ static void EPD_ClearBusyAbort(void) {}
 static void epd_clock_refresh_invalidate(void) {}
 static void EPD_GPIO_Init(void) { ++refs; }
 static void EPD_GPIO_Uninit(void) { assert(refs); --refs; }
-static void EPD_LED_BLINK(void) {}
+#define EPD_LED_BLINK() ((void)0)
 static void EPD_LED_ReleaseRGB(void) {}
 static uint32_t app_uptime_seconds(void) { return uptime; }
 static void epd_display_request(ble_epd_t *e) {
@@ -100,19 +100,17 @@ int main(void) {
     assert(e.transfer_ctx.expired);
     e.config.display_mode=1; e.transfer_ctx.transfer_active=true;
     epd_connection_process(&e); assert(requests==before+1);
-#if EPD_IS_LITE
     e.transfer_ctx.transfer_active=false; e.conn_handle=1;
     before=requests; epd_connection_process(&e);
     assert(!refs && requests==before); /* A read-only connection has no lease. */
-    e.epd=&panel; e.gpio_connection_ref=true; refs=1;
-    e.image_last_activity=uptime;
+    epd_panel_acquire(&e); e.epd=&panel;
+    assert(refs==1 && e.image_last_activity==uptime);
     uptime+=30; epd_connection_process(&e);
     assert(!refs && !e.epd && requests==before); /* Bare INIT expires quietly. */
-#endif
     e.disconnect_pending=true;
     epd_connection_process(&e);
     assert(!e.transfer_ctx.expired);
-    puts("PASS: disconnect preserves queued/retry work without redundant lite refresh");
+    puts("PASS: disconnect preserves queued/retry work without redundant refresh");
 }
 '''
 out = ROOT / '_build/host_tests'

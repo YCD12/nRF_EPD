@@ -25,7 +25,7 @@ uint32_t ble_epd_notification_try_send(ble_epd_t* p_epd, uint8_t* data, uint16_t
 bool epd_ensure_display(ble_epd_t *p_epd);
 /* Main-only service lease; GUI keeps its separate, balanced local reference. */
 void epd_panel_acquire(ble_epd_t *p_epd);
-/* Release the connection (Full) or operation (Lite) GPIO reference in main. */
+/* Release the INIT/image GPIO reference in main. */
 void epd_panel_retire(ble_epd_t *p_epd);
 /* 两类控制器共用 HAL 的 BUSY 错误状态。 */
 void epd_service_busy_error_clear(ble_epd_t *p_epd);

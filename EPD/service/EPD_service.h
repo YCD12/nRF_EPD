@@ -118,7 +118,7 @@ typedef struct {
     volatile bool low_battery_screen_active; /**< 低电量保持：暂停周期刷新，仍显示月历/时钟 */
     volatile bool battery_poll_pending; /**< Timer requests; main owns ADC/GPIO. */
     volatile bool battery_blink_pending;
-    volatile bool gpio_connection_ref; /**< full: connection; lite: main-owned panel operation lease */
+    volatile bool gpio_connection_ref; /**< Main-owned INIT/image operation reference */
     volatile bool disconnect_pending;
     volatile bool init_pending;
     volatile bool init_running;
@@ -169,7 +169,9 @@ typedef struct {
     bool idle_disconnect_requested;
     bool connection_was_busy;
 #endif
-#if EPD_IS_LITE
+#if !EPD_IS_LITE
+    volatile bool connect_blink_pending;
+#else
     uint8_t time_status_token;
     bool time_status_pending;
     bool time_status_subscribed;

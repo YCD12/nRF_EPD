@@ -281,7 +281,6 @@ void epd_gui_update(void* p_event_data, uint16_t event_size) {
     /* 刷新后处理用；提前声明，避免 goto release_gpio 跳过初始化（ARMCC #546）。 */
     bool ble_disconnected;
     bool clock_mode;
-    bool power_down_display;
 
     (void)event_size;
     if (p_epd == NULL) return;
@@ -464,7 +463,7 @@ finish_refresh:
         epd_display_retry_failed();
     }
 
-    /* RESET_TRANSFER can interrupt panel init even with a live Full GPIO
+    /* RESET_TRANSFER can interrupt panel init even with a live image GPIO
      * reference. Require a fresh init before the next image RAM write. */
     if (!refresh_succeeded) p_epd->epd = NULL;
     if (epd_clock_refresh_must_yield((display_mode_t)p_epd->config.display_mode,
@@ -488,10 +487,7 @@ finish_refresh:
     }
 
     clock_mode = epd_is_clock_mode(mode);
-    power_down_display = EPD_IS_LITE || clock_mode || epd_is_todo_mode(mode) ||
-                         ble_disconnected || critical_battery ||
-                         !p_epd->gpio_connection_ref;
-    if (power_down_display && epd->drv->sleep) {
+    if (epd->drv->sleep) {
         NRF_LOG_INFO("[EPD]: Powering down display until next refresh\n");
         epd->drv->sleep(epd);
         nrf_delay_ms(200);  // 等待睡眠生效
@@ -508,9 +504,7 @@ finish_refresh:
 
 release_gpio:
     EPD_GPIO_Uninit();  // 所有刷新退出路径释放本次持有的引用
-#if EPD_IS_LITE
     if (!p_epd->transfer_ctx.transfer_active) epd_panel_retire(p_epd);
-#endif
     if (critical_battery) epd_shutdown_critical_battery(p_epd);
 
     // 刷新完成后清除刷新标志

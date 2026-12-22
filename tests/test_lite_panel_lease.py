@@ -1,4 +1,4 @@
-"""Run production lite panel ownership handlers against hardware shims.
+"""Run production Full and Lite panel ownership handlers against hardware shims.
 
 Exercise the main/ISR boundary, two image planes, failure and lease retirement.
 The existing lifecycle fixture supplies the same driver/notification shims.
@@ -295,7 +295,7 @@ int main(void) {
     }
     cmd_display(current,refresh,sizeof(refresh));
     assert(result_ack==RS_OK && refreshes==1 && current->config.display_mode==MODE_PICTURE);
-    puts("PASS: lite operation lease, ISR deferral, full-size RLE planes, expiry, failure and reconnect");
+    puts("PASS: panel operation lease, ISR deferral, full-size RLE planes, expiry, failure and reconnect");
 }
 '''
 out = ROOT / '_build/host_tests'
@@ -304,10 +304,12 @@ generated = out / 'lite_panel_lease_generated.c'
 generated.write_text(fixture, encoding='utf-8')
 exe = out / 'test_lite_panel_lease.exe'
 ssd_flags = ['-DEPD_PROFILE_SSD1619_420=1']
-for panel_flags in ([], ssd_flags, ssd_flags + ['-DEPD_PROFILE_SSD1619_420_BW=1']):
+lite_flags = ['-DEPD_PROFILE_LITE=1']
+for panel_flags in (['-DEPD_PROFILE_FULL=1'], lite_flags, lite_flags + ssd_flags,
+                    lite_flags + ssd_flags + ['-DEPD_PROFILE_SSD1619_420_BW=1']):
     subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) + panel_flags + [
         '-Wall', '-Werror', '-Wno-unused-function', '-Wno-unused-variable', '-std=c11',
-        '-DEPD_PROFILE_LITE=1', '-Itests/font_transfer_stubs', '-I.', '-IEPD/hal',
+        '-Itests/font_transfer_stubs', '-I.', '-IEPD/hal',
         '-IEPD/driver', '-IEPD/board', '-IEPD/storage', '-IEPD/app', '-IEPD/service',
         '-IGUI', str(generated), 'EPD/service/epd_rle.c', '-o', str(exe)], cwd=ROOT, check=True)
     subprocess.run([str(exe)], check=True)

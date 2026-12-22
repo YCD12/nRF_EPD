@@ -29,6 +29,7 @@
 #define NRF_LOG_WARNING(...) ((void)0)
 #define ble_log(...) ((void)0)
 #define EPD_LED_OFF() ((void)0)
+#define __get_IPSR() 0
 #define EPD_LED_BLINK() ((void)0)
 #define EPD_LED_ReleaseRGB() ((void)0)
 

@@ -3337,10 +3337,13 @@ async function connect() {
         throw new Error('连接初始化已中断，请重新连接设备');
       }
     };
+    let panelOnDemand = false;
     try {
       const versionCharacteristic = await epdService.getCharacteristic('62750003-d828-918d-fb46-b6c11c675aec');
       const versionData = await versionCharacteristic.readValue();
       applyDeviceIdentity(versionData);
+      panelOnDemand = (deviceCapabilities >>> 14) === 1 ||
+        ((deviceCapabilities >>> 14) === 0 && versionData.byteLength >= 6 && !!(versionData.getUint8(5) & 0x10));
       updateFirmwareVersionDisplay(appVersion);
       updateButtonStatus();
       addLog(`固件版本: 0x${appVersion.toString(16)}`);
@@ -3380,9 +3383,8 @@ async function connect() {
       // binds now when available and can be called again after late loading.
       rebindResourceInstaller();
 
-      // Lite reports config/MTU/voltage without powering the panel. Images
-      // still issue their explicit INIT; full and one-byte legacy keep theirs.
-      if ((deviceCapabilities >>> 14) !== 1 &&
+      // On-demand devices report status on subscription. Uploads can wake the panel on block zero or request INIT for MTU recovery.
+      if (!panelOnDemand &&
           !await write(EpdCmd.INIT, null, true, true, true, setupOperation)) {
         throw new Error('连接后初始化失败：INIT 命令未完成');
       }

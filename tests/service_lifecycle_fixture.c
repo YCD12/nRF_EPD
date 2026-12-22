@@ -53,7 +53,7 @@ typedef struct {
     uint32_t connection_last_activity;
     bool idle_disconnect_requested, connection_was_busy;
     epd_offline_t offline;
-    bool is_notification_enabled, gpio_connection_ref, disconnect_pending;
+    bool is_notification_enabled, gpio_connection_ref, disconnect_pending, connect_blink_pending;
     bool init_pending, init_running, init_ack_pending, is_refreshing, force_full_refresh;
     volatile uint8_t initial_notify;
     volatile bool mode_ack_pending;
@@ -151,7 +151,8 @@ static void EPD_GPIO_Uninit(void) { assert(refs); refs--; }
 /* S-1 入口在主循环检查资源会话；主机 fixture 无资源传输，恒空闲。 */
 bool resource_protocol_entered(void) { return false; }
 bool resource_transfer_running(void) { return false; }
-#define EPD_LED_BLINK() ((void)0)
+static unsigned connection_blinks;
+#define EPD_LED_BLINK() (++connection_blinks)
 #define EPD_LED_ReleaseRGB() ((void)0)
 static void EPD_ClearBusyAbort(void) { busy_abort = false; }
 static void EPD_RequestBusyAbort(void) { busy_abort = true; }
@@ -249,7 +250,9 @@ int main(void) {
     assert(current->max_data_len == 20U); /* Never reuse a previous connection's MTU. */
     assert(refs == 0); /* The IRQ does no hardware work. */
     epd_connection_process(current);
-    assert(refs == 1 && current->gpio_connection_ref);
+    assert(!refs && !current->gpio_connection_ref);
+    epd_connection_process(current);
+    assert(connection_blinks == 1 && !refs);
     current->config = (epd_config_t){.mosi_pin=1, .sclk_pin=2, .cs_pin=3,
         .dc_pin=4, .rst_pin=5, .busy_pin=6, .bs_pin=255, .en_pin=255,
         .led_pin=255, .wakeup_pin=255, .model_id=7, .display_mode=MODE_CLOCK};
@@ -262,12 +265,12 @@ int main(void) {
     epd_config_t original = current->config;
     uint8_t pins[] = {0, 255, 2, 3, 4, 5, 6, 255};
     cmd_set_pins(current, pins, sizeof(pins));
-    assert(memcmp(&original, &current->config, sizeof(original)) == 0 && refs == 1);
+    assert(memcmp(&original, &current->config, sizeof(original)) == 0 && !refs);
     pins[1] = 31;
     cmd_set_pins(current, pins, sizeof(pins));
     assert(current->config.mosi_pin == 31 && refs == 0 && !current->gpio_connection_ref);
     epd_connection_process(current);
-    assert(refs == 1 && current->gpio_connection_ref);
+    assert(!refs && !current->gpio_connection_ref);
     current->config.led_pin = 32;
     assert(!epd_config_pins_valid(&current->config));
     current->config = original;
@@ -362,7 +365,7 @@ int main(void) {
     current->epd = &panel;
     init_busy_timeout = true;
     epd_init_process(current);
-    assert(last_ack[1] == 43 && last_ack[2] == 1 && refs == 1);
+    assert(last_ack[1] == 43 && last_ack[2] == 1 && !refs);
     assert(current->epd == NULL);
     on_disconnect(current, NULL);
     epd_connection_process(current);
@@ -376,7 +379,7 @@ int main(void) {
     pinMode(31, DEFAULT);
     assert(gpio_calls == 1);
     /* Connect + RESET + disconnect can all interrupt an offline GUI refresh,
-     * before main has ever acquired the connection's GPIO reference. */
+     * before main has acquired an image GPIO reference. */
     current->epd = &panel;
     current->is_refreshing = true;
     EPD_GPIO_Init();
@@ -463,7 +466,7 @@ int main(void) {
      * ===================================================================== */
     on_connect(current, &event);
     epd_connection_process(current);
-    assert(refs == 1 && current->gpio_connection_ref && !current->disconnect_pending);
+    assert(!refs && !current->gpio_connection_ref && !current->disconnect_pending);
     current->is_notification_enabled = true;
     ack_error = 0;
     current->config.display_mode = MODE_CLOCK;
@@ -694,8 +697,7 @@ int main(void) {
     on_connect(current, &event);
     epd_connection_process(current);
     current->is_notification_enabled = true;
-    assert(refs == 1 && current->gpio_connection_ref);
-    current->epd = &panel;
+    assert(!refs && !current->gpio_connection_ref && !current->epd);
     current->config.display_mode = MODE_PICTURE;
 
     /* =====================================================================
@@ -716,7 +718,7 @@ int main(void) {
     assert(!current->picture_entry_pending);
     epd_picture_entry_process(current);
     assert(init_calls == picture_retry_init_before + 1U);
-    assert(current->epd == NULL); /* 失败实例必须失效，下一轮保持可重试 */
+    assert(!refs && current->epd == NULL); /* 失败实例必须失效，下一轮保持可重试 */
     assert(current->config.display_mode == MODE_PICTURE);
     assert(init_calls == picture_retry_init_before + 1U && busy_timeout);
     ram_before = ram_writes;
@@ -799,7 +801,7 @@ int main(void) {
     EPD_GPIO_Init();
     cmd_reset_transfer(current, reset, sizeof(reset));
     finish_refresh(current, false);
-    assert(refs == 1 && !current->is_refreshing);
+    assert(!refs && !current->is_refreshing);
     ack_error = 0;
     ram_before = ram_writes;
     init_before = init_calls;

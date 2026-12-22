@@ -176,15 +176,15 @@ static void select_mode(ble_epd_t *p, uint8_t mode)
 }
 int main(void)
 {
-    ble_epd_t p = {.conn_handle = 1, .gpio_connection_ref = true};
+    ble_epd_t p = {.conn_handle = 1};
     epd_display_queue_init(&p.display_queue);
-    refs = 1; /* Connection owns one GPIO reference throughout these refreshes. */
+    assert(!refs); /* An open BLE link does not own the panel. */
     for (unsigned mode = MODE_CALENDAR; mode <= MODE_CLOCK; ++mode) {
         unsigned before = full_refreshes;
         select_mode(&p, mode);
         assert(full_refreshes == before + 1 && displayed.mode == mode);
         assert(displayed.timestamp == now && p.conn_handle == 1);
-        assert(!p.is_refreshing && !p.display_queue.processing && refs == 1);
+        assert(!p.is_refreshing && !p.display_queue.processing && !refs && !p.gpio_connection_ref && !p.epd);
     }
     assert(saves == 3);
     /* Re-selecting a mode must refresh even without a config change. */
@@ -211,7 +211,7 @@ int main(void)
     epd_display_request(&p);
     entered = true;
     drain();
-    assert(full_refreshes + partial_refreshes == before && refs == 1);
+    assert(full_refreshes + partial_refreshes == before && !refs && !p.gpio_connection_ref && !p.epd);
     entered = false;
     resources_ready = false;
     epd_display_request(&p); drain();
@@ -237,7 +237,7 @@ int main(void)
     select_mode(&p, MODE_PICTURE);
     assert(full_refreshes + partial_refreshes == before); /* Direct picture RAM stays separate. */
     select_mode(&p, MODE_CALENDAR);
-    assert(full_refreshes + partial_refreshes == before + 1 && refs == 1);
+    assert(full_refreshes + partial_refreshes == before + 1 && !refs && !p.gpio_connection_ref && !p.epd);
     /* Calendar also refreshes with no connection, using its own GPIO reference. */
     p.conn_handle = BLE_CONN_HANDLE_INVALID;
     p.gpio_connection_ref = false;
