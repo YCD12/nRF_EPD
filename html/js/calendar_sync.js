@@ -74,6 +74,7 @@
         // three solar-term bytes belong to the previous Gregorian year.
         return expected.slice(4).some((byte, i) => (i < 4 || i >= 7) && byte !== override[offset + i]);
       },
+      hasOverride: !!override,
       holidayYear: status.length ? status.year : 2026,
       matchesHoliday: table => status.length && table.year === status.year
         ? matchesHoliday(table) : table.year === 2026,
@@ -184,6 +185,9 @@
       ? { min, max, count: max - min + 1 } : null;
   }
   function controls() {
+    const quick = $('calendarQuickSync');
+    if (quick) quick.disabled = !connection.ready || connection.busy || running ||
+      !(connection.full || connection.lite);
     const button = $('syncCalendarData'), file = $('calendarDataFile'), backupButton = $('calendarDataBackup');
     const capacity = $('calendarDataCapacity'), selection = selectionYears();
     const limit = connection.liteCapacity ? liteYears(connection.liteCapacity) : null;
@@ -200,6 +204,10 @@
     }
   }
   function updateConnection(next) {
+    if (connection.generation !== next.generation || connection.deviceId !== next.deviceId) {
+      const summary = $('calendarQuickStatus');
+      if (summary) summary.textContent = next.connected ? '同步今年的时间、农历节气和休班安排。' : '连接后可同步今年的日历数据。';
+    }
     if (connection.generation !== next.generation || connection.ready !== next.ready) {
       const status = $('calendarDataStatus');
       if (status) status.textContent = !next.connected ? '连接设备后可同步。' : !next.ready ? '正在读取设备能力…' :
@@ -233,6 +241,86 @@
       if (version === sourceGeneration) controls();
     }
   }
+  // Keep this shortcut independent of the manual file, range and holiday year.
+  async function quickSync() {
+    if (running || !connection.ready || connection.busy || !(connection.full || connection.lite)) return;
+    const year = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date()));
+    const status = $('calendarQuickStatus'), current = connection;
+    if (!root.confirm('校准时间并核对 ' + year + ' 年农历、节气和中国休班安排？将联网查询，按需补齐缺失历法并替换旧年度表。不会修改待办或日期标注。')) return;
+    const same = () => connection.ready && current.generation === connection.generation &&
+      current.deviceId === connection.deviceId;
+    const completed = [];
+    const report = text => {
+      if (same()) status.textContent = [...completed, text].filter(Boolean).join(' · ');
+    };
+    let owner;
+    const check = () => {
+      if (!same()) throw new Error('设备连接已变化');
+      root.DeviceOperations.assert(owner);
+    };
+    running = true;
+    try {
+      owner = root.DeviceOperations.begin('calendar-sync');
+      report('正在校时');
+      if (!await current.syncClock(owner)) throw new Error('时间未确认，请重试');
+      check();
+      completed.push('时间已确认');
+      report('正在读取设备日历');
+      const inventory = await current.readInventory(owner);
+      check();
+      if (!covers(bundledData, year)) throw new Error('网页没有今年的历法，请手动导入');
+      if (inventory.covers(year) && inventory.differs(year))
+        throw new Error('设备历法与网页不同，已保留，请手动核对');
+      if (!inventory.covers(year)) {
+        if (current.lite && (!current.saveLite || inventory.hasOverride))
+          throw new Error('请手动核对 Lite 历法覆盖范围，原表已保留');
+        report('正在补齐今年的农历节气');
+        const data = selectYears(bundledData, year, year);
+        if (current.lite) await current.saveLite(data, owner);
+        else {
+          await root.ConsoleUI.ensureLazyWorkspaceBundle();
+          check();
+          await root.ExternalResourceInstaller.saveCalendar(data, bundledData, owner, {
+            confirmAdjacentYears: () => false,
+            onBackup(bytes, info) {
+              check();
+              backup = { bytes, revision: info.revision, deviceId: current.deviceId };
+              controls();
+            }
+          });
+        }
+        check();
+        completed.push('农历节气已补齐');
+      } else completed.push('农历节气已核对');
+      if (inventory.holidayYear > year) {
+        report('已保留 ' + inventory.holidayYear + ' 年休班安排');
+        return;
+      }
+      report('正在获取 ' + year + ' 年休班安排');
+      const result = await root.ChinaHolidays.fetchYear(year);
+      check();
+      const table = root.ChinaHolidays.validateTable(result.table);
+      if (table.year !== year) throw new Error('年度数据不匹配，请手动核对');
+      if (!inventory.matchesHoliday(table)) {
+        if (result.warnings?.length && !root.confirm(result.warnings.join(' ') + ' 仍要写入今年的休班安排吗？')) {
+          report('未更改休班安排');
+          return;
+        }
+        report('正在同步休班安排');
+        const saved = await current.saveAnnual(table, owner);
+        check();
+        if (saved !== true && typeof saved?.changed !== 'boolean') throw new Error('年度表写入未确认');
+      }
+      report(year + ' 年休班安排已核对');
+    } catch (error) {
+      report('未全部完成：' + error.message);
+    } finally {
+      if (owner) root.DeviceOperations.end(owner);
+      running = false;
+      controls();
+    }
+  }
+
   async function synchronize() {
     const selection = selectionYears();
     if (!selection || $('syncCalendarData')?.disabled) return;
@@ -269,6 +357,7 @@
 
   for (const field of yearFields()) field?.addEventListener('input', controls);
   $('calendarDataFile')?.addEventListener('change', loadSource);
+  $('calendarQuickSync')?.addEventListener('click', quickSync);
   $('syncCalendarData')?.addEventListener('click', synchronize);
   $('calendarDataBackup')?.addEventListener('click', () => {
     if (!backup) return;

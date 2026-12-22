@@ -172,6 +172,23 @@
       controls();
     }
   }
+  async function saveAnnual(table, owner, progress) {
+    const current = connection;
+    await root.ConsoleUI?.ensureLazyWorkspaceBundle();
+    if (current.generation !== connection.generation || current.deviceId !== connection.deviceId || !connection.ready)
+      throw new Error('连接已变化，请重新连接并同步');
+    if (owner) root.DeviceOperations.assert(owner);
+    if (!root.ExternalResourceInstaller?.saveHolidays) throw new Error('年度表同步模块未加载，请刷新网页后重试');
+    return root.ExternalResourceInstaller.saveHolidays(table, owner, {
+      progress,
+      onBackup(bytes, metadata = {}) {
+        if (current.generation !== connection.generation || current.deviceId !== connection.deviceId) throw new Error('连接已变化');
+        backup = { bytes: bytes.slice(), deviceId: current.deviceId,
+          year: metadata.year, revision: metadata.revision, createdAt: new Date().toISOString() };
+        controls();
+      },
+    });
+  }
   async function synchronize() {
     if (syncing || fetching || connection.busy || !connection.ready || !supported() ||
         !selected || selected.table.year !== Number($('chinaHolidayYear')?.value)) return false;
@@ -190,15 +207,7 @@
         if (result !== true && (!result || typeof result.changed !== 'boolean'))
           throw new Error('设备同步结果尚未确认');
       } else {
-        await root.ConsoleUI?.ensureLazyWorkspaceBundle(); check();
-        if (!root.ExternalResourceInstaller?.saveHolidays) throw new Error('年度表同步模块未加载，请刷新网页后重试');
-        result = await root.ExternalResourceInstaller.saveHolidays(table, null, {
-          progress: text => { check(); message(text, false, '同步中…', 'device'); },
-          onBackup: (bytes, metadata = {}) => {
-            check(); backup = { bytes: bytes.slice(), deviceId: current.deviceId,
-              year: metadata.year, revision: metadata.revision, createdAt: new Date().toISOString() }; controls();
-          },
-        });
+        result = await saveAnnual(table, null, text => { check(); message(text, false, '同步中…', 'device'); });
         if (!result || typeof result.changed !== 'boolean' || result.year !== table.year)
           throw new Error('设备同步结果尚未确认');
       }
@@ -300,7 +309,7 @@
     $('chinaHolidayAuto')?.addEventListener('change', () => updateConnection(connection));
     controls();
   }
-  root.ChinaHolidayUI = { updateConnection, fetchTable, synchronize, fetchAndSynchronize, exportTable, invalidateDeviceTable };
+  root.ChinaHolidayUI = { saveAnnual, updateConnection, fetchTable, synchronize, fetchAndSynchronize, exportTable, invalidateDeviceTable };
   if (root.document?.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', init);
   else init();
 })(globalThis);

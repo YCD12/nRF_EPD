@@ -798,6 +798,7 @@
       const control = byId(id);
       if (control) control.value = value;
     }
+    global.rememberImageAdjustments?.();
     setText('ditherStrengthValue', '1.0');
     setText('ditherContrastValue', '1.2');
     const canvas = byId('canvas');

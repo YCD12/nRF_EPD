@@ -310,3 +310,50 @@ test('disconnect cancels a waiting preflight immediately and restores the sessio
   await f.settle();f.client.disconnect();await assert.rejects(job);
   assert.equal(f.client.timeout,5000);assert.equal(f.packets.length,1);
 });
+
+for (const scenario of ['same','missing','custom','disconnect','newer','override','cancel','full','offline']) {
+  test('current-year shortcut respects existing calendar and connection: '+scenario, async () => {
+    const elements = new Map(), writes = [];
+    function element(id) {
+      if (!elements.has(id)) elements.set(id, { addEventListener(name, fn) { this[name] = fn; } });
+      return elements.get(id);
+    }
+    const owner = {};
+    let active = null;
+    const check = token => { assert.equal(token,owner); assert.equal(active,owner); };
+    const context = {
+      Intl: { DateTimeFormat: class { format(){ return '2026'; } } },
+      document: {getElementById:element}, confirm:()=>scenario!=='cancel',
+      DeviceOperations: {begin(){active=owner;return owner;},assert:check,end(token){check(token);active=null;}},
+      ChinaHolidays: {
+        validateTable: value => value,
+        async fetchYear(){
+          if (scenario==='offline') throw Error('offline');
+          if (scenario==='disconnect') context.CalendarSync.updateConnection({generation:2,ready:false});
+          return {table};
+        },
+      },
+      ConsoleUI:{ensureLazyWorkspaceBundle:async()=>{}},
+      ExternalResourceInstaller: {async saveCalendar(data,available,token){
+        check(token); assert.equal(data.year_min,2026); writes.push('calendar'); return {changed:true};
+      }},
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve('../html/js/calendar_sync.js'),'utf8'),context);
+    context.CalendarSync.updateConnection({
+      generation:1,connected:true,ready:true,deviceId:'a',lite:scenario!=='full',full:scenario==='full',
+      syncClock:async token=>{check(token);writes.push('clock');return true;},
+      readInventory:async token=>{check(token);return {
+        covers:()=>!['missing','override','full'].includes(scenario), differs:()=>scenario==='custom',
+        hasOverride:scenario==='override', holidayYear:scenario==='newer'?2027:2026,
+        matchesHoliday:()=>scenario==='same',
+      };},
+      saveLite:async(data,token)=>{check(token);writes.push('calendar');return {changed:true};},
+      saveAnnual:async(value,token)=>{check(token);writes.push('annual');return true;},
+    });
+    await element('calendarQuickSync').click();
+    assert.deepEqual(writes,scenario==='cancel'?[]:['missing','full'].includes(scenario)?
+      ['clock','calendar','annual']:['clock']);
+    assert.equal(active,null);
+    if(scenario==='offline') assert.match(element('calendarQuickStatus').textContent,/时间已确认.*offline/);
+  });
+}

@@ -35,7 +35,25 @@ async function check(browser, width) {
     await click('#guideOpen');
     await click('[data-topic=' + topic + ']');
   };
+  await page.goto('http://localhost/index.html#todoWorkspace');
+  await page.locator('#todoCalendarText').fill('明天上午核对日历');
+  await click('#todoTomorrow');
+  await click('#todoCalendarSubmit');
+  await click('#todoPreviewStart');
+  assert.equal(await page.locator('#todoCalendarList [data-phase=active]').count(), 1);
+  await click('#todoPreviewEnd');
+  assert.equal(await page.locator('#todoCalendarList [data-phase=expired]').count(), 1);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole('button', {name: '删除 明天上午核对日历'}).click();
+  await click('#todoUndoRemove');
+  assert.equal(await page.locator('#todoCalendarList .todo-calendar-row').count(), 1);
+  await page.evaluate(() => {
+    document.querySelector('#ditherContrast').value = '1.7';
+    document.querySelector('#ditherContrast').dispatchEvent(new Event('change'));
+  });
   await page.goto('http://localhost/index.html');
+  await page.reload();
+  assert.equal(await page.inputValue('#ditherContrast'), '1.7');
   await page.evaluate(() => {
     window.ConsoleUI.updateConnection({ connected: true, idleSeconds: 1 });
   });

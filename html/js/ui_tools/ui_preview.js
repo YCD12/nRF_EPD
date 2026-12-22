@@ -481,6 +481,7 @@
                     if (!str)
                         break;
                 }
+                if (str) runtime.onTodoClipped?.(item);
                 if (columns === 2 && index + 2 < chosen.items.length)
                     rect(left, y + height - 1, columnWidth, 1, ink);
             });
@@ -526,7 +527,7 @@
         image.data[at + 3] = 255;
     } ctx.putImageData(image, 0, 0); return pixels; }
     function drawLiteTodo(canvas, font, items, limit, bitmaps, width = 400, height = 300, large = false, calendarFont = null,
-                          uploadedGlyphs = null, title = 'TODO', monochrome = false) {
+                          uploadedGlyphs = null, title = 'TODO', monochrome = false, onTodoClipped = null) {
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('浏览器无法绘制 Lite 预览');
         canvas.width = width;
@@ -645,6 +646,7 @@
                 if (expired && used) ctx.fillRect(22, baseline - strikeOffset, used, 1);
                 start = fitted;
             }
+            if (start < codes.length) onTodoClipped?.(item);
         });
     }
 

@@ -555,6 +555,18 @@
       this.updateEditor();
       if (persist) this.persist();
     },
+    shiftDay(days) {
+      try {
+        const start = this.parseTime(this.value('todoCalendarStart'));
+        const end = this.parseTime(this.value('todoCalendarEnd'));
+        const shift = (Math.floor(this.localNow() / 86400) + days - Math.floor(start / 86400)) * 86400;
+        const next = [start + shift, end + shift].map(value => this.formatTime(value));
+        next.forEach(value => this.parseTime(value));
+        this.element('todoCalendarStart').value = next[0];
+        this.element('todoCalendarEnd').value = next[1];
+        this.editorChanged();
+      } catch (_) { this.report('请先填写有效的触发和截止时间。', true); }
+    },
     setNextHour() {
       const now = this.localNow();
       this.element('todoCalendarStart').value = this.formatTime(now);
@@ -564,6 +576,8 @@
     editorChanged() {
       ++this._revision;
       this.updateEditor(); this.persist();
+      const undo = this.element('todoUndoRemove');
+      if (undo) undo.hidden = true;
     },
     addOrUpdate() {
       try {
@@ -598,6 +612,20 @@
         return true;
       } catch (error) { this.report(error.message, true); return false; }
     },
+    copyItem(item) {
+      if (this.items.length >= this.recordLimit()) return this.report('清单已满，请先整理清单。', true);
+      if (this.hasPendingEditor()) return this.report('请先提交或取消当前编辑。', true);
+      this.resetEditor(false);
+      this.element('todoCalendarText').value = item.text;
+      this.element('todoCalendarResident').checked = item.resident;
+      if (!item.resident) {
+        this.element('todoCalendarStart').value = this.formatTime(item.start);
+        this.element('todoCalendarEnd').value = this.formatTime(item.end);
+      }
+      this.editorChanged();
+      this.render();
+      this.element('todoCalendarText').focus?.();
+    },
     edit(id) {
       const item = this.items.find(entry => entry.id === id); if (!item) return;
       if (this._editingId === id) { this.element('todoCalendarText')?.focus(); return; }
@@ -613,7 +641,27 @@
       }
       this.updateEditor(); this.persist(); this.render(); this.element('todoCalendarText')?.focus();
     },
+    stageRemoval() {
+      this._removal = { items: this.items.slice(), revision: this._revision + 1 };
+    },
+    undoRemoval() {
+      if (this._removal?.revision !== this._revision) return;
+      this.items = this._removal.items;
+      this._removal = null;
+      this.changed();
+      this.report('已恢复到本地清单，保存到设备后生效。');
+    },
+    selectExpired() {
+      this._filter = 'all';
+      const filter = this.element('todoCalendarFilter');
+      if (filter) filter.value = 'all';
+      this._batchMode = true;
+      const now = this.localNow();
+      this._selected = new Set(this.items.filter(i => !i.resident && i.end <= now).map(i => i.id));
+      this.render();
+    },
     remove(id) {
+      this.stageRemoval();
       this.items = this.items.filter(item => item.id !== id);
       this._selected.delete(id);
       if (this._editingId === id) this.resetEditor(false);
@@ -658,6 +706,10 @@
       this.render();
     },
     updateBatchControls() {
+      const undo = this.element('todoUndoRemove');
+      if (undo) undo.hidden = this._removal?.revision !== this._revision;
+      const expired = this.element('todoSelectExpired');
+      if (expired) expired.hidden = !this.supportsTiming() || !this.items.some(i => !i.resident && i.end <= this.localNow());
       const toggle = this.element('todoCalendarBatchToggle');
       if (toggle) {
         toggle.textContent = this._batchMode ? '退出批量' : '批量操作';
@@ -699,6 +751,7 @@
       const selected = this.selectedItems();
       if (!selected.length) return;
       if (typeof confirm === 'function' && !confirm(`删除选中的 ${selected.length} 项待办？保存到设备后生效。`)) return;
+      this.stageRemoval();
       this.items = this.items.filter(item => !selected.includes(item));
       if (selected.some(item => item.id === this._editingId)) this.resetEditor(false);
       this.changed();
@@ -844,6 +897,35 @@
       const hint = this.element('todoCalendarLayoutHint');
       if (hint) hint.textContent = `启用后会校时，并使用设备已保存的清单。需要固件 ${this.minimumFirmwareLabel()} 或更新版本。`;
       const activate = this.element('todoCalendarActivate'); if (activate) activate.textContent = full ? '启用全屏待办' : '启用待办+日历';
+    },
+    async saveAndDisplay() {
+      if (!this.requireDevice()) return false;
+      const mode = this.usesInternalStorage() ? 5 : this.previewMode;
+      const revision = this._revision, device = this.deviceId();
+      const draftChanged = () => revision !== this._revision ||
+        mode !== (this.usesInternalStorage() ? 5 : this.previewMode);
+      return this.deviceTask(async owner => {
+        if (!await this.save(owner)) return false;
+        if (!this.ownerCurrent(owner) || device !== this.deviceId()) return false;
+        if (draftChanged()) {
+          this.report('已保存先前的清单，编辑内容或布局已改变，未切换显示。', true);
+          return false;
+        }
+        let accepted;
+        try { accepted = await root.displaySavedTodo(mode, owner); }
+        catch (error) {
+          if (this.ownerCurrent(owner)) this.report('待办已保存，显示未确认：' + error.message, true);
+          return false;
+        }
+        if (!this.ownerCurrent(owner) || device !== this.deviceId()) return false;
+        if (accepted && draftChanged()) {
+          this.report('设备已确认先前的清单和布局，本地还有新修改，请再次保存并显示。');
+          return false;
+        }
+        this.report(accepted ? '待办已保存，设备已确认显示模式和时间。' :
+          '待办已保存，但未确认显示模式或时间。请单独点击启用。', !accepted);
+        return accepted;
+      });
     },
     async activate() {
       if (!this.requireDevice()) return false;
@@ -1026,6 +1108,11 @@
           fingerprint = this.fingerprint(bytes);
           this.report('正在保存待办事项并检查设备字库…');
           const texts = this.items.map(item => item.text);
+          if (internal && !root.deviceSupportsLiteTodoFontUpload?.() && root.liteTodoEstimate) {
+            const estimate = root.liteTodoEstimate(bytes, texts);
+            if (estimate.bytes > estimate.max)
+              throw new Error('待办和字模超出容量 ' + (estimate.bytes - estimate.max) + ' B，请精简文字。');
+          }
           const glyphs = internal && root.deviceSupportsLiteTodoFontUpload?.() ? await this.liteUploadedGlyphs(texts, bytes.length) : null;
           this.assertOwner(owner);
           if (revision !== this._revision) throw new Error('生成字模期间草稿已修改，请再次保存。');
@@ -1156,10 +1243,47 @@
         (typeof root.deviceSupports !== 'function' || root.deviceSupports(3));
       if (profileChanged && redraw) this.render();
       const busy = forceDisabled || !!root.DeviceOperations?.current || !!root.ExternalResourceInstaller?.busy?.();
-      for (const id of ['todoCalendarSave', 'todoCalendarRead', 'todocalendarmodebutton', 'todofullmodebutton', 'todoCalendarActivate']) {
+      for (const id of ['todoSaveDisplay', 'todoCalendarSave', 'todoCalendarRead', 'todocalendarmodebutton', 'todofullmodebutton', 'todoCalendarActivate']) {
         const button = this.element(id); if (button) button.disabled = !ready || busy;
       }
       this.updateUnsavedBadge();
+    },
+    updatePreviewTargets() {
+      const group = this.element('todoPreviewJumps'), select = this.element('todoPreviewTarget');
+      if (!group || !select) return;
+      const targets = this.items.filter(item => !item.resident && !item.completed);
+      group.hidden = !targets.length || !this.supportsTiming();
+      if (group.hidden) return;
+      this.element('todoPreviewLead').disabled = !this.leadMinutes;
+      const signature = JSON.stringify(targets);
+      if (signature === this._previewTargets) return;
+      this._previewTargets = signature;
+      const previous = select.value;
+      select.replaceChildren();
+      for (const item of targets)
+        this.append(select, 'option', item.text + ' · ' + this.displayTime(item.start)).value = String(item.id);
+      select.value = targets.some(item => String(item.id) === previous) ? previous : String(targets[0].id);
+    },
+    jumpPreview(phase) {
+      const item = this.items.find(entry => String(entry.id) === this.value('todoPreviewTarget'));
+      if (!item) return;
+      const time = phase === 'lead' ? item.start - this.leadMinutes * 60 :
+        phase === 'end' ? item.end : item.start;
+      this.element('todoCalendarPreviewTime').value = this.formatTime(Math.max(946684800, time));
+      this.render();
+    },
+    updateStorageEstimate() {
+      const hint = this.element('todoStorageEstimate');
+      if (!hint) return;
+      hint.hidden = !this.usesInternalStorage() || !!root.deviceSupportsLiteTodoFontUpload?.() ||
+        !root.liteTodoEstimate || !this.items.length || !!this.liteOverflowMessage();
+      if (hint.hidden) return;
+      try {
+        const { count, bytes, max } = root.liteTodoEstimate(this.packForDevice(), this.items.map(i => i.text));
+        hint.textContent = '清单含 ' + count + ' 个补充字模 · 预计 ' + bytes + ' / ' + max + ' B' +
+          (bytes > max ? '，超出 ' + (bytes - max) + ' B，请缩短文字或减少不同汉字。' : '');
+        hint.classList?.toggle?.('error', bytes > max);
+      } catch (error) { hint.textContent = error.message; }
     },
     previewNow() {
       const value = this.value('todoCalendarPreviewTime');
@@ -1236,6 +1360,8 @@
       const internal = this.usesInternalStorage();
       const count = this.element('todoCalendarCount'); if (count) count.textContent = `${this.items.length} / ${this.recordLimit()}`;
       const now = this.previewNow(), active = this.activeItems(now), shown = active.slice(0, this.limit), visible = new Set(shown.map(item => item.id));
+      this.updateStorageEstimate();
+      this.updatePreviewTargets();
       this.previewGeometry(shown.length);
       this.renderHeader(now);
       const list = this.element('todoCalendarList');
@@ -1267,7 +1393,7 @@
           state.dataset.phase = this.phase(item, now);
           const actions = this.append(row, 'div', '', 'todo-calendar-actions');
           for (const [label, action, danger] of [[item.completed ? '恢复' : '完成', () => this.toggleComplete(item.id), false],
-            ['编辑', () => this.edit(item.id), false], ['删除', () => this.remove(item.id), true]]) {
+            ['编辑', () => this.edit(item.id), false], ['复制', () => this.copyItem(item), false], ['删除', () => this.remove(item.id), true]]) {
             const button = this.append(actions, 'button', label, danger ? 'danger' : 'secondary');
             button.type = 'button'; button.setAttribute('aria-label', `${label} ${item.text}`); button.onclick = action;
           }
@@ -1308,6 +1434,9 @@
       const internal = this.usesInternalStorage();
       if (!canvas?.getContext || !root.EPDUIRenderer || (!internal && !root.ExternalResourceEditor)) return;
       const token=this._resourcePreviewToken=(this._resourcePreviewToken||0)+1;
+      const clipped = new Set(), onTodoClipped = item => clipped.add(item.text);
+      const warning = this.element('todoClipped');
+      if (warning) warning.hidden = true;
       try {
         const counts = this.supportsTodoCounts() ? this.listCounts() : null;
         if (internal) {
@@ -1320,7 +1449,7 @@
           const glyphs = uploaded ? null : litePersonalGlyphs(litePersonalCodepoints(items.map(item => item.text)));
           root.EPDUIRenderer.drawLiteTodo(canvas, font, items, this.limit, glyphs, ...this.litePreviewSize(),
             fontMode !== 'small', fontMode === 'calendar' ? calendarFont : null, uploaded,
-            counts ? `TODO ${counts.remaining}/${counts.total}` : undefined, this._monochromePreview);
+            counts ? `TODO ${counts.remaining}/${counts.total}` : undefined, this._monochromePreview, onTodoClipped);
         } else {
           let model = root.ExternalResourceEditor.previewModel();
           if (!model) {
@@ -1333,11 +1462,15 @@
           const fonts=(await root.EPDWebFonts.extendFonts(model.fonts,requests,{fontFamily:this.fontFamily||undefined})).fonts;
           if (token!==this._resourcePreviewToken) return;
           root.EPDUIRenderer.draw(canvas,ui,model.calendar,fonts,
-            {...root.ExternalResourceEditor.previewRuntime(this.previewMode),timestamp:now,todoCounts:!!counts},this,root.CalendarAnnotations?.annotations||[]);
+            {...root.ExternalResourceEditor.previewRuntime(this.previewMode),timestamp:now,todoCounts:!!counts,onTodoClipped},this,root.CalendarAnnotations?.annotations||[]);
           this._previewLayout = ui;
         }
         canvas.setAttribute?.('aria-label', counts ? `待办屏幕预览，剩余 ${counts.remaining} 项，总计 ${counts.total} 项` :
           '按当前显示资源绘制的设备预览');
+        if (warning && clipped.size) {
+          warning.textContent = '当前预览中有文字显示不全，请缩短内容或调整布局：' + [...clipped].join('、');
+          warning.hidden = false;
+        }
         canvas.hidden=false;
         const fallback = this.element('todoCalendarPreviewScreen'), error = this.element('todoCalendarPreviewError');
         if (fallback) fallback.hidden = true;
@@ -1396,6 +1529,13 @@
         'todoCalendarLeadMinutes', 'todoCalendarRetainMinutes'])
         on(id, 'change', () => this.setOptions());
       on('todoCalendarLayout', 'change', () => this.setPreviewMode());
+      on('todoSaveDisplay', 'click', () => this.saveAndDisplay());
+      on('todoToday', 'click', () => this.shiftDay(0));
+      on('todoTomorrow', 'click', () => this.shiftDay(1));
+      on('todoUndoRemove', 'click', () => this.undoRemoval());
+      on('todoSelectExpired', 'click', () => this.selectExpired());
+      for (const phase of ['Lead', 'Start', 'End'])
+        on('todoPreview' + phase, 'click', () => this.jumpPreview(phase.toLowerCase()));
       on('todoCalendarSave', 'click', () => this.save());
       on('todoCalendarRead', 'click', () => this.loadFromDevice());
       on('todoCalendarActivate', 'click', () => this.activate());

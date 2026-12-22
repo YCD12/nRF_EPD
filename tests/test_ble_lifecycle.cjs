@@ -1331,3 +1331,19 @@ test('manual disconnect remains identifiable when the browser delivers the event
   assert.match(run('disconnectHint'), /主动断开/);
   assert.equal(run('manualDisconnectDevice'), null);
 });
+
+test('saved TODO display reuses a confirmed mode only on the same link and week start', async () => {
+  const { run, context } = setup();
+  const sent = [];
+  context.captureMode = mode => sent.push(mode);
+  run(`appVersion = 0x21;
+    epdCharacteristic = {writeValueWithResponse: async data => {
+      captureMode(data[1]);
+      handleNotify(new DataView(Uint8Array.of(0xaa, data[2], 0, data[1]).buffer));
+    }};
+    syncBeforeDisconnect = async owner => {DeviceOperations.assert(owner);captureMode('sync');return true;};`);
+  for (const mode of [4,4,5]) assert.equal(await run('runDeviceOperation("todo",owner => displaySavedTodo('+mode+',owner))'),true);
+  assert.deepEqual(sent,[4,'sync',5]);
+  run('resetVariables()');
+  assert.equal(run('confirmedDisplayMode'),null);
+});

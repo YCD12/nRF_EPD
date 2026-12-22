@@ -372,7 +372,9 @@ canvas.text-placement-mode { border: 2px dashed var(--primary-color) !important;
 .todo-calendar-state[data-state='visible'] { background: var(--success-bg); color: var(--success-color); }
 .todo-calendar-state[data-state='visible'][data-phase='active'] { background: var(--warning-bg); color: var(--warning-color); }
 .todo-calendar-state[data-state='visible'][data-phase='expired'] { background: var(--surface-soft); color: var(--muted-color); }
-.todo-calendar-actions { display: flex; gap: 6px; grid-column: 1 / -1; justify-content: flex-end; }
+.todo-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; grid-column: 1 / -1; width: 100%; min-width: 0; }
+.todo-shortcuts select { flex: 1 1 120px; min-width: 0; max-width: 100%; }
+.todo-calendar-actions { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; justify-content: flex-end; }
 .todo-calendar-actions button { min-height: 34px; padding: 5px 9px; font-size: 12px; }
 @container (min-width: 440px) {
     .todo-calendar-list:not(.batch-mode) .todo-calendar-item-content { grid-row: 1 / span 2; }
@@ -1117,7 +1119,7 @@ body.theme-dark .theme-icon-moon { display: none; }
         margin: 0 0 14px;
         padding: 10px 12px;
     }
-    .todo-device-bar .todo-calendar-device-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .todo-device-bar .todo-calendar-device-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
     .todo-device-bar .todo-calendar-device-actions button { min-height: 40px; padding: 6px 8px; font-size: 12px; }
     #todoCalendarStatus { max-height: 2.8em; overflow: auto; }
 }

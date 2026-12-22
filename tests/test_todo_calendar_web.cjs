@@ -1734,3 +1734,88 @@ test('temperature uses separate numeric and unit nodes and fits the fraction hea
   assert.equal(screen.style['--todo-temperature-number-size'], '11px');
   assert.equal(screen.style['--todo-temperature-unit-size'], '8px');
 });
+
+test('save and display uses one owner and never activates a failed or outdated save', async () => {
+  for (const scenario of ['success', 'changed', 'failure', 'disconnect']) {
+    const { api, context, owner } = fixture();
+    const displayed = [];
+    api.items = [item(1)];
+    api.previewMode = 4;
+    context.ExternalResourceInstaller.saveTodo = async (_, task) => {
+      assert.equal(task, owner);
+      if (scenario === 'changed') api.changed();
+      if (scenario === 'disconnect') context.DeviceOperations.current = null;
+      return scenario !== 'failure';
+    };
+    context.displaySavedTodo = async (mode, task) => {
+      context.DeviceOperations.assert(task);
+      displayed.push(mode); return true;
+    };
+    assert.equal(await api.saveAndDisplay(), scenario === 'success', scenario);
+    assert.deepEqual(displayed, scenario === 'success' ? [4] : []);
+    assert.equal(context.DeviceOperations.current, null);
+  }
+});
+
+test('changes during display acknowledgement keep the new draft pending', async () => {
+  const { api, context, logs } = fixture();
+  api.items = [item(1)];
+  context.displaySavedTodo = async () => {
+    api.items.push(item(2));
+    api.changed();
+    return true;
+  };
+  assert.equal(await api.saveAndDisplay(), false);
+  assert.match(logs.at(-1), /本地还有新修改/);
+  assert.equal(api.hasUnsavedChanges(), true);
+});
+
+test('timed preview shortcuts leave wall time, device data and drafts alone', () => {
+  const { api, element, calls } = fixture({dom:true, timing:{ leadMinutes:10, retainMinutes:5 }});
+  api.items = [item(1)];
+  api.render();
+  const before = api.packForDevice();
+  for (const [button, phase] of [['Lead','upcoming'],['Start','active'],['End','expired']]) {
+    element('todoPreview'+button).dispatch('click');
+    assert.equal(api.phase(api.items[0],api.previewNow()),phase);
+  }
+  assert.deepEqual(api.packForDevice(), before);
+  assert.deepEqual(calls, []);
+});
+
+test('copy and tomorrow preserve duration across midnight, expired selection uses real time, undo restores order', () => {
+  const { api, element } = fixture({ dom:true });
+  api.localNow = () => start + 86400;
+  api.items = [item(1),item(2,{resident:true,start:0,end:0})];
+  api.copyItem(api.items[0]);
+  assert.equal(element('todoCalendarText').value, api.items[0].text);
+  api.shiftDay(1);
+  assert.equal(api.parseTime(element('todoCalendarStart').value), start+172800);
+  assert.equal(api.parseTime(element('todoCalendarEnd').value), start+172800+3600);
+  api.resetEditor();
+  api.selectExpired();
+  assert.deepEqual([...api._selected],[1]);
+  api.batchRemove();
+  assert.deepEqual(plain(api.items.map(i=>i.id)), [2]);
+  api.undoRemoval();
+  assert.deepEqual(plain(api.items.map(i=>i.id)), [1,2]);
+});
+
+test('Lite save and display rejects excess storage before writing, and forces full-screen layout', async () => {
+  const { api, context, owner } = fixture();
+  const actions = [];
+  api.items = [item(1)];
+  api.previewMode = 4;
+  context.deviceUsesLitePersonal = () => true;
+  context.deviceSupportsLiteTimedTodo = () => true;
+  context.litePersonalSave = async (record, bytes, texts, token) => {
+    assert.equal(token,owner); actions.push('saved'); return true;
+  };
+  context.displaySavedTodo = async mode => { actions.push(mode);return true; };
+  context.liteTodoEstimate = () => ({bytes:1549,max:1548});
+  assert.equal(await api.saveAndDisplay(),false);
+  assert.deepEqual(actions,[]);
+  context.liteTodoEstimate = () => ({bytes:1548,max:1548});
+  assert.equal(await api.saveAndDisplay(),true);
+  assert.deepEqual(actions,['saved',5]);
+});

@@ -933,3 +933,11 @@ test('late broadcast readback cannot overwrite a new connection', async () => {
   assert.equal(f.element('liteBroadcastInterval').disabled, true);
   assert.equal(f.run('notices.length'), 0);
 });
+
+test('Lite TODO estimates match the encoded payload with duplicate glyphs', () => {
+  const f = fixture();
+  const size = f.run('liteTodoEstimate(new Uint8Array(16), ["月月新A","新"])');
+  assert.equal(size.bytes,58);
+  assert.equal(size.count,2);
+  assert.equal(size.max,1548);
+});

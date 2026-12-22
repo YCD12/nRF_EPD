@@ -516,3 +516,24 @@ for (const [mode, hint] of [['sixColor', '六色'], ['fourColor', '四色']]) {
     assert.ok(messages.includes(`当前固件不支持发送${hint}图片；可下载预览或导出数组。`));
   });
 }
+
+test('image preferences validate ranges and never override the connected color mode', () => {
+  const f = fixture();
+  f.sandbox.window.localStorage = f.sandbox.localStorage;
+  f.nodes.get('ditherAlg').options = [{value:'atkinson'},{value:'none'}];
+  f.input('ditherAlg','atkinson');
+  f.input('ditherStrength',2.3);
+  f.input('ditherContrast',1.6,'change');
+  f.input('ditherMode','threeColor');
+  f.input('ditherAlg','none');
+  f.input('ditherContrast',1);
+  f.run('loadImageAdjustments()');
+  assert.equal(f.nodes.get('ditherAlg').value,'atkinson');
+  assert.equal(Number(f.nodes.get('ditherContrast').value),1.6);
+  assert.equal(f.nodes.get('ditherMode').value,'threeColor');
+  for (const bad of ['{', '{"algorithm":"none","contrast":1,"strength":7}']) {
+    f.storage.set('epd.imageAdjustments.v1',bad);
+    f.run('loadImageAdjustments()');
+    assert.equal(f.nodes.get('ditherAlg').value,'atkinson');
+  }
+});

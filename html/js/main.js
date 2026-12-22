@@ -172,7 +172,7 @@ let initWaiter = null;
 let initToken = 0;
 let modeWaiter = null;
 let timeWaiter = null;
-let modeTimeConfirmed = false;
+let modeTimeConfirmed = false, confirmedDisplayMode = null;
 let modeToken = 0;
 let displayWaiter = null;
 let displayToken = 0;
@@ -652,6 +652,11 @@ function litePersonalGlyphs(codes, useWqy9 = true) {
     glyphs.set(code, bitmap);
   }
   return glyphs;
+}
+
+function liteTodoEstimate(data, texts) {
+  const count = litePersonalCodepoints(texts).length;
+  return { count, bytes: 2 + data.length + 20 * count, max: 1548 };
 }
 
 function litePersonalPack(record, data, texts, capacity, uploadedGlyphs = null) {
@@ -1293,6 +1298,7 @@ function resetVariables() {
   if (timeWaiter) timeWaiter.resolve(false);
   timeWaiter = null;
   modeTimeConfirmed = false;
+  confirmedDisplayMode = null;
   if (displayWaiter) displayWaiter.resolve(false);
   displayWaiter = null;
   if (window.CalendarAnnotations) {
@@ -1450,6 +1456,9 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
     const entersPictureMode =
       cmd === EpdCmd.CLEAR || cmd === EpdCmd.REFRESH ||
       cmd === EpdCmd.WRITE_BLOCK;
+    if (rawPacket || entersPictureMode || modeReply || cmd === EpdCmd.SET_CONFIG ||
+        cmd === EpdCmd.SET_PINS || cmd === EpdCmd.CFG_ERASE || cmd === EpdCmd.INIT)
+      confirmedDisplayMode = null;
     if (appVersion < NEW_WEB_MIN_FIRMWARE_VERSION && lastDeviceConfig && (
         rawPacket || cmd === EpdCmd.SET_CONFIG || cmd === EpdCmd.SET_PINS || cmd === EpdCmd.CFG_ERASE ||
         (entersPictureMode && cachedMode !== 0) ||
@@ -1462,7 +1471,10 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
       await boundedGattWrite(characteristic, Uint8Array.from(payload), withResponse);
       if (waiter && !await withTimeout(waiter.promise, 30000, "屏幕初始化确认超时")) return false;
       if (modeReply && !await withTimeout(modeReply.promise, 45000, "模式应用确认超时")) return false;
-      if (modeReply && generation === connectionGeneration) modeTimeConfirmed = true;
+      if (modeReply && generation === connectionGeneration) {
+        modeTimeConfirmed = true;
+        confirmedDisplayMode = modeReply.mode;
+      }
       if (displayReply && !await withTimeout(displayReply.promise, cmd === EpdCmd.SET_LED ? 5000 : 90000,
           cmd === EpdCmd.SET_LED ? '指示灯确认超时' : '屏幕刷新确认超时')) return false;
     } catch (e) {
@@ -1711,6 +1723,14 @@ function displayModeName(mode) {
   if (mode === 4) return '待办+日历';
   if (mode === 5) return '全屏待办';
   return '时钟+日历';
+}
+
+async function displaySavedTodo(mode, owner) {
+  if (confirmedDisplayMode === mode && lastWeekStartSent === getWeekStart())
+    return syncBeforeDisconnect(owner);
+  const accepted = await sendModeOperation(mode, displayModeName(mode), owner);
+  window.FirstUseGuide?.modeResult(mode, accepted);
+  return accepted;
 }
 
 async function syncTime(mode) {
@@ -2285,6 +2305,17 @@ function updateButtonStatus(forceDisabled = false) {
     busy: !!(forceDisabled || DeviceOperations.current), generation: connectionGeneration, deviceId: bleDevice?.id || '',
     lite: !!(deviceCapabilities & (1 << 9)),
     liteCapacity: liteCalendarCapacity,
+    syncClock: owner => syncBeforeDisconnect(owner),
+    readInventory: async owner => {
+      if (!(deviceCapabilities & (1 << 9))) return readCalendarInventory(owner);
+      const holiday = await loadHolidayStatus(owner);
+      DeviceOperations.assert(owner);
+      const calendar = liteCalendarSyncSupported ? await litePersonalState(LITE_CALENDAR_RECORD, owner) : null;
+      DeviceOperations.assert(owner);
+      return readCalendarInventory(owner, holiday, calendar);
+    },
+    saveAnnual: (table, owner) => deviceCapabilities & (1 << 9)
+      ? uploadHolidayTableValue(table, owner) : window.ChinaHolidayUI.saveAnnual(table, owner),
     full: EpdFirmwarePolicy.isNewFirmware(appVersion) && deviceSupports(5),
     saveLite: liteCalendarSyncSupported ? uploadLiteCalendar : null });
   window.ChinaHolidayUI?.updateConnection({
@@ -3954,6 +3985,28 @@ function clearCanvas() {
   return false;
 }
 
+const IMAGE_PREFERENCES_KEY = 'epd.imageAdjustments.v1';
+
+function rememberImageAdjustments() {
+  try {
+    const { algorithm, contrast, strength } = imageAdjustmentSettings();
+    window.localStorage?.setItem(IMAGE_PREFERENCES_KEY, JSON.stringify({ algorithm, contrast, strength }));
+  } catch (_) { /* Editing still works when storage is unavailable. */ }
+}
+
+function loadImageAdjustments() {
+  try {
+    const saved = JSON.parse(window.localStorage?.getItem(IMAGE_PREFERENCES_KEY) || 'null');
+    if (!saved) return;
+    const options = document.getElementById('ditherAlg').options;
+    if (![...options].some(option => option.value === saved.algorithm) ||
+        !Number.isFinite(saved.strength) || saved.strength < 0 || saved.strength > 5 ||
+        !Number.isFinite(saved.contrast) || saved.contrast < 0.5 || saved.contrast > 2) return;
+    // The driver owns the color mode. Never restore it from another screen.
+    restoreImageAdjustments({ algorithm: saved.algorithm, strength: saved.strength, contrast: saved.contrast });
+  } catch (_) { /* Ignore damaged preferences. */ }
+}
+
 function imageAdjustmentSettings() {
   const number = (id, min, max, fallback) => {
     const value = Number(document.getElementById(id)?.value);
@@ -3982,7 +4035,7 @@ function syncImageAdjustmentControls() {
   const hint = document.getElementById('imageAdjustmentHint');
   if (hint) hint.textContent = settings.mode === 'sixColor'
     ? '六色模式支持预览和数组导出，当前固件不能发送。'
-    : '调整从原图重新计算，文字、画笔和课表保留。';
+    : '从原图重新计算，保留文字、画笔和课表。此浏览器会记住算法、强度和对比度。';
 }
 
 function renderImageAdjustments(original, settings, frame = null) {
@@ -4056,7 +4109,10 @@ function applyDither(finishCrop = false) {
 }
 
 function initEventHandlers() {
+  loadImageAdjustments();
   syncImageAdjustmentControls();
+  for (const id of ['ditherAlg', 'ditherStrength', 'ditherContrast'])
+    document.getElementById(id).addEventListener('change', rememberImageAdjustments);
   for (const id of ['ditherStrength', 'ditherContrast']) {
     const input = document.getElementById(id);
     input.addEventListener('input', () => {
