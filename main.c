@@ -262,22 +262,25 @@ static void clock_update_locked(void) {
     m_uptime_subsecond_ticks %= CLOCK_TICKS_PER_SECOND;
 }
 
-uint32_t timestamp(void) {
+/* Share the critical section and RTC update across both time bases under LTO. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static uint32_t clock_read_seconds(const volatile uint32_t *counter) {
     uint32_t value;
     CRITICAL_REGION_ENTER();
     clock_update_locked();
-    value = m_timestamp;
+    value = *counter;
     CRITICAL_REGION_EXIT();
     return value;
 }
 
+uint32_t timestamp(void) {
+    return clock_read_seconds(&m_timestamp);
+}
+
 uint32_t app_uptime_seconds(void) {
-    uint32_t value;
-    CRITICAL_REGION_ENTER();
-    clock_update_locked();
-    value = m_uptime_seconds;
-    CRITICAL_REGION_EXIT();
-    return value;
+    return clock_read_seconds(&m_uptime_seconds);
 }
 
 /* Reset only wall-clock phase. Keep RTC and monotonic uptime running through
@@ -1064,8 +1067,9 @@ static void clock_set_period(uint32_t ticks)
     static uint32_t period = CLOCK_TIMER_INTERVAL;
     if (period == ticks) return;
     CRITICAL_REGION_ENTER();
-    APP_ERROR_CHECK(app_timer_stop(m_clock_timer_id));
-    APP_ERROR_CHECK(app_timer_start(m_clock_timer_id, ticks, NULL));
+    uint32_t err = app_timer_stop(m_clock_timer_id);
+    if (err == NRF_SUCCESS) err = app_timer_start(m_clock_timer_id, ticks, NULL);
+    APP_ERROR_CHECK(err);
     period = ticks;
     CRITICAL_REGION_EXIT();
 }
@@ -1092,7 +1096,8 @@ static void advertising_process(void)
         m_boot_discovery = false;
     /* A restored date has no time of day. It must never open a midnight slot. */
     uint32_t now = timestamp();
-    bool open = m_boot_discovery || policy < ADV_OFF ||
+    bool discovering = m_boot_discovery;
+    bool open = discovering || policy < ADV_OFF ||
                 (valid && adv_policy_open(policy, now));
     if (m_advertising.adv_mode_current == BLE_ADV_MODE_FAST) {
         if (!open) {
@@ -1105,8 +1110,11 @@ static void advertising_process(void)
         advertising_start();
     }
 
+    /* The SoftDevice sends advertisements independently. Boot discovery
+     * expires by uptime, so keep its original cadence until it ends. */
     uint32_t ticks = CLOCK_TIMER_INTERVAL;
-    if (!open && m_conn_handle == BLE_CONN_HANDLE_INVALID && ble_epd_calendar_idle(&m_epd)) {
+    if (!discovering && m_conn_handle == BLE_CONN_HANDLE_INVALID &&
+        ble_epd_minute_idle(&m_epd, now)) {
         /* Stay within half the watchdog period. Every advertising edge and
          * midnight rollover falls on a local minute boundary. */
         uint32_t seconds = 60U - now % 60U;

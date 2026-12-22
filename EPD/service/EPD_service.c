@@ -488,11 +488,13 @@ static bool epd_resource_idle(const ble_epd_t *p_epd)
            !epd_config_busy() && calendar_annotations_store_maintenance_ready();
 }
 
-/* Only the standalone calendar can defer maintenance until the next minute.
- * Keep the normal tick while display, power or persistence work is pending. */
-bool ble_epd_calendar_idle(const ble_epd_t *p_epd)
+/* A clock must catch up first, e.g. after disconnecting across a minute.
+ * Pictures poll battery by uptime and TODO has independent deadlines. */
+bool ble_epd_minute_idle(const ble_epd_t *p_epd, uint32_t now)
 {
-    return p_epd->config.display_mode == MODE_CALENDAR &&
+    display_mode_t mode = p_epd->config.display_mode;
+    return (mode == MODE_CALENDAR ||
+            (epd_is_clock_mode(mode) && p_epd->last_refresh_start / 60U == now / 60U)) &&
            !p_epd->disconnect_pending && !p_epd->low_battery_screen_active &&
            !p_epd->battery_poll_pending && !p_epd->battery_blink_pending &&
            !p_epd->display_queue.pending && !p_epd->display_queue.processing &&

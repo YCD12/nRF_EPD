@@ -45,7 +45,6 @@ static unsigned app_timer_start(unsigned id, unsigned ticks, void *ctx) {
 #if !EPD_IS_LITE
 static bool app_time_valid(void) { return valid; }
 #endif
-static bool ble_epd_calendar_idle(const void *epd) { (void)epd; return quiet; }
 enum { BLE_ADV_MODE_IDLE, BLE_ADV_MODE_FAST };
 static struct {
     unsigned adv_handle, adv_mode_current;
@@ -86,7 +85,27 @@ typedef struct {
     } evt;
 } ble_evt_t;
 static bool ble_srv_is_notification_enabled(const uint8_t *data) { return data[0] & 1U; }
-static struct { epd_config_t config; struct { unsigned value_handle, cccd_handle; } char_handles; } m_epd;
+typedef struct {
+    epd_config_t config;
+    struct { unsigned value_handle, cccd_handle; } char_handles;
+    uint32_t last_refresh_start;
+    bool disconnect_pending, low_battery_screen_active, battery_poll_pending, battery_blink_pending;
+    struct { bool pending, processing, scheduled; } display_queue;
+} ble_epd_t;
+static ble_epd_t m_epd;
+static bool retry;
+static bool epd_resource_idle(const ble_epd_t *epd) { return quiet; }
+static bool epd_display_retry_scheduled(void) { return retry; }
+#if EPD_IS_LITE
+#define lite_nvm_busy() false
+#define lite_broadcast_busy() false
+#define lite_time_shutdown_ready(t,u) true
+#else
+#define epd_config_read_pending() false
+#define epd_resources_load_pending() false
+#define resource_protocol_entered() false
+#define resource_transfer_busy() false
+#endif
 static unsigned m_conn_handle = BLE_CONN_HANDLE_INVALID;
 static bool m_wakeup_armed, ready;
 static uint8_t m_wakeup_pin = 0xFFU;
@@ -201,7 +220,8 @@ int main(void)
     m_boot_discovery = true;
     advertising_start();
     baseline = starts;
-    uptime=119; advertising_process(); assert(!stops);
+    quiet=true; m_epd.config.display_mode=MODE_CALENDAR;
+    uptime=119; advertising_process(); assert(!stops && interval==CLOCK_TIMER_INTERVAL);
     uptime=120; advertising_process(); advertising_process(); assert(stops==1 && starts==baseline);
     settings.adv_policy = ADV_DAILY | (480U << 11) | 495U;
     valid=true;
@@ -218,7 +238,25 @@ int main(void)
     quiet=false; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
     quiet=true; valid=true; now=23*3600-8; advertising_process();
     assert(interval==8000 && starts==baseline+2);
-    now+=8; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL && starts==baseline+3);
+    now+=8; advertising_process(); assert(interval==30000 && starts==baseline+3);
+    m_epd.display_queue.pending=true; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
+    m_epd.display_queue.pending=false;
+    m_epd.low_battery_screen_active=true; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
+    m_epd.low_battery_screen_active=false;
+    retry=true; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
+    retry=false;
+    for (unsigned mode=MODE_PICTURE; mode<=MODE_TODO; ++mode) {
+        m_epd.config.display_mode=mode;
+        m_epd.last_refresh_start=now-1;
+        advertising_process();
+        assert(interval==(mode==MODE_CALENDAR ? 30000 : CLOCK_TIMER_INTERVAL));
+        m_epd.last_refresh_start=now;
+        advertising_process();
+        assert(interval==((mode==MODE_CALENDAR || epd_is_clock_mode(mode)) ? 30000 : CLOCK_TIMER_INTERVAL));
+    }
+    m_epd.config.display_mode=MODE_CALENDAR;
+    m_dfu_pending=true; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
+    m_dfu_pending=false;
     settings.adv_policy=ADV_OFF; now=86398; advertising_process();
     assert(stops==4 && interval==2000);
     now=86400; advertising_process(); assert(interval==30000);
@@ -237,7 +275,28 @@ int main(void)
         ++wakes;
     }
     assert(now==86400 && radio_seconds==600 && starts==baseline+4 && stops==5);
-    assert(wakes==2860U+600000U/CLOCK_TIMER_INTERVAL);
+    assert(wakes==2880U);
+    settings.adv_policy=0;
+    for (now=0; now<86400U; now+=interval/1000U) {
+        advertising_process();
+        assert(interval==30000 && starts==baseline+5 && stops==5);
+    }
+#if EPD_FEATURE_CLOCK_MODES
+    /* Simulate returning from a clock draw at every possible second.
+     * With advertising active no scheduled wake may skip the next minute. */
+    m_epd.config.display_mode=MODE_CLOCK_CALENDAR;
+    for (unsigned second=0; second<60; ++second) {
+        now=m_epd.last_refresh_start=86400U+second;
+        do {
+            advertising_process();
+            assert(interval>0 && interval<=30000);
+            now+=interval/1000U;
+        } while (now<86460U);
+        assert(now==86460U);
+        advertising_process();
+        assert(interval==CLOCK_TIMER_INTERVAL);
+    }
+#endif
     printf("PASS: %s boot recovery, invalid clock, overnight, DFU, %u timer wakes/day with 10 min advertising\n",
            EPD_PROFILE_NAME, wakes);
 }
