@@ -412,6 +412,10 @@ static void scheduler_init(void) { APP_SCHED_INIT(SCHED_MAX_EVENT_DATA_SIZE, SCH
  * @details Initializes the timer module. This creates and starts application timers.
  * 初始化定时器模块。创建并启动应用程序定时器。
  */
+#if !EPD_IS_LITE && defined(__GNUC__)
+/* Keep the one-time RTC setup out of Full's large main() under GCC LTO. */
+__attribute__((noinline))
+#endif
 static void timers_init(void) {
     // Initialize timer module.
     // 初始化定时器模块

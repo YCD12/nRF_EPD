@@ -139,45 +139,25 @@ static ret_code_t fm25q04b_write_status(uint8_t cmd, uint8_t status) {
 }
 
 static ret_code_t fm25q04b_clear_block_protection(void) {
-    uint8_t status1 = 0;
-    uint8_t status2 = 0;
-    ret_code_t ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status1);
+    /* Read both registers again after clearing protection, at most once. */
+    for (unsigned attempt = 0; ; ++attempt) {
+        uint8_t status1, status2;
+        ret_code_t ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status1);
+        if (ret != NRF_SUCCESS) return ret;
+        ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_2, &status2);
+        if (ret != NRF_SUCCESS) return ret;
 
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_2, &status2);
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
+        if (!(status1 & FM25Q04B_STATUS1_PROTECT_MASK) &&
+            !(status2 & (FM25Q04B_STATUS2_PROTECT_MASK | FM25Q04B_STATUS2_SRP1_MASK)))
+            return NRF_SUCCESS;
+        if (attempt) return NRF_ERROR_INVALID_STATE;
 
-    if ((status1 & FM25Q04B_STATUS1_PROTECT_MASK) == 0 &&
-        (status2 & (FM25Q04B_STATUS2_PROTECT_MASK | FM25Q04B_STATUS2_SRP1_MASK)) == 0) {
-        return NRF_SUCCESS;
+        NRF_LOG_INFO("FM25Q04B protected status: SR1=0x%02x SR2=0x%02x, clearing", status1, status2);
+        ret = fm25q04b_write_status(FM25Q04B_CMD_WRITE_STATUS_1, 0x00);
+        if (ret != NRF_SUCCESS) return ret;
+        ret = fm25q04b_write_status(FM25Q04B_CMD_WRITE_STATUS_2, 0x00);
+        if (ret != NRF_SUCCESS) return ret;
     }
-
-    NRF_LOG_INFO("FM25Q04B protected status: SR1=0x%02x SR2=0x%02x, clearing", status1, status2);
-    ret = fm25q04b_write_status(FM25Q04B_CMD_WRITE_STATUS_1, 0x00);
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-    ret = fm25q04b_write_status(FM25Q04B_CMD_WRITE_STATUS_2, 0x00);
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-
-    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status1);
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_2, &status2);
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-
-    return ((status1 & FM25Q04B_STATUS1_PROTECT_MASK) ||
-            (status2 & (FM25Q04B_STATUS2_PROTECT_MASK | FM25Q04B_STATUS2_SRP1_MASK))) ?
-        NRF_ERROR_INVALID_STATE : NRF_SUCCESS;
 }
 
 static ret_code_t fm25q04b_page_program(uint32_t address, const uint8_t* data, size_t length) {
@@ -200,23 +180,25 @@ static ret_code_t fm25q04b_page_program(uint32_t address, const uint8_t* data, s
 }
 
 ret_code_t fm25q04b_init(void) {
-    nrfx_spim_config_t spi_config = NRFX_SPIM_DEFAULT_CONFIG;
-    ret_code_t ret;
+    static const nrfx_spim_config_t spi_config = {
+        .ss_pin = FM25Q04B_CS_PIN,
+        .miso_pin = FM25Q04B_MISO_PIN,
+        .sck_pin = FM25Q04B_SCK_PIN,
+        .mosi_pin = FM25Q04B_MOSI_PIN,
+        .ss_active_high = false,
+        .irq_priority = NRFX_SPIM_DEFAULT_CONFIG_IRQ_PRIORITY,
+        .frequency = NRF_SPIM_FREQ_8M,
+        .mode = NRF_SPIM_MODE_0,
+        .bit_order = NRF_SPIM_BIT_ORDER_MSB_FIRST,
+        .orc = 0xFFU,
+        NRFX_SPIM_DEFAULT_EXTENDED_CONFIG
+    };
 
     if (m_fm25q04b_initialized) {
         return NRF_SUCCESS;
     }
 
-    spi_config.ss_pin = FM25Q04B_CS_PIN;
-    spi_config.miso_pin = FM25Q04B_MISO_PIN;
-    spi_config.sck_pin = FM25Q04B_SCK_PIN;
-    spi_config.mosi_pin = FM25Q04B_MOSI_PIN;
-    spi_config.frequency = NRF_SPIM_FREQ_8M;
-    spi_config.mode = NRF_SPIM_MODE_0;
-    spi_config.bit_order = NRF_SPIM_BIT_ORDER_MSB_FIRST;
-    spi_config.orc = 0xFFU;
-
-    ret = nrfx_spim_init(&m_fm25q04b_spi, &spi_config, NULL, NULL);
+    ret_code_t ret = nrfx_spim_init(&m_fm25q04b_spi, &spi_config, NULL, NULL);
     if (ret != NRF_SUCCESS) {
         return ret;
     }
@@ -224,19 +206,11 @@ ret_code_t fm25q04b_init(void) {
     m_fm25q04b_initialized = true;
     m_fm25q04b_sleeping = false;
     ret = fm25q04b_release_powerdown();
+    if (ret == NRF_SUCCESS) ret = fm25q04b_clear_block_protection();
     if (ret != NRF_SUCCESS) {
         nrfx_spim_uninit(&m_fm25q04b_spi);
         m_fm25q04b_initialized = false;
         m_fm25q04b_sleeping = false;
-        return ret;
-    }
-
-    ret = fm25q04b_clear_block_protection();
-    if (ret != NRF_SUCCESS) {
-        nrfx_spim_uninit(&m_fm25q04b_spi);
-        m_fm25q04b_initialized = false;
-        m_fm25q04b_sleeping = false;
-        return ret;
     }
 
     return ret;
@@ -284,37 +258,19 @@ ret_code_t fm25q04b_sleep(void) {
 }
 
 ret_code_t fm25q04b_probe(fm25q04b_jedec_id_t* id) {
-    fm25q04b_jedec_id_t local_id;
-    ret_code_t ret = fm25q04b_read_jedec_id(&local_id);
+    for (unsigned attempt = 0; ; ++attempt) {
+        fm25q04b_jedec_id_t value;
+        ret_code_t ret = fm25q04b_read_jedec_id(&value);
+        if (ret != NRF_SUCCESS) return ret;
+        if (id != NULL) *id = value;
 
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-    if (id != NULL) {
-        *id = local_id;
-    }
-
-    if ((local_id.manufacturer_id == 0x00 && local_id.memory_type == 0x00 && local_id.capacity == 0x00) ||
-        (local_id.manufacturer_id == 0xFF && local_id.memory_type == 0xFF && local_id.capacity == 0xFF)) {
+        /* A floating bus can read all zeroes or all ones. Retry once awake. */
+        if (value.manufacturer_id != value.memory_type || value.memory_type != value.capacity ||
+            (value.capacity != 0 && value.capacity != 0xFF)) return NRF_SUCCESS;
+        if (attempt) return NRF_ERROR_NOT_FOUND;
         ret = fm25q04b_release_powerdown();
-        if (ret != NRF_SUCCESS) {
-            return ret;
-        }
-        ret = fm25q04b_read_jedec_id(&local_id);
-        if (ret != NRF_SUCCESS) {
-            return ret;
-        }
-        if (id != NULL) {
-            *id = local_id;
-        }
+        if (ret != NRF_SUCCESS) return ret;
     }
-
-    if ((local_id.manufacturer_id == 0x00 && local_id.memory_type == 0x00 && local_id.capacity == 0x00) ||
-        (local_id.manufacturer_id == 0xFF && local_id.memory_type == 0xFF && local_id.capacity == 0xFF)) {
-        return NRF_ERROR_NOT_FOUND;
-    }
-
-    return NRF_SUCCESS;
 }
 
 static ret_code_t fm25q04b_release_powerdown(void) {
