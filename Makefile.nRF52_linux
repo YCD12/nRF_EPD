@@ -248,7 +248,7 @@ LIB_FILES += \
 
 # =============================================================================
 # 编译选项
-# 发布构建不预留堆，GUI 使用静态分页缓冲；保留 2 KiB 栈。
+# 发布构建不预留堆，GUI 使用静态分页缓冲；保留 4 KiB 栈。
 # gcc_sbrk.c 仍拒绝超出链接器预留区的分配，避免意外引入动态分配后踩栈。
 # =============================================================================
 # Keep the application and SDK code in one LTO partition so the size
@@ -301,6 +301,11 @@ CFLAGS += -DBLE_LOG_REDIRECT_ALL_NRF_LOG=0
 endif
 
 ifeq ($(USE_RTT),1)
+# Immediate RTT logging only needs a single record plus header. Leave room
+# for the same interrupt-safe stack as release even with the log backend.
+ifeq ($(DEBUG_LAYOUT),1)
+CFLAGS += -DNRF_LOG_BUFSIZE=512
+endif
 ifeq ($(USE_SYSVIEW),1)
 ifeq ($(DEBUG_LAYOUT),1)
 CFLAGS += -DNRF_LOG_ENABLED=1
@@ -364,11 +369,11 @@ LDFLAGS += -Wl,-u,WDT_IRQHandler
 LDFLAGS += -Wl,-u,SPIM0_SPIS0_SPI0_IRQHandler
 LDFLAGS += -Wl,-u,TWIM0_TWIS0_TWI0_SPIM1_SPIS1_SPI1_IRQHandler
 
-# 与 Keil 工程一致：HEAP=0（帧缓冲由静态 s_gfx_buffer 承担），STACK=2048
+# 与 Keil 工程一致：HEAP=0（帧缓冲由静态 s_gfx_buffer 承担），STACK=4096
 CFLAGS += -D__HEAP_SIZE=0
-CFLAGS += -D__STACK_SIZE=2048
+CFLAGS += -D__STACK_SIZE=4096
 ASMFLAGS += -D__HEAP_SIZE=0
-ASMFLAGS += -D__STACK_SIZE=2048
+ASMFLAGS += -D__STACK_SIZE=4096 -DEPD_STACK_WATERMARK=1
 
 LIB_FILES += -lc -lnosys -lm
 
@@ -386,7 +391,7 @@ APPLICATION_OBJECTS := $(foreach src,$(SRC_FILES),$(call get_object_file_name,$(
 APPLICATION_OPTIONS := $(APPLICATION_PREFIX).build-options
 APPLICATION_LINKER_FILES := $(APPLICATION_LINKER_SCRIPT) $(SDK_ROOT)/modules/nrfx/mdk/nrf_common.ld
 APPLICATION_BUILD_FILES := $(APPLICATION_MAKEFILE) $(APPLICATION_LINKER_FILES) $(APPLICATION_OPTIONS)
-APPLICATION_EFFECTIVE_OPTIONS = $(CC)|$(CFLAGS)|$(CXXFLAGS)|$(ASMFLAGS)|$(LDFLAGS)|$(SRC_FILES)|$(INC_FOLDERS)|$(LIB_FILES)|$(PROFILE_GUI_CFLAGS)
+APPLICATION_EFFECTIVE_OPTIONS = $(CC)|$(CFLAGS)|$(CXXFLAGS)|$(ASMFLAGS)|$(LDFLAGS)|$(SRC_FILES)|$(INC_FOLDERS)|$(LIB_FILES)|$(PROFILE_GUI_CFLAGS)|$(PROFILE_MAIN_CFLAGS)|$(PROFILE_GFX_CFLAGS)|$(PROFILE_STORAGE_CFLAGS)
 
 .PHONY: application_options_force
 application_options_force:
@@ -395,6 +400,9 @@ $(APPLICATION_OPTIONS): application_options_force | $(OUTPUT_DIRECTORY)
 	$(NO_ECHO)if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 
 $(APPLICATION_PREFIX)/GUI.c.o: private CFLAGS += $(PROFILE_GUI_CFLAGS)
+$(APPLICATION_PREFIX)/main.c.o: private CFLAGS += $(PROFILE_MAIN_CFLAGS)
+$(addprefix $(APPLICATION_PREFIX)/,Adafruit_GFX.c.o u8g2_font.c.o): private CFLAGS += $(PROFILE_GFX_CFLAGS)
+$(addprefix $(APPLICATION_PREFIX)/,resource_store.c.o font_store.c.o fm25q04b.c.o): private CFLAGS += $(PROFILE_STORAGE_CFLAGS)
 $(APPLICATION_OBJECTS): $(APPLICATION_MAKEFILE) $(APPLICATION_OPTIONS)
 # The SDK's paired .S.o/.s.o.o rule otherwise rebuilds an unused peer each time.
 $(filter %.S.o,$(APPLICATION_OBJECTS)):
@@ -576,12 +584,12 @@ rebuild:
 size: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
 	@$(GNU_INSTALL_ROOT)arm-none-eabi-size $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
 
-# The default `size` output does not show the 2 KiB linker-reserved stack.
+# The default `size` output does not show the 4 KiB linker-reserved stack.
 # Print the real partition headroom so a successful link is not mistaken for
 # having enough RAM at runtime.
 memory: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
 	@$(GNU_INSTALL_ROOT)arm-none-eabi-size -A $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out | \
-	awk 'BEGIN { flash = 57344; ram = 15656; stack = 2048; } \
+	awk 'BEGIN { flash = 57344; ram = 15656; stack = 4096; } \
 	/^\.text[[:space:]]/ { text = $$2; } \
 	/^\.data[[:space:]]/ { data = $$2; } \
 	/^\.fs_data[[:space:]]/ { fs_data = $$2; } \

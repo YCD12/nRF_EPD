@@ -142,6 +142,19 @@ __isr_vector:
     .globl Reset_Handler
     .type Reset_Handler, %function
 Reset_Handler:
+#ifdef EPD_STACK_WATERMARK
+    /* No live application frames yet. Count untouched words from
+     * __StackLimit in a debugger after stressing the BLE/display paths. */
+    ldr r0, =__StackLimit
+    mov r1, sp
+    mov.w r2, #0xa5a5a5a5
+.Lpaint_stack:
+    cmp r0, r1
+    bhs .Lpaint_done
+    str r2, [r0], #4
+    b .Lpaint_stack
+.Lpaint_done:
+#endif
 
 
 /* Loop to copy data from read only memory to RAM.

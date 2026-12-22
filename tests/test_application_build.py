@@ -70,6 +70,9 @@ class ApplicationBuildTests(unittest.TestCase):
                          for address in range(min(memory), max(memory) + 1)))
         self.assertEqual(struct.unpack_from('<I', self.payload)[0], 0x20006000)
         self.assertIn(' / 57344 bytes', self.run_make())
+        memory_map = self.prefix.with_suffix('.map').read_text(encoding='utf-8', errors='replace')
+        self.assertRegex(memory_map, r'0x0*20005000\s+__StackLimit =')
+        self.assertIn('-DEPD_STACK_WATERMARK=1', self.prefix.with_suffix('.build-options').read_text())
 
     def test_rejected_elf_does_not_generate_application_images(self):
         directory = Path(self.directory.name) / 'rejected-elf'
