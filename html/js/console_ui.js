@@ -783,6 +783,120 @@
     setText('imageFileName', file ? file.name : '尚未选择图片');
   }
 
+  // Keep original files separate from the editable canvas. Serialize changes
+  // in IndexedDB so another tab disabling history also stops subsequent saves.
+  let rememberImage = null;
+  function initRecentImages(acceptFile) {
+    const panel = byId('recentImages'), toggle = byId('keepRecentImages');
+    const clear = byId('clearRecentImages'), list = byId('recentImageList');
+    if (!panel?.addEventListener || !list?.replaceChildren) return;
+    const limit = 24 * 1024 * 1024;
+    const status = message => setText('recentImageStatus', message);
+    let database;
+    function open() {
+      if (!database) database = new Promise((resolve, reject) => {
+        const request = global.indexedDB.open('epd.recentImages', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('history');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onversionchange = () => { db.close(); database = null; };
+          resolve(db);
+        };
+      });
+      return database;
+    }
+
+    function render({ enabled, items }, message) {
+      toggle.disabled = false;
+      toggle.checked = enabled;
+      clear.disabled = !items.length;
+      status(message || (enabled && !items.length ? '导入图片后可在这里重新载入。' : ''));
+      list.replaceChildren();
+      for (const { file, thumbnail } of items) {
+        const button = getDocument().createElement('button');
+        button.type = 'button';
+        button.className = 'secondary';
+        const img = getDocument().createElement('img');
+        img.src = thumbnail;
+        img.alt = '';
+        const name = getDocument().createElement('span');
+        name.textContent = file.name;
+        button.title = file.name;
+        button.append(img, name);
+        button.addEventListener('click', () => {
+          if (inCropMode(byId('canvas'))) return notify('请先完成或取消裁剪。');
+          if (global.confirm('重新载入这张原图会替换当前底图，保留现有文字和画笔。继续吗？'))
+            acceptFile(file, 'recent');
+        });
+        list.appendChild(button);
+      }
+    }
+
+    async function update(action, file, image, message) {
+      try {
+        const db = await open();
+        const tx = db.transaction('history', action === 'read' ? 'readonly' : 'readwrite');
+        const store = tx.objectStore('history');
+        const request = store.get('recent');
+        let state;
+        tx.oncomplete = () => render(state, message);
+        tx.onabort = () => {
+          const failure = '最近图片操作失败，请检查浏览器存储空间。';
+          if (action !== 'read') update('read', null, null, failure);
+          else status(failure);
+        };
+        request.onsuccess = () => {
+          state = request.result || { enabled: false, items: [] };
+          if (action === 'read') return;
+          if (action === 'add') {
+            if (!state.enabled) return;
+            if (file.size > limit) {
+              message = '原图大于 24 MiB，未加入最近图片。';
+              return;
+            }
+            const thumb = getDocument().createElement('canvas');
+            const scale = Math.min(1, 200 / image.width, 150 / image.height);
+            thumb.width = Math.max(1, Math.round(image.width * scale));
+            thumb.height = Math.max(1, Math.round(image.height * scale));
+            thumb.getContext('2d').drawImage(image, 0, 0, thumb.width, thumb.height);
+            const thumbnail = thumb.toDataURL('image/png');
+            state.items = state.items.filter(item => item.file.name !== file.name ||
+              item.file.size !== file.size || item.thumbnail !== thumbnail);
+            state.items.unshift({ file, thumbnail });
+            let bytes = 0;
+            state.items = state.items.slice(0, 5).filter(item => {
+              if (bytes + item.file.size > limit) return false;
+              bytes += item.file.size;
+              return true;
+            });
+          } else {
+            if (action !== 'clear') state.enabled = action === 'enable';
+            if (!state.enabled || action === 'clear') state.items = [];
+          }
+          store.put(state, 'recent');
+        };
+      } catch (_) {
+        database = null;
+        toggle.disabled = clear.disabled = true;
+        status('此浏览器无法使用最近图片，仍可正常导入和编辑。');
+      }
+    }
+    panel.addEventListener('toggle', () => { if (panel.open) update('read'); });
+    toggle.addEventListener('change', () => {
+      if (!toggle.checked && !clear.disabled && !global.confirm('关闭并清空最近图片？当前画布不受影响。')) {
+        toggle.checked = true;
+        return;
+      }
+      toggle.disabled = true;
+      update(toggle.checked ? 'enable' : 'disable');
+    });
+    clear.addEventListener('click', () => {
+      if (global.confirm('清空最近图片？当前画布不受影响。')) update('clear');
+    });
+    rememberImage = (file, image) => update('add', file, image);
+  }
+
   function initImageDrop() {
     const zone = byId('imageDropZone');
     const input = byId('imageFile');
@@ -807,6 +921,7 @@
       if (source === 'paste') notify('已从剪贴板粘贴图片。');
       return true;
     };
+    initRecentImages(acceptFile);
     // Ctrl+V on the image workspace loads a screenshot/bitmap from the clipboard.
     const doc = getDocument();
     if (doc && doc.addEventListener) {
@@ -946,6 +1061,7 @@
     setText('ditherContrastValue', '1.2');
     const canvas = byId('canvas');
     if (canvas && inCropMode(canvas)) {
+      global.syncImageAdjustmentControls?.();
       notify('调整参数已恢复默认值，完成裁剪后应用。');
       return;
     }
@@ -1048,7 +1164,7 @@
     updateConnection(connectionState);
   }
 
-  global.ConsoleUI = { init, initTheme, rememberDevice, updateConnection, noteActivity, validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments, ensureLazyWorkspaceBundle };
+  global.ConsoleUI = { init, initTheme, rememberDevice, updateConnection, noteActivity, rememberImage: (file, image) => rememberImage?.(file, image), validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments, ensureLazyWorkspaceBundle };
   const doc = getDocument();
   if (doc) {
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init, { once: true });

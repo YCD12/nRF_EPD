@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261222f">
+	<link rel="stylesheet" href="css/main.css?v=20261222g">
 </head>
 
 <body class="workspace-shell">
@@ -352,6 +352,16 @@
 				<div class="upload-icon" aria-hidden="true">↥</div><div class="upload-copy"><label for="imageFile">选择图片，或拖放到这里</label><p>PNG / JPG / BMP / WebP · 可粘贴图片</p><p id="imageFileName" role="status">尚未选择图片</p></div>
 				<input type="file" id="imageFile" accept=".png,.jpg,.bmp,.webp,.jpeg" onchange="updateImage()" aria-label="选择要编辑的图片">
 			</div>
+			<details id="recentImages" class="help-details recent-images">
+				<summary>最近图片</summary>
+				<div class="recent-controls">
+					<label><input id="keepRecentImages" type="checkbox" disabled> 在此浏览器保留最近导入的原图</label>
+					<button id="clearRecentImages" class="secondary" type="button" disabled>清空记录</button>
+				</div>
+				<p class="field-hint">最多 5 张，共 24 MiB。点选原图会沿用当前画布设置，保留文字和画笔。关闭记录会清空列表。</p>
+				<p class="field-hint" id="recentImageStatus" role="status"></p>
+				<div id="recentImageList" class="recent-image-list"></div>
+			</details>
 			<div class="flex-container options image-layout-options">
 				<div class="flex-group">
 					<label for="canvasSize">屏幕原生尺寸</label>
@@ -389,6 +399,13 @@
 						<option value="2">倒置 180°</option>
 					</select>
 				</div>
+			</div>
+			<div class="image-presets" role="group" aria-label="图片效果预设" aria-describedby="imageAdjustmentHint">
+				<span>效果预设</span>
+				<button type="button" class="secondary" data-image-preset="photo" onclick="applyImagePreset('photo')">照片</button>
+				<button type="button" class="secondary" data-image-preset="text" onclick="applyImagePreset('text')">文字</button>
+				<button type="button" class="secondary" data-image-preset="comic" onclick="applyImagePreset('comic')">漫画</button>
+				<button type="button" class="secondary" data-image-preset="qr" onclick="applyImagePreset('qr')">二维码</button>
 			</div>
 			<div class="flex-container options image-effect-options">
 				<div class="flex-group">
@@ -895,26 +912,26 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261222f"></script>
-	<script defer src="js/china_holidays.js?v=20261222f"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261222f"></script>
-	<script defer src="js/calendar_sync.js?v=20261222f"></script>
-	<script defer id="ditherScript" src="js/dithering.js?v=20261222f"></script>
-	<script defer src="js/paint.js?v=20261222f"></script>
-	<script defer src="js/paint_schedule.js?v=20261222f"></script>
-	<script defer src="js/crop.js?v=20261222f"></script>
-	<script defer src="js/rle.js?v=20261222f"></script>
-	<script defer src="js/ble_transfer.js?v=20261222f"></script>
-	<script defer src="js/calendar_annotations.js?v=20261222f"></script>
-	<script defer src="js/resource_store.js?v=20261222f"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261222f"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261222f"></script>
-	<script defer src="js/resource_builder.js?v=20261222f"></script>
-	<script defer src="js/todo_sync.js?v=20261222f"></script>
-	<script defer src="js/todo_calendar.js?v=20261222f"></script>
-	<script defer src="js/console_ui.js?v=20261222f"></script>
-	<script defer src="js/first_use.js?v=20261222f"></script>
-	<script defer src="js/site_statistics.js?v=20261222f"></script>
+	<script defer src="js/main.js?v=20261222g"></script>
+	<script defer src="js/china_holidays.js?v=20261222g"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261222g"></script>
+	<script defer src="js/calendar_sync.js?v=20261222g"></script>
+	<script defer id="ditherScript" src="js/dithering.js?v=20261222g"></script>
+	<script defer src="js/paint.js?v=20261222g"></script>
+	<script defer src="js/paint_schedule.js?v=20261222g"></script>
+	<script defer src="js/crop.js?v=20261222g"></script>
+	<script defer src="js/rle.js?v=20261222g"></script>
+	<script defer src="js/ble_transfer.js?v=20261222g"></script>
+	<script defer src="js/calendar_annotations.js?v=20261222g"></script>
+	<script defer src="js/resource_store.js?v=20261222g"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261222g"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261222g"></script>
+	<script defer src="js/resource_builder.js?v=20261222g"></script>
+	<script defer src="js/todo_sync.js?v=20261222g"></script>
+	<script defer src="js/todo_calendar.js?v=20261222g"></script>
+	<script defer src="js/console_ui.js?v=20261222g"></script>
+	<script defer src="js/first_use.js?v=20261222g"></script>
+	<script defer src="js/site_statistics.js?v=20261222g"></script>
 </body>
 
 </html>

@@ -89,6 +89,29 @@ function fixture() {
     load(image = picture()) { ctx.putImageData(image); paint.captureBaseImage(); run('convertDithering()'); } };
 }
 
+test('presets preserve original pixels and panel mode, support undo and defer during crop', () => {
+  const f = fixture();
+  f.input('ditherMode', 'threeColor');
+  f.load();
+  const original = clone(f.paint.baseImageData);
+  const before = clone(f.paint.processedBaseImageData);
+  const count = f.paint.historyStack.length;
+  f.run("applyImagePreset('photo')");
+  assert.equal(f.paint.historyStack.length, count);
+  f.run("applyImagePreset('comic')");
+  assert.equal(f.paint.imageAdjustments.mode, 'threeColor');
+  assert.equal(f.paint.imageAdjustments.algorithm, 'atkinson');
+  assert.deepEqual(f.paint.baseImageData.data, original.data);
+  f.paint.undo();
+  assert.deepEqual(f.paint.processedBaseImageData.data, before.data);
+  f.setCrop(true);
+  f.run("applyImagePreset('qr')");
+  assert.equal(f.cropFinishes(), 0);
+  assert.equal(f.paint.imageAdjustments.algorithm, 'floydSteinberg');
+  assert.equal(f.nodes.get('ditherAlg').value, 'none');
+  assert.equal(f.nodes.get('ditherMode').value, 'threeColor');
+});
+
 test('contrast and every dither algorithm change the original gradient without modifying it', () => {
   const f = fixture(), original = picture(), before = clone(original);
   const render = (algorithm, strength, contrast) => f.sandbox.renderImageAdjustments(original,

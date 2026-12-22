@@ -1265,6 +1265,31 @@ test('extending the idle window sends a single read without persisting settings'
   assert.equal(run('requests.length'), 1);
 });
 
+test('image ETA counts packets across different RLE ratios and excludes layer reset delays', async () => {
+  const { run, context } = setup();
+  const readings = [];
+  context.sampleStatus = () => readings.push(run('document.getElementById("status").innerHTML'));
+  await run(`(async () => {
+    const estimate = imagePacketEstimator();
+    let now = 0;
+    BleTransfer.sendImageWithResume = async (data, step, report) => {
+      for (const n of [1,2,3,1,2,3]) {
+        now += n === 1 ? 7000 : 500;
+        report(n, 3, {bytesPerSecond: 100000});
+        sampleStatus();
+      }
+    };
+    const plan = [{rawBytes: 4000}, {rawBytes: 80}, {rawBytes: 16}];
+    await writeImageCRC(new Uint8Array(4096), 'bw', null, plan, 0, 8192,
+      (n, remaining) => estimate(n, remaining, now), 9);
+  })()`);
+  assert.match(readings[0], /测速中/);
+  assert.match(readings[1], /预计剩余 5 秒/);
+  assert.match(readings[2], /等待图层校验/);
+  assert.match(readings[3], /第 1 次重传.*预计剩余 6 秒/);
+  assert.match(readings[4], /预计剩余 5 秒/);
+});
+
 test('image progress tracks raw RLE sizes across two layers and a retry', async () => {
   const { run, context } = setup();
   const readings = [];

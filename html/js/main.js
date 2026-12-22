@@ -1504,15 +1504,33 @@ async function writeRawPacket(bytes, owner = null) {
   return write(bytes[0], bytes.subarray(1), true, true, true, owner, true);
 }
 
+// RLE packets can represent very different pixel counts. Estimate time from
+// completed packets, excluding the reset and verification gaps between layers.
+function imagePacketEstimator() {
+  let lastTime, lastBlock, rate = 0;
+  return (sent, remaining, now = Date.now()) => {
+    if (sent === 1 || now < lastTime) {
+      lastTime = now;
+      lastBlock = sent;
+    } else if (now - lastTime >= 400) {
+      const sample = (sent - lastBlock) * 1000 / (now - lastTime);
+      rate = rate ? rate * 0.65 + sample * 0.35 : sample;
+      lastTime = now;
+      lastBlock = sent;
+    }
+    return rate ? Math.ceil(remaining / rate) : 0;
+  };
+}
+
 // CRC-verified image transfer; a failed sequential stream restarts its layer.
-async function writeImageCRC(data, step = 'bw', owner = null, blocks = null, offset = 0, size = data.length) {
+async function writeImageCRC(data, step = 'bw', owner = null, blocks = null, offset = 0, size = data.length, estimate = null, laterBlocks = 0) {
   const name = step === 'bw' ? '黑白' : step === 'red' ? '红色' : '颜色';
   // Count original bytes even when RLE blocks differ in size or a retry restarts the layer.
-  let layerBytes = 0;
+  let layerBytes = 0, attempt = 0;
   const progress = document.getElementById('imageTransferProgress');
   await BleTransfer.sendImageWithResume(data, step, (sent, total, info) => {
     if (owner) DeviceOperations.assert(owner);
-    if (sent === 1) layerBytes = 0;
+    if (sent === 1) { layerBytes = 0; attempt++; }
     layerBytes += blocks?.[sent - 1]?.rawBytes ?? data.length / total;
     const done = Math.min(size, offset + layerBytes);
     if (progress) {
@@ -1521,10 +1539,12 @@ async function writeImageCRC(data, step = 'bw', owner = null, blocks = null, off
       progress.hidden = false;
     }
     const speed = info?.bytesPerSecond;
-    const eta = speed > 0 ? Math.ceil((size - done) / speed) : 0;
+    const eta = estimate ? estimate(sent, total - sent + laterBlocks)
+      : speed > 0 ? Math.ceil((size - done) / speed) : 0;
     const stats = speed > 0 ? ' · ' + (speed / 1024).toFixed(1) + ' KiB/s' : '';
-    const remaining = sent === total ? ' · 等待图层校验' : eta > 0 ? ' · 预计剩余 ' + eta + ' 秒' : '';
-    setStatus(name + '图层 · ' + Math.floor(100 * done / size) + '% · ' +
+    const retry = attempt > 1 ? '（第 ' + (attempt - 1) + ' 次重传）' : '';
+    const remaining = sent === total ? ' · 等待图层校验' : eta > 0 ? ' · 预计剩余 ' + eta + ' 秒' : ' · 测速中';
+    setStatus(name + '图层' + retry + ' · ' + Math.floor(100 * done / size) + '% · ' +
       (done / 1024).toFixed(1) + ' / ' + (size / 1024).toFixed(1) + ' KiB' + stats + remaining);
   }, owner, blocks);
   return true;
@@ -1954,9 +1974,12 @@ async function sendImageOperation(owner) {
     // compressible black plane does not guarantee that the red one fits.
     const plans = layers.map(([data, step]) => BleTransfer.planLayer(data, step));
     const size = layers.reduce((sum, [data]) => sum + data.length, 0);
+    const estimate = imagePacketEstimator();
+    let laterBlocks = plans.reduce((sum, blocks) => sum + blocks.length, 0);
     let offset = 0;
     for (const [i, [data, step]] of layers.entries()) {
-      await writeImageCRC(data, step, owner, plans[i], offset, size);
+      laterBlocks -= plans[i].length;
+      await writeImageCRC(data, step, owner, plans[i], offset, size, estimate, laterBlocks);
       offset += data.length;
     }
   } catch (e) {
@@ -3728,6 +3751,7 @@ function updateImage() {
       convertDithering();
       updateOrientationBadge();
       paintManager.refreshCanvasView();
+      window.ConsoleUI?.rememberImage?.(file, image);
     } finally {
       finishImageLoad();
     }
@@ -4015,6 +4039,26 @@ function clearCanvas() {
   return false;
 }
 
+const IMAGE_PRESETS = {
+  photo: { algorithm: 'floydSteinberg', strength: 1, contrast: 1.2 },
+  text: { algorithm: 'none', strength: 1, contrast: 1.6 },
+  comic: { algorithm: 'atkinson', strength: 0.8, contrast: 1.4 },
+  qr: { algorithm: 'none', strength: 1, contrast: 1 },
+};
+
+function applyImagePreset(name) {
+  const preset = IMAGE_PRESETS[name];
+  if (!preset) return;
+  flushImageAdjustments();
+  const settings = imageAdjustmentSettings();
+  if (!Object.keys(preset).every(key => settings[key] === preset[key])) {
+    restoreImageAdjustments(preset);
+    rememberImageAdjustments();
+    applyDither();
+  }
+  if (cropManager?.isCropMode()) showToast('完成裁剪后应用效果。');
+}
+
 const IMAGE_PREFERENCES_KEY = 'epd.imageAdjustments.v1';
 
 function rememberImageAdjustments() {
@@ -4062,10 +4106,16 @@ function syncImageAdjustmentControls() {
   document.getElementById('ditherStrengthValue').textContent = settings.strength.toFixed(1);
   document.getElementById('ditherContrastValue').textContent = settings.contrast.toFixed(1);
   document.getElementById('ditherStrength').disabled = settings.algorithm === 'none';
+  for (const button of document.querySelectorAll?.('[data-image-preset]') || []) {
+    const preset = IMAGE_PRESETS[button.dataset.imagePreset];
+    button.setAttribute('aria-pressed', String(Object.keys(preset).every(key => preset[key] === settings[key])));
+  }
   const hint = document.getElementById('imageAdjustmentHint');
   if (hint) hint.textContent = settings.mode === 'sixColor'
     ? '六色模式支持预览和数组导出，当前固件不能发送。'
-    : '从原图重新计算，保留文字、画笔和课表。此浏览器会记住算法、强度和对比度。';
+    : settings.algorithm === 'none' && settings.contrast === 1
+      ? '二维码建议完整显示，保留四周白边。发送前请用手机扫码检查。'
+      : '预设只调整算法、强度和对比度，不改变颜色模式。参数保存在当前浏览器。';
 }
 
 // Only live slider previews are speculative. Export, undo and change still

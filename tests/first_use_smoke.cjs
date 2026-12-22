@@ -331,6 +331,59 @@ async function check(browser, width) {
   });
   await page.waitForFunction(() => previewFailed && paintManager.imageAdjustments.strength === 1.8);
   assert(await page.evaluate(() => prepareCanvasExport() && !imageAdjustmentPending));
+  await click('#recentImages summary');
+  await page.waitForFunction(() => !document.getElementById('keepRecentImages').disabled);
+  assert.equal(await page.isChecked('#keepRecentImages'), false);
+  assert.equal(await page.locator('#recentImageList button').count(), 0);
+  await click('#keepRecentImages');
+  await page.waitForFunction(() => !document.getElementById('keepRecentImages').disabled);
+  const importPhoto = name => page.setInputFiles('#imageFile', { name, mimeType:'image/png', buffer:Buffer.from(png,'base64') });
+  for (let i = 0; i < 6; i++) {
+    await importPhoto('photo-' + i + '.png');
+    await page.waitForFunction(n => document.querySelector('#recentImageList span')?.textContent === n, 'photo-' + i + '.png');
+  }
+  assert.equal(await page.locator('#recentImageList button').count(), 5);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const mode = await page.inputValue('#ditherMode');
+  for (const preset of ['photo','text','comic','qr']) {
+    const button = page.locator('[data-image-preset=' + preset + ']');
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.inputValue('#ditherMode'), mode);
+  }
+  const qr = await pixels();
+  await page.reload();
+  await page.waitForFunction(() => paintManager.baseImageData && !paintManager.pendingCanvasRestore);
+  await click('#recentImages summary');
+  const recent = page.locator('#recentImageList button').last();
+  await recent.waitFor();
+  assert.equal(await recent.innerText(), 'photo-1.png');
+  page.once('dialog', dialog => dialog.dismiss());
+  await recent.click();
+  assert.equal(await page.locator('#imageFileName').innerText(), '尚未选择图片');
+  page.once('dialog', dialog => dialog.accept());
+  await recent.click();
+  await page.waitForFunction(() => document.querySelector('#recentImageList span').textContent === 'photo-1.png');
+  assert.equal((await pixels()) === qr, true, 'recent original loaded using the current settings');
+  assert.equal(await page.locator('#recentImageList button').count(), 5);
+  page.once('dialog', dialog => dialog.accept());
+  await click('#clearRecentImages');
+  await page.waitForFunction(() => !document.querySelector('#recentImageList button'));
+  assert.equal((await pixels()) === qr, true, 'clearing history keeps the canvas');
+  await importPhoto('last.png');
+  await page.locator('#recentImageList button').waitFor();
+  page.once('dialog', dialog => dialog.dismiss());
+  await click('#keepRecentImages');
+  assert(await page.isChecked('#keepRecentImages'));
+  page.once('dialog', dialog => dialog.accept());
+  await click('#keepRecentImages');
+  await page.waitForFunction(() => !document.querySelector('#recentImageList button'));
+  assert.equal(await page.isChecked('#keepRecentImages'), false);
+  await click('#editCrop');
+  await click('#resetImageAdjustmentsButton');
+  assert.equal(await page.getAttribute('[data-image-preset=photo]', 'aria-pressed'), 'true');
+  assert(await page.isVisible('#cropActions'));
+  await click('#cancelCrop');
   assert.deepEqual(errors, []);
   await page.close();
 }
