@@ -49,6 +49,10 @@
 #include "lite_broadcast.h"
 #include "lite_store.h"
 #include "lite_holiday_transfer.h"
+#else
+#include "fm25q04b.h"
+#include "resource_protocol.h"
+#include "resource_transfer.h"
 #endif
 #include "epd_resources.h"
 #include "nrf_gpio.h"
@@ -449,6 +453,10 @@ void sleep_mode_enter(void) {
     /* lite retires panel/GPIO in the main shutdown pump, after the current
      * render/command returns and accepted Flash operations have completed. */
     if (!EPD_IS_LITE) ble_epd_sleep_prepare(&m_epd);
+#if !EPD_IS_LITE
+    /* System OFF bypasses the normal end-of-loop idle path. */
+    if (!__get_IPSR()) (void)fm25q04b_sleep();
+#endif
     nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_GOTO_SYSOFF);  // 关闭系统电源
 }
 
@@ -1314,6 +1322,10 @@ int main(void) {
 #endif
         app_sched_execute();  // 执行调度队列中的事件
 #if !EPD_IS_LITE
+        /* Main owns synchronous SPI. Keep the chip awake across upload
+         * packets, but never between idle cycles just for a BLE connection. */
+        if (!resource_protocol_entered() && !resource_transfer_busy())
+            (void)fm25q04b_sleep();
         /* A critical-battery display worker can claim System OFF first. */
         app_process_reset();
 #endif

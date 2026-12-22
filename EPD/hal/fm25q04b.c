@@ -255,6 +255,7 @@ ret_code_t fm25q04b_wake(void) {
 
 ret_code_t fm25q04b_sleep(void) {
     uint8_t cmd = FM25Q04B_CMD_DEEP_POWER_DOWN;
+    uint8_t status;
     ret_code_t ret;
 
     if (!m_fm25q04b_initialized) {
@@ -264,10 +265,13 @@ ret_code_t fm25q04b_sleep(void) {
         return NRF_SUCCESS;
     }
 
-    ret = fm25q04b_wait_ready(FM25Q04B_PROGRAM_TIMEOUT_MS);
+    /* Writes already wait for completion. Never stall the idle loop on a
+     * busy or missing chip. A later idle pass can try again. */
+    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status);
     if (ret != NRF_SUCCESS) {
         return ret;
     }
+    if (status & FM25Q04B_STATUS_WIP_MASK) return NRF_ERROR_BUSY;
 
     ret = fm25q04b_transfer_raw(&cmd, sizeof(cmd), NULL, 0);
     if (ret != NRF_SUCCESS) {

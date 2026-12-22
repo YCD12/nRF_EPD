@@ -95,7 +95,7 @@ int main(void) {
     assert(!EPD_WaitBusy(0,1000) && !sleeps && !delays);
     reset(); release_at=1234000;
     assert(EPD_WaitBusy(0,2000) && feeds==2);
-#if EPD_IS_LITE && !APP_TIMER_CONFIG_USE_SCHEDULER && !defined(USE_SYSVIEW)
+#if !APP_TIMER_CONFIG_USE_SCHEDULER && !defined(USE_SYSVIEW)
     assert(!delays && sleeps==124 && starts==1 && stops==1 && !active);
     /* A second wait reuses the timer, and an already released BUSY never arms. */
     busy=true; release_at=elapsed+1000;
@@ -141,7 +141,7 @@ int main(void) {
     assert(EPD_WaitBusy(0,1000) && feeds==1);
     reset();
     assert(!EPD_WaitBusy(0,65535) && feeds>=128);
-#if EPD_IS_LITE && !APP_TIMER_CONFIG_USE_SCHEDULER && !defined(USE_SYSVIEW)
+#if !APP_TIMER_CONFIG_USE_SCHEDULER && !defined(USE_SYSVIEW)
     assert(!active && stops==1 && sleeps<6600 && !delays);
 #endif
     puts("PASS: BUSY sleep/release/abort/deadline/wrap/WDT/SDK fallback");

@@ -495,11 +495,10 @@ static bool epd_busy_sleep_start(void)
     /* Match main's profiling mode: sleep stops DWT's cycle counter. */
     return false;
 #endif
-    /* Full uses the smaller polling path to fit the application partition.
-     * Do not sleep inside an ISR/critical region, or with deferred timer
+    /* Do not sleep inside an ISR/critical region, or with deferred timer
      * callbacks. Arm before the next BUSY check; a periodic wake also bounds
      * the check-to-sleep race, timeout and cancellation latency to 10 ms. */
-    if (!EPD_IS_LITE || m_busy_poll_unavailable || __get_IPSR() || __get_PRIMASK() ||
+    if (m_busy_poll_unavailable || __get_IPSR() || __get_PRIMASK() ||
         __get_BASEPRI() || __get_FAULTMASK() || APP_TIMER_CONFIG_USE_SCHEDULER) return false;
     if (!m_busy_poll_created) {
         if (app_timer_create(&m_busy_poll_timer, APP_TIMER_MODE_REPEATED,

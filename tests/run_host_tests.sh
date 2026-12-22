@@ -215,6 +215,7 @@ $PYTHON tests/test_clock_timekeeping.py
 $PYTHON tests/test_rtc_timer_lifecycle.py
 $PYTHON tests/test_adc_voltage.py
 $PYTHON tests/test_busy_wait.py
+$PYTHON tests/test_flash_sleep.py
 $PYTHON tests/test_spim_timeout.py
 $PYTHON tests/test_resources_reload.py
 $PYTHON tests/test_dynamic_font.py

@@ -57,6 +57,9 @@ static bool m_shutdown_started, m_sysoff_mtx, interrupt_reset;
 static nrf_pwr_mgmt_evt_t m_pwr_mgmt_evt;
 #if !EPD_IS_LITE
 static volatile bool m_reset_pending;
+static unsigned flash_sleeps, ipsr;
+#define __get_IPSR() ipsr
+static void fm25q04b_sleep(void) { ++flash_sleeps; }
 #endif
 static unsigned refs, sleep_calls, releases, wakes, leds, requests, reads, inputs, replies;
 static void panel_sleep(const panel_t *p) { assert(p && refs); ++sleep_calls; }
@@ -144,7 +147,15 @@ int main(void) {
     reset();m_epd.epd=NULL;m_epd.gpio_connection_ref=false;refs=0;
     ble_epd_sleep_prepare(&m_epd);assert(!sleep_calls && !releases);
     /* Critical battery bypasses the user guard, even without a wakeup pin. */
+#if !EPD_IS_LITE
+    flash_sleeps = 0;
+#endif
     reset();sleep_mode_enter();assert(requests==1);
+#if !EPD_IS_LITE
+    assert(flash_sleeps == 1);
+    reset();ipsr=1;sleep_mode_enter();ipsr=0;
+    assert(requests==1 && flash_sleeps==1);
+#endif
     reset();q=EPD_CMD_SYS_RESET;
     cmd_sys_reset(&m_epd,&q,1);
 #if !EPD_IS_LITE
