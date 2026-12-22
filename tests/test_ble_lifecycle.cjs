@@ -1227,6 +1227,23 @@ test('quick reconnect uses only the saved device ID and ignores double clicks', 
   assert.equal(run('isConnecting'), false);
 });
 
+test('manual reconnect switches only to the selected authorized device', async () => {
+  const { run, context } = setup();
+  const first = { id: 'first', gatt: {}, addEventListener() {} };
+  const second = { ...first, id: 'second' };
+  context.window.localStorage = { getItem: () => 'first' };
+  context.navigator = { bluetooth: { getDevices: async () => [first, second] } };
+  run('resetVariables(); showToast = () => {}; let calls = 0; connect = async () => ++calls');
+  await run('reConnect()');
+  assert.equal(run('bleDevice'), first);
+  assert.equal(await run('reConnect("revoked")'), false);
+  assert.equal(run('bleDevice'), first);
+  assert.equal(run('calls'), 1);
+  await run('reConnect("second")');
+  assert.equal(run('bleDevice'), second);
+  assert.equal(run('calls'), 2);
+});
+
 test('missing authorization never connects a different device or opens the chooser automatically', async () => {
   const { run, context } = setup();
   context.window.localStorage = { getItem: () => 'revoked' };

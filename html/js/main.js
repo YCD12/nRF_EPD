@@ -2401,6 +2401,7 @@ function updateButtonStatus(forceDisabled = false) {
       connecting: isConnecting,
       phase: connectionPhase, disconnectHint, idleSeconds: liteIdleTimeout,
       busy: !!(forceDisabled || DeviceOperations.current),
+      deviceId: bleDevice?.id || '',
       deviceName: bleDevice && bleDevice.name ? bleDevice.name : '',
       operation: DeviceOperations.current ? DeviceOperations.current.kind : '',
     });
@@ -2912,7 +2913,8 @@ async function preConnect() {
   }
 }
 
-async function reConnect() {
+async function reConnect(selectedId = '') {
+  if (selectedId && (gattServer?.connected || DeviceOperations.current)) return false;
   if (isConnecting) {
     addLog('正在连接或重试，请稍候。');
     return false;
@@ -2922,19 +2924,20 @@ async function reConnect() {
     if (typeof showToast === 'function') showToast(BLE_UNSUPPORTED_SHORT, 4600);
     return false;
   }
-  if (!bleDevice) {
-    const id = lastAuthorizedId();
+  if (!bleDevice || (selectedId && selectedId !== bleDevice.id)) {
+    const id = selectedId || lastAuthorizedId();
     if (!id) return preConnect();
     isConnecting = true;
     try {
-      showConnectionPhase('正在查找上次授权的设备');
+      showConnectionPhase(selectedId ? '正在查找所选设备' : '正在查找上次授权的设备');
       const devices = await withTimeout(navigator.bluetooth.getDevices(), 5000, '授权列表读取超时');
       const saved = devices.find(device => device.id === id && device.gatt);
       if (!saved) throw new Error('未找到上次授权的设备');
       saved.addEventListener('gattserverdisconnected', disconnect);
+      bleDevice?.removeEventListener?.('gattserverdisconnected', disconnect);
       bleDevice = saved;
     } catch (error) {
-      disconnectHint = '无法重连上次设备，请点击「连接设备」重新选择。';
+      disconnectHint = '无法重连，请点击「连接设备」重新选择。';
       addLog(error.message || disconnectHint);
       showToast(disconnectHint, 4200);
       return false;
@@ -3433,7 +3436,10 @@ async function connect() {
     ensureConnected();
     disconnectHint = '';
     try {
-      if (targetDevice.id) window.localStorage?.setItem(LAST_DEVICE_KEY, targetDevice.id);
+      if (targetDevice.id) {
+        window.localStorage?.setItem(LAST_DEVICE_KEY, targetDevice.id);
+        window.ConsoleUI?.rememberDevice?.(targetDevice.id, targetDevice.name || '墨水屏', deviceProfileLabel());
+      }
     } catch (_) { /* Same-page reconnect is still available. */ }
 
     document.getElementById("connectbutton").innerHTML = '断开';

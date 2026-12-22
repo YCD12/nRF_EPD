@@ -890,6 +890,8 @@ test('local loading preserves device figures and compares both CRC and length', 
   assert.match(versions, /日历资源：v2.*本地 v1 · 待更新/);
   assert.match(versions, /UI 布局：v2.*本地 v1 · 待更新/);
   assert.match(versions, /字体资源：v2.*本地 v1 · 待更新/);
+  assert.match(node('resourcePlan').textContent, /预计更新 3 项.*日历资源.*UI 布局.*字体资源/);
+  assert.doesNotMatch(node('resourcePlan').textContent, /设备配置|日期标注|待办事项/);
   const selected = installer.getBundle();
   await assert.rejects(installer.loadBundle([], 'bad'), /ERS/);
   assert.equal(installer.getBundle(), selected);
@@ -949,7 +951,7 @@ test('forced resource installation preserves existing todo bytes from a seven-pa
   assert.deepEqual(stored.get(9), todo);
 });
 
-function readbackDevice({ beforeReply = async () => {}, code = 0, active = 0, todo = 'missing', legacy = false, verify = !legacy } = {}) {
+function readbackDevice({ beforeReply = async () => {}, code = 0, active = 0, todo = 'missing', legacy = false, verify = !legacy, erase = false } = {}) {
   const fixture = installerFixture();
   const partitions = parseTable(parsePackage(tableBytes({ todo: !legacy })));
   const memory = new Uint8Array(524288).fill(255), packets = [];
@@ -968,6 +970,7 @@ function readbackDevice({ beforeReply = async () => {}, code = 0, active = 0, to
     if (packet[1] === 0) {
       reply = statusBytes(packet[2], code); reply[6] = active;
       if (verify) reply[4] |= 16;
+      if (erase) reply[4] |= 64;
     }
     else if (packet[1] === 1) {
       const offset = new DataView(packet.buffer, packet.byteOffset, packet.byteLength).getUint32(3, true);
@@ -1069,6 +1072,25 @@ test('corrupt optional todo data prevents export rather than silently dropping p
   assert.match(fixture.node('externalResourceReadbackStatus').textContent, /待办资源校验失败/);
   const capture = captureReadbackDownload(fixture); fixture.installer.saveReadback();
   assert.equal(capture.downloads.length, 0);
+});
+
+test('readback preview skips identical resources only when the device supports VERIFY', async () => {
+  for (const verify of [false, true]) {
+    const fixture = readbackDevice({ verify });
+    await fixture.installer.readback();
+    await fixture.installer.loadBundle(fixture.deviceFiles, 'local');
+    assert.match(fixture.node('resourcePlan').textContent, verify ? /预计无需重写/ : /预计更新 3 项/);
+  }
+});
+
+test('readback preview includes missing todo only when installation can restore it', async () => {
+  for (const erase of [false, true]) {
+    const fixture = readbackDevice({ erase });
+    await fixture.installer.readback();
+    const todo = completeBundle({ todo: true }).find(item => item.name === 'todo.ers');
+    await fixture.installer.loadBundle([...fixture.deviceFiles, todo], 'local');
+    assert.match(fixture.node('resourcePlan').textContent, erase ? /预计更新 1 项.*待办事项/ : /预计无需重写/);
+  }
 });
 
 test('firmware without VERIFY backs up optional todo using local CRC checks', async () => {

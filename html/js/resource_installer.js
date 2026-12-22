@@ -99,7 +99,42 @@
     });
     box.appendChild(list);
   }
+  function renderPlan() {
+    const node = $('resourcePlan');
+    if (!node) return;
+    node.hidden = !bundle;
+    if (!bundle) return;
+    const snapshot = deviceSnapshot;
+    if (!snapshot?.status || snapshot.stale) {
+      node.textContent = '已选 ' + formatSize(bundle.total) + '。连接设备并读取分区后可查看预计更新内容。';
+      return;
+    }
+    try {
+      const status = snapshot.status;
+      const planned = api.installationPlan(bundle, status.code, snapshot.partitions);
+      const blank = status.code === 4;
+      const force = $('externalResourceForce')?.checked;
+      const changed = bundle.packages.filter(item => {
+        const pack = item.pack, info = snapshot.modules.get(pack.id);
+        if (!planned.includes(item))
+          return status.erase && [2, 3, 9].includes(pack.id) && info?.state === 'missing';
+        // Readback can verify bytes locally even when the installer cannot skip writes.
+        return blank || force || !status.verify || info?.state !== 'verified' || info.crc !== pack.crc ||
+          info.length !== pack.payload.length || info.revision !== pack.revision;
+      });
+      const size = changed.reduce((sum, item) => sum + item.bytes.length, 0);
+      const labels = changed.map(item => names[item.pack.id]).join('、');
+      node.textContent = (changed.length
+        ? (blank ? '空白设备，预计初始化' : '预计更新') + ' ' + changed.length + ' 项，约 ' + formatSize(size) + '（' + labels + '）。'
+        : '已校验的资源与本地包一致，预计无需重写。') +
+        '实际写入以发送时的设备校验和字模合并结果为准。';
+    } catch (error) {
+      node.textContent = '无法估算更新内容：' + error.message;
+    }
+  }
+
   function renderVersions() {
+    renderPlan();
     const box = $('deviceResourceVersions');
     if (!box) return;
     const snapshot = deviceSnapshot;
@@ -663,7 +698,7 @@
       if (status.code !== 0) throw new Error(`分区表${api.statusName(status.code)}，无法完整回读资源`);
       const partitions = await session.partitions();
       ensureCurrent(session);
-      const files = readbackFiles.slice();
+      const files = readbackFiles.slice(), modules = new Map();
       const todoPartition = partitions.find(partition => partition.id === 9 && isResource(partition));
       if (todoPartition) {
         let installed;
@@ -684,12 +719,13 @@
           }
         }
         if (installed) files.push({ id: 9, name: 'todo.ers' });
+        else modules.set(9, { state: 'missing', note: api.statusName(4) });
       }
       for (const file of readbackFiles) {
         if (!partitions.some(partition => partition.id === file.id && isResource(partition)))
           throw new Error(`设备分区表缺少${names[file.id]}，无法完整回读资源`);
       }
-      const entries = [], modules = new Map();
+      const entries = [];
       for (const [index, file] of files.entries()) {
         title = names[file.id];
         const partition = partitions.find(item => item.id === file.id);
@@ -1168,6 +1204,7 @@
       return;
     }
   }
+  $('externalResourceForce')?.addEventListener?.('change', renderPlan);
   renderBundle(); renderUsage(); renderVersions(); renderReadback(); renderRecovery();
   controls();
   // A valid partition table does not prove the individual resources are usable.

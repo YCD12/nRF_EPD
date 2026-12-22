@@ -1364,3 +1364,74 @@ html.guiding { scroll-behavior: auto; scroll-padding-bottom: var(--guide-height)
     .guide-list button { padding: 8px 12px; }
     .guide-menu { padding: 14px; }
 }
+
+
+/* Device profiles and resource preflight use the existing console palette. */
+.nav-short { display: none; }
+.connect-actions { order: -1; width: 100%; }
+.local-devices { margin: 12px 0; }
+.device-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 10px;
+    margin: 12px 0;
+}
+.device-fields label { display: grid; gap: 5px; min-width: 0; }
+.device-fields :is(input, select) { width: 100%; min-width: 0; }
+.local-devices .flex-group { margin: 10px 0; }
+.resource-plan {
+    padding: 10px 14px;
+    border-left: 3px solid var(--accent-text);
+    border-radius: 6px;
+    background: var(--accent-bg);
+    color: var(--accent-text);
+    font-size: 13px;
+    line-height: 1.65;
+}
+
+@media (max-width: 760px) {
+    body.workspace-shell { --dock-space: calc(66px + env(safe-area-inset-bottom, 0px)); }
+    .main.console-page { padding-bottom: var(--dock-space); }
+    .console-page .workspace-nav {
+        position: fixed;
+        inset: auto 0 0;
+        z-index: 40;
+        padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px));
+        margin: 0;
+        flex-wrap: nowrap;
+        gap: 4px;
+        border-width: 1px 0 0;
+        border-radius: 0;
+        box-shadow: 0 -3px 16px rgb(16 34 58 / 6%);
+    }
+    .console-page .workspace-nav a {
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 52px;
+        flex-direction: column;
+        justify-content: center;
+        gap: 3px;
+        padding: 4px 0;
+        line-height: 1.3;
+    }
+    .workspace-nav a:focus-visible { outline-offset: -3px; }
+    .workspace-nav .nav-icon { display: inline-flex; width: 20px; height: 20px; }
+    .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .nav-short { display: inline; }
+    .workspace-shell :is(.back-to-top, .toast-message, .update-banner, .idle-notice) { bottom: calc(var(--dock-space) + 10px); }
+    .workspace-shell :is(input, textarea, select) { font-size: 16px; scroll-margin-block: 100px; }
+    .workspace-shell :is(.connect-actions, .annotation-device-actions, .external-resource-actions) button { min-height: 44px; }
+    .connect-actions { gap: 6px; }
+    .connect-actions button { flex: 1 1 auto; padding-inline: 9px; }
+    .annotation-device-actions { position: sticky; top: 0; z-index: 8; background: var(--section-bg); padding: 6px 0; }
+    .guiding .console-page .workspace-nav { position: static; margin-bottom: 12px; border-radius: 10px; border-width: 1px; }
+    .guiding .workspace-shell :is(.toast-message, .update-banner) { bottom: var(--guide-height); }
+    .workspace-shell:has(:is(input:not([type=checkbox], [type=radio], [type=range], [type=file]), textarea):focus) :is(.image-action-bar, .todo-device-bar, .annotation-device-actions) { position: static; }
+    .workspace-shell.soft-keyboard .workspace-nav { visibility: hidden; }
+    .workspace-shell.soft-keyboard .back-to-top { display: none; }
+}
+@media (max-width: 420px) {
+    .device-fields { grid-template-columns: minmax(0, 1fr); }
+    .device-fields button { justify-self: stretch; }
+}

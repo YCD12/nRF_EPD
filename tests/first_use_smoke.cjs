@@ -54,6 +54,52 @@ async function check(browser, width) {
   await page.goto('http://localhost/index.html');
   await page.reload();
   assert.equal(await page.inputValue('#ditherContrast'), '1.7');
+  const nav = page.locator('#workspaceNav');
+  if (width <= 760) {
+    assert.equal(await nav.evaluate(el => getComputedStyle(el).position), 'fixed');
+    await page.evaluate(() => window.scrollTo({top: 280, behavior:'instant'}));
+    assert.equal(await page.evaluate(() => window.scrollY), 280);
+    await click('#workspaceNav a[href="#todoWorkspace"]');
+    await click('#workspaceNav a[href="#deviceConnection"]');
+    await page.waitForFunction(() => Math.abs(window.scrollY - 280) < 2);
+    assert(await nav.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    await click('#workspaceNav a[href="#deviceConnection"]');
+    await page.waitForFunction(() => window.scrollY === 0);
+  } else {
+    assert.equal(await nav.evaluate(el => getComputedStyle(el).position), 'static');
+  }
+  await page.evaluate(() => {
+    ConsoleUI.rememberDevice('a', 'NRF_EPD_A', 'Full');
+    ConsoleUI.rememberDevice('b', 'NRF_EPD_B', 'Lite');
+  });
+  await click('#localDevices summary');
+  await page.selectOption('#savedDevice', 'a');
+  await page.fill('#deviceAlias', '书房');
+  await click('#saveAlias');
+  await click('#savePreset');
+  await page.selectOption('#savedDevice', 'b');
+  assert.equal(await page.inputValue('#deviceAlias'), '');
+  assert(await page.isDisabled('#loadPreset'));
+  await page.selectOption('#savedDevice', 'a');
+  assert.equal(await page.inputValue('#deviceAlias'), '书房');
+  await page.evaluate(() => { document.querySelector('#ditherContrast').value = '1.2'; });
+  page.once('dialog', dialog => dialog.dismiss());
+  await click('#loadPreset');
+  assert.equal(await page.inputValue('#ditherContrast'), '1.2');
+  page.once('dialog', dialog => dialog.accept());
+  await click('#loadPreset');
+  assert.equal(await page.inputValue('#ditherContrast'), '1.7');
+  assert.equal(await page.locator('#todoCalendarList .todo-calendar-row').count(), 1);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click('#localDevices summary');
+  await click('.connection-log summary');
+  page.once('dialog', dialog => dialog.accept());
+  const file = page.waitForEvent('download');
+  await click('#exportDiagnostics');
+  const download = await file;
+  assert.match(download.suggestedFilename(), /^epd-diagnostics-/);
+  assert.match(fs.readFileSync(await download.path(),'utf8'), /固件.*[\s\S]*最近的连接日志/);
+  await click('.connection-log summary');
   await page.evaluate(() => {
     window.ConsoleUI.updateConnection({ connected: true, idleSeconds: 1 });
   });

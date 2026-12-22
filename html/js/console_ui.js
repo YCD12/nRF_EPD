@@ -122,7 +122,8 @@
       status = 'busy';
     } else if (connected) {
       label = '设备已连接';
-      detail = connectionState.deviceName || '墨水屏已就绪，可以开始操作。';
+      const alias = savedDevices().find(item => item.id === connectionState.deviceId)?.alias;
+      detail = [alias, connectionState.deviceName].filter(Boolean).join(' · ') || '墨水屏已就绪，可以开始操作。';
       status = 'connected';
     } else if (!supported) {
       label = '蓝牙暂不可用';
@@ -142,7 +143,110 @@
     }
     setText('connectionLabel', label);
     setText('connectionDetail', detail);
+    updateDeviceControls();
     if (refreshNavigation) refreshNavigation();
+  }
+
+  const DEVICE_LIST = 'epd.localDevices.v1';
+  function savedDevices() {
+    try {
+      const records = JSON.parse(global.localStorage.getItem(DEVICE_LIST));
+      return Array.isArray(records) ? records.filter(record => typeof record?.id === 'string') : [];
+    } catch (_) { return []; }
+  }
+
+  function rememberDevice(id, name, profile) {
+    const records = savedDevices();
+    const previous = records.find(item => item.id === id);
+    const updated = [{ ...previous, id, name, profile }, ...records.filter(item => item.id !== id)];
+    global.localStorage.setItem(DEVICE_LIST, JSON.stringify(updated));
+    populateDevices(id);
+  }
+
+  function populateDevices(id) {
+    const select = byId('savedDevice');
+    if (!select?.replaceChildren) return;
+    select.replaceChildren();
+    const records = savedDevices();
+    for (const record of records) {
+      const option = getDocument().createElement('option');
+      option.value = record.id;
+      option.textContent = [record.alias, record.name, record.profile].filter(Boolean).join(' · ');
+      select.appendChild(option);
+    }
+    if (records.some(item => item.id === id)) select.value = id;
+    updateDeviceControls(true);
+  }
+
+  function updateDeviceControls(selectionChanged = false) {
+    const select = byId('savedDevice');
+    if (!select?.options) return;
+    const id = select.value;
+    const locked = connectionState.connecting || connectionState.busy;
+    const other = connectionState.connected && connectionState.deviceId !== id;
+    select.disabled = !!locked || !id;
+    byId('savedConnect').disabled = !id || !!locked || !!connectionState.connected ||
+      !supportsBluetooth() || (!global.navigator.bluetooth.getDevices && id !== connectionState.deviceId);
+    for (const action of ['deviceAlias', 'saveAlias', 'forgetDevice'])
+      byId(action).disabled = !id || !!locked;
+    byId('savePreset').disabled = !id || !!locked || other;
+    byId('loadPreset').disabled = !id || !!locked || other || select.dataset.preset !== 'yes';
+    if (!selectionChanged) return;
+    const record = savedDevices().find(item => item.id === id);
+    byId('deviceAlias').value = record?.alias || '';
+    select.dataset.preset = record?.preset ? 'yes' : 'no';
+    byId('loadPreset').disabled = !!locked || other || !record?.preset;
+    setText('devicePresetHint', !record ? '暂无记录，请先连接一台设备。' : record.preset
+      ? '本地方案保存于 ' + new Date(record.preset.time).toLocaleString() : '尚未为这台设备保存方案。');
+  }
+
+  function initDevices() {
+    const select = byId('savedDevice');
+    if (!select?.options) return;
+    populateDevices();
+    select.addEventListener('change', () => updateDeviceControls(true));
+    byId('savedConnect').addEventListener('click', () => global.reConnect(select.value));
+    for (const action of ['saveAlias', 'savePreset', 'loadPreset', 'forgetDevice']) {
+      byId(action).addEventListener('click', () => {
+        const records = savedDevices(), id = select.value;
+        const record = records.find(item => item.id === id);
+        if (!record) return populateDevices();
+        try {
+          if (action === 'saveAlias') {
+            record.alias = byId('deviceAlias').value.trim().slice(0, 24);
+          } else if (action === 'savePreset') {
+            const todo = global.TodoCalendar.exportJSON();
+            if (record.preset && !global.confirm('用当前网页的待办和图片参数替换所选设备的本地方案？')) return;
+            const { algorithm, strength, contrast } = global.imageAdjustmentSettings();
+            record.preset = { time: Date.now(), todo, algorithm, strength, contrast };
+          } else if (action === 'loadPreset') {
+            if (!record.preset) return populateDevices(id);
+            const { todo, algorithm, strength, contrast } = record.preset;
+            if (![...byId('ditherAlg').options].some(option => option.value === algorithm) ||
+                !Number.isFinite(strength) || strength < 0 || strength > 5 ||
+                !Number.isFinite(contrast) || contrast < 0.5 || contrast > 2)
+              throw new Error('本地方案参数无效，请重新保存。');
+            if (!global.confirm('载入所选方案会替换当前网页的待办草稿、未提交的表单和图片参数。继续吗？')) return;
+            global.TodoCalendar.importJSON(todo);
+            global.restoreImageAdjustments({ algorithm, strength, contrast });
+            global.rememberImageAdjustments();
+            global.applyDither();
+            notify('已载入本地方案，未写入设备。');
+            return;
+          } else {
+            if (!global.confirm('移除所选设备的本地记录、备注和方案？设备数据及浏览器蓝牙授权不变。')) return;
+            records.splice(records.indexOf(record), 1);
+            if (global.localStorage.getItem('epd.lastDeviceId') === id)
+              global.localStorage.removeItem('epd.lastDeviceId');
+          }
+          global.localStorage.setItem(DEVICE_LIST, JSON.stringify(records));
+          populateDevices(id);
+          updateConnection({});
+          if (action === 'forgetDevice') global.updateButtonStatus?.();
+          notify(action === 'forgetDevice' ? '本地记录已移除。' : '已保存到此浏览器。');
+        } catch (error) { notify('操作未完成，' + error.message, true); }
+      });
+    }
   }
 
   function initTheme() {
@@ -324,6 +428,18 @@
       if (viewport) viewport.scrollTop = 0;
     };
     const scrollPositions = new Map();
+    const pagePositions = new Map();
+    const visual = global.visualViewport;
+    const keyboard = () => {
+      const doc = getDocument();
+      const typing = doc.activeElement?.matches?.('input,textarea,[contenteditable=true]');
+      setClass(doc.body, 'soft-keyboard', !!typing && global.innerHeight - visual.height > 120);
+    };
+    if (visual?.addEventListener) {
+      visual.addEventListener('resize', keyboard);
+      getDocument().addEventListener('focusin', keyboard);
+      getDocument().addEventListener('focusout', () => global.setTimeout(keyboard, 0));
+    }
     let activeId = null;
     const activate = (id, focus = false) => {
       const requested = items.find(item => item.id === id);
@@ -334,7 +450,10 @@
         global.history.replaceState(global.history.state, '', '#' + current.id);
       }
       const changed = activeId !== current.id;
-      if (changed && viewport && activeId && !documentFlow()) scrollPositions.set(activeId, viewport.scrollTop);
+      if (changed && viewport && activeId) {
+        if (documentFlow()) pagePositions.set(activeId, global.scrollY || 0);
+        else scrollPositions.set(activeId, viewport.scrollTop);
+      }
       // Keep every panel mounted: Bluetooth, transfers and editor state stay alive.
       for (const item of items) {
         const selected = item === current;
@@ -345,7 +464,11 @@
       }
       activeId = current.id;
       if (viewport && changed) {
-        if (documentFlow()) scrollToTop();
+        if (documentFlow()) {
+          const top = pagePositions.get(activeId);
+          if (top && global.scrollTo) global.scrollTo({ top, behavior: 'instant' });
+          else scrollToTop();
+        }
         else viewport.scrollTop = scrollPositions.get(activeId) || 0;
       }
       ensureWorkspaceTools(current.id);
@@ -373,6 +496,7 @@
         // Change the URL without navigating or running the page initialization again.
         global.history.pushState(global.history.state, '', hash);
       }
+      if (activeId === item.id && !focus) scrollToTop();
       activate(item.id, focus);
     };
     items.forEach(item => {
@@ -753,6 +877,25 @@
     catch (error) { global.URL.revokeObjectURL(url); throw error; }
   }
 
+  function exportDiagnostics() {
+    if (!global.confirm('诊断文件会包含设备状态、资源版本和本页最近的连接日志。日志可能含设备名称或个人内容，分享前请检查。仅下载到本机。')) return;
+    const text = id => byId(id)?.innerText?.trim() || byId(id)?.textContent?.trim() || '—';
+    const logs = Array.from(byId('log')?.children || [], line => line.textContent);
+    const timestamp = new Date().toISOString();
+    const lines = ['墨水屏控制台 · ' + timestamp, text('connectionLabel'),
+      '设备类型 ' + text('firmwareProfile'), '固件 ' + text('firmwareVersion'),
+      '电压 ' + text('batteryVoltage'), '蓝牙可用长度设置 ' + (byId('mtusize')?.value || '—'),
+      'Web Bluetooth ' + (supportsBluetooth() ? '可用' : '不可用'),
+      '屏幕常亮接口 ' + (global.navigator?.wakeLock ? '支持' : '不可用'),
+      '窗口 ' + global.innerWidth + ' × ' + global.innerHeight,
+      '', text('deviceResourceVersions'), '', '最近的连接日志', ...logs.slice(-200)];
+    try {
+      downloadBlob(new global.Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }),
+        'epd-diagnostics-' + timestamp.replace(/[:.]/g, '-') + '.txt');
+      notify('已导出诊断文件。');
+    } catch (_) { notify('诊断导出失败，请重试。', true); }
+  }
+
   function exportLog() {
     const log = byId('log');
     const lines = log && log.children ? Array.from(log.children).map(line => line.textContent).join('\n') : '';
@@ -881,6 +1024,7 @@
     if (initialized) return;
     initialized = true;
     initTheme();
+    initDevices();
     initResourceSteps();
     initNavigation();
     initImageDrop();
@@ -893,6 +1037,7 @@
     });
     const actions = {
       exportLogButton: exportLog,
+      exportDiagnostics: exportDiagnostics,
       downloadPreviewButton: downloadPreview,
       resetImageAdjustmentsButton: resetImageAdjustments,
     };
@@ -903,7 +1048,7 @@
     updateConnection(connectionState);
   }
 
-  global.ConsoleUI = { init, initTheme, updateConnection, noteActivity, validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments, ensureLazyWorkspaceBundle };
+  global.ConsoleUI = { init, initTheme, rememberDevice, updateConnection, noteActivity, validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments, ensureLazyWorkspaceBundle };
   const doc = getDocument();
   if (doc) {
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init, { once: true });

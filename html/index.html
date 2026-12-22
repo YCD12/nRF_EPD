@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261222d">
+	<link rel="stylesheet" href="css/main.css?v=20261222e">
 </head>
 
 <body class="workspace-shell">
@@ -61,11 +61,11 @@
 			<button type="button" class="secondary" onclick="extendConnection()">继续连接</button>
 		</div>
 		<nav id="workspaceNav" class="workspace-nav" aria-label="控制台导航">
-			<a class="active" href="#deviceConnection" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10M7 17L17 7M12 3v18"/></svg></span><span class="nav-label">设备连接</span></a>
-			<a href="#imageWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 15l-5-5L5 19"/></svg></span><span class="nav-label">图片工作台</span></a>
-			<a href="#todoWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></span><span class="nav-label">待办事项</span></a>
-			<a href="#calendarWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span><span class="nav-label">日期标注</span></a>
-			<a href="#externalResources"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><span class="nav-label">设备资源</span></a>
+			<a class="active" href="#deviceConnection" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10M7 17L17 7M12 3v18"/></svg></span><span class="nav-label">设备连接</span><span class="nav-short" aria-hidden="true">设备</span></a>
+			<a href="#imageWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 15l-5-5L5 19"/></svg></span><span class="nav-label">图片工作台</span><span class="nav-short" aria-hidden="true">图片</span></a>
+			<a href="#todoWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></span><span class="nav-label">待办事项</span><span class="nav-short" aria-hidden="true">待办</span></a>
+			<a href="#calendarWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span><span class="nav-label">日期标注</span><span class="nav-short" aria-hidden="true">标注</span></a>
+			<a href="#externalResources"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><span class="nav-label">设备资源</span><span class="nav-short" aria-hidden="true">资源</span></a>
 		</nav>
 		<div id="workspaceViewport" class="workspace-viewport" tabindex="-1" aria-label="功能内容">
 		<div id="deviceConnectionPanel" class="overview-grid" data-workspace-panel="deviceConnection">
@@ -140,7 +140,7 @@
 					<button id="saveLiteIdleButton" type="button" onclick="saveLiteIdleTimeout()" disabled>保存连接设置</button>
 					<p id="liteIdleState" role="status"></p>
 				</div>
-				<div class="flex-group">
+				<div class="flex-group connect-actions">
 					<button id="connectbutton" type="button" class="primary" onclick="preConnect()">连接设备</button>
 					<button id="reconnectbutton" type="button" class="secondary" onclick="reConnect()">重连</button>
 					<button id="deviceFilterToggle" type="button" class="secondary" onclick="toggleDeviceFilter()">不过滤设备</button>
@@ -178,6 +178,23 @@
 				<button type="button" id="calendarQuickSync" class="secondary" disabled>同步今年日历</button>
 				<span id="calendarQuickStatus" class="field-hint" role="status">连接后可校时、核对农历节气和休班安排。</span>
 			</div>
+			<details class="help-details local-devices" id="localDevices">
+				<summary>我的设备与本地方案</summary>
+				<p class="field-hint">成功连接过的设备会列在这里。备注和方案仅保存在此浏览器，切换设备不会自动替换编辑内容。</p>
+				<div class="device-fields">
+					<label>已连接过的设备<select id="savedDevice"></select></label>
+					<button id="savedConnect" type="button" class="secondary">连接所选设备</button>
+					<label>设备备注<input type="text" id="deviceAlias" maxlength="24" placeholder="例如：书房日历"></label>
+					<button id="saveAlias" type="button" class="secondary">保存备注</button>
+				</div>
+				<p id="devicePresetHint" class="field-hint" role="status"></p>
+				<div class="flex-group">
+					<button id="savePreset" type="button" class="secondary">保存当前方案</button>
+					<button id="loadPreset" type="button" class="secondary">载入方案</button>
+					<button id="forgetDevice" type="button" class="secondary">移除记录</button>
+				</div>
+				<p class="field-hint">方案包含待办清单、待办显示设置和图片处理参数。载入只替换网页草稿，不会向设备写入。</p>
+			</details>
 			<div id="annualUpdates" class="holiday-overview" role="status" hidden>
 				<div id="calendarCheck"></div>
 				<div id="holidayCheck"></div>
@@ -186,7 +203,7 @@
 					<button id="reviewHolidays" type="button" class="secondary" hidden>查看休班安排</button>
 				</div>
 			</div>
-			<details class="help-details connection-log"><summary>连接日志与诊断</summary><div class="log-toolbar"><span class="dfu-hint">保留最近 200 条记录</span><div class="flex-group"><button id="exportLogButton" type="button" class="secondary">导出日志</button><button type="button" class="secondary" onclick="clearLog()">清空</button></div></div><div class="log-container" id="log" aria-label="蓝牙连接日志"></div></details>
+			<details class="help-details connection-log"><summary>连接日志与诊断</summary><div class="log-toolbar"><span class="dfu-hint">保留最近 200 条记录</span><div class="flex-group"><button id="exportDiagnostics" type="button" class="secondary">导出诊断</button><button id="exportLogButton" type="button" class="secondary">导出日志</button><button type="button" class="secondary" onclick="clearLog()">清空</button></div></div><div class="log-container" id="log" aria-label="蓝牙连接日志"></div></details>
 		</section>
 		<section id="deviceControls" class="section" aria-labelledby="controlsHeading">
 			<div class="section-heading"><div><p class="section-kicker">QUICK ACTIONS</p><h2 id="controlsHeading">设备控制</h2></div><span class="device-badge">时间同步</span></div>
@@ -700,6 +717,7 @@
 				<label><input id="externalResourceForce" type="checkbox"> 强制重写未变化资源</label>
 				</div>
 				<p class="dfu-hint">保持蓝牙连接也可切换模式并刷新屏幕；资源写入期间暂停刷新。断开后时钟继续运行，蓝牙按原策略间歇广播。单张图片仍直接传入屏幕 RAM。</p>
+				<p id="resourcePlan" class="resource-plan" role="status" hidden></p>
 				<div id="externalResourceStatus" class="dfu-hint">连接设备后自动读取外置 Flash 分区状态。</div>
 				<progress id="externalResourceProgress" max="1" value="0" aria-label="设备资源传输进度"></progress>
 				<p id="externalResourceReadbackStatus" class="dfu-hint" role="status">完整回读设备资源后，可保存为 ZIP。</p>
@@ -874,26 +892,26 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261222d"></script>
-	<script defer src="js/china_holidays.js?v=20261222d"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261222d"></script>
-	<script defer src="js/calendar_sync.js?v=20261222d"></script>
-	<script defer src="js/dithering.js?v=20261222d"></script>
-	<script defer src="js/paint.js?v=20261222d"></script>
-	<script defer src="js/paint_schedule.js?v=20261222d"></script>
-	<script defer src="js/crop.js?v=20261222d"></script>
-	<script defer src="js/rle.js?v=20261222d"></script>
-	<script defer src="js/ble_transfer.js?v=20261222d"></script>
-	<script defer src="js/calendar_annotations.js?v=20261222d"></script>
-	<script defer src="js/resource_store.js?v=20261222d"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261222d"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261222d"></script>
-	<script defer src="js/resource_builder.js?v=20261222d"></script>
-	<script defer src="js/todo_sync.js?v=20261222d"></script>
-	<script defer src="js/todo_calendar.js?v=20261222d"></script>
-	<script defer src="js/console_ui.js?v=20261222d"></script>
-	<script defer src="js/first_use.js?v=20261222d"></script>
-	<script defer src="js/site_statistics.js?v=20261222d"></script>
+	<script defer src="js/main.js?v=20261222e"></script>
+	<script defer src="js/china_holidays.js?v=20261222e"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261222e"></script>
+	<script defer src="js/calendar_sync.js?v=20261222e"></script>
+	<script defer src="js/dithering.js?v=20261222e"></script>
+	<script defer src="js/paint.js?v=20261222e"></script>
+	<script defer src="js/paint_schedule.js?v=20261222e"></script>
+	<script defer src="js/crop.js?v=20261222e"></script>
+	<script defer src="js/rle.js?v=20261222e"></script>
+	<script defer src="js/ble_transfer.js?v=20261222e"></script>
+	<script defer src="js/calendar_annotations.js?v=20261222e"></script>
+	<script defer src="js/resource_store.js?v=20261222e"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261222e"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261222e"></script>
+	<script defer src="js/resource_builder.js?v=20261222e"></script>
+	<script defer src="js/todo_sync.js?v=20261222e"></script>
+	<script defer src="js/todo_calendar.js?v=20261222e"></script>
+	<script defer src="js/console_ui.js?v=20261222e"></script>
+	<script defer src="js/first_use.js?v=20261222e"></script>
+	<script defer src="js/site_statistics.js?v=20261222e"></script>
 </body>
 
 </html>
