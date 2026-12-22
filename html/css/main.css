@@ -171,6 +171,9 @@ body.debug-mode .debug { display: flex !important; }
 #rgbLedControls button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor; }
 .connection-badge, .device-badge, #orientationBadge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--surface-soft); color: var(--muted-color); font-size: 12px; font-weight: 500; }
 .connection-badge { border-radius: 999px; }
+.idle-notice { position: fixed; z-index: 2900; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: 94vw; padding: 10px 14px; color: var(--warning-color); background: var(--warning-bg); border: 1px solid currentColor; border-radius: 12px; font-size: 13px; }
+.idle-notice button { flex: none; }
+#imageTransferProgress { display: block; width: 100%; height: 7px; margin-top: 5px; accent-color: var(--primary-color); }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .connection-badge.is-connected { background: var(--success-bg); color: var(--success-color); border-color: var(--success-color); }
 .connection-badge.is-connecting, .connection-badge.is-busy { background: var(--accent-bg); color: var(--accent-text); border-color: var(--primary-color); }

@@ -151,7 +151,13 @@ function boundedGattWrite(characteristic, bytes, withResponse) {
   });
   const send = withResponse ? 'writeValueWithResponse' : 'writeValueWithoutResponse';
   try {
-    return Promise.race([characteristic[send](bytes), deadline]).finally(cleanup);
+    const pending = Promise.race([characteristic[send](bytes), deadline]).finally(cleanup);
+    if (liteIdleTimeout > 0 && characteristic === epdCharacteristic) {
+      pending.then(() => {
+        if (generation === connectionGeneration) window.ConsoleUI?.noteActivity?.();
+      }).catch(() => {});
+    }
+    return pending;
   } catch (error) {
     cleanup();
     throw error;
@@ -984,6 +990,22 @@ async function requestLiteIdleTimeout(op, payload, owner, timeoutMs) {
   return response[5] | response[6] << 8;
 }
 
+// A user-initiated read extends the current idle window without changing saved settings.
+async function extendConnection() {
+  if (!gattServer?.connected || isConnecting || DeviceOperations.current || !liteIdleTimeout) return false;
+  return runDeviceOperation('idle-timeout', async owner => {
+    try {
+      const timeout = await requestLiteIdleTimeout(0, [], owner, LITE_PANEL_REPLY_TIMEOUT_MS);
+      liteIdleTimeout = timeout;
+      showToast(timeout ? '已继续连接，空闲约 ' + timeout + ' 秒后断开' : '设备已设置为一直连接');
+      return true;
+    } catch (error) {
+      if (DeviceOperations.current === owner) showToast('未确认连接状态，请检查设备', 4200);
+      throw error;
+    }
+  });
+}
+
 async function saveLiteIdleTimeout() {
   return runDeviceOperation('idle-timeout', async owner => {
     const state = document.getElementById('liteIdleState');
@@ -1067,7 +1089,21 @@ let logToConsole = true;
 let toastTimer = null;
 let screenQuarterTurns = 0; // 面板从原生方向顺时针转过的 90° 次数，独立于照片旋转。
 let isConnecting = false;
-let clearLogOnNextSuccessfulConnect = false;
+const LAST_DEVICE_KEY = 'epd.lastDeviceId';
+let connectionPhase = '', disconnectHint = '', manualDisconnectDevice = null;
+
+function lastAuthorizedId() {
+  try {
+    if (webBluetoothSupported() && navigator.bluetooth.getDevices)
+      return window.localStorage?.getItem(LAST_DEVICE_KEY);
+  } catch (_) { /* Storage may be disabled. */ }
+  return null;
+}
+
+function showConnectionPhase(message) {
+  connectionPhase = message;
+  window.ConsoleUI?.updateConnection?.({ connecting: true, phase: message });
+}
 let lastWeekStartSent = null;
 let internalDisconnectInProgress = false;
 let internalDisconnectSuppressUntil = 0;
@@ -1226,6 +1262,7 @@ async function withTimeout(promise, timeoutMs, timeoutMessage) {
 }
 
 function resetVariables() {
+  manualDisconnectDevice = null;
   for (const cancel of pendingGattWrites) cancel();
   pendingGattWrites.clear();
   DeviceOperations.current = null;
@@ -1456,16 +1493,27 @@ async function writeRawPacket(bytes, owner = null) {
 }
 
 // CRC-verified image transfer; a failed sequential stream restarts its layer.
-async function writeImageCRC(data, step = 'bw', owner = null, blocks = null) {
-  const stepName = step === 'bw' ? '黑白' : '颜色';
-
-  await BleTransfer.sendImageWithResume(data, step, (sent, total, speedInfo) => {
+async function writeImageCRC(data, step = 'bw', owner = null, blocks = null, offset = 0, size = data.length) {
+  const name = step === 'bw' ? '黑白' : step === 'red' ? '红色' : '颜色';
+  // Count original bytes even when RLE blocks differ in size or a retry restarts the layer.
+  let layerBytes = 0;
+  const progress = document.getElementById('imageTransferProgress');
+  await BleTransfer.sendImageWithResume(data, step, (sent, total, info) => {
     if (owner) DeviceOperations.assert(owner);
-    if (speedInfo) {
-      setStatus(`${stepName}块(CRC): ${sent}/${total}, ${BleTransfer.getSpeedString()}, ${speedInfo.elapsed}s`);
-    } else {
-      setStatus(`${stepName}块(CRC): ${sent}/${total}`);
+    if (sent === 1) layerBytes = 0;
+    layerBytes += blocks?.[sent - 1]?.rawBytes ?? data.length / total;
+    const done = Math.min(size, offset + layerBytes);
+    if (progress) {
+      progress.max = size;
+      progress.value = done;
+      progress.hidden = false;
     }
+    const speed = info?.bytesPerSecond;
+    const eta = speed > 0 ? Math.ceil((size - done) / speed) : 0;
+    const stats = speed > 0 ? ' · ' + (speed / 1024).toFixed(1) + ' KiB/s' : '';
+    const remaining = sent === total ? ' · 等待图层校验' : eta > 0 ? ' · 预计剩余 ' + eta + ' 秒' : '';
+    setStatus(name + '图层 · ' + Math.floor(100 * done / size) + '% · ' +
+      (done / 1024).toFixed(1) + ' / ' + (size / 1024).toFixed(1) + ' KiB' + stats + remaining);
   }, owner, blocks);
   return true;
 }
@@ -1650,7 +1698,9 @@ async function disconnectFromConsole() {
       addLog('设备已回传校准后的时间，正在断开。');
     }
     if (device !== bleDevice || !device.gatt.connected) return false;
-    device.gatt.disconnect();
+    manualDisconnectDevice = device;
+    try { device.gatt.disconnect(); }
+    catch (error) { manualDisconnectDevice = null; throw error; }
     return true;
   });
 }
@@ -1815,6 +1865,9 @@ async function sendImageOperation(owner) {
   startTime = operationStartedAt;
   const status = document.getElementById("status");
   status.operation = owner;
+  const progress = document.getElementById('imageTransferProgress');
+  if (progress) progress.hidden = true;
+  setStatus('正在准备图片，请保持页面在前台…');
   status.parentElement.style.display = "block";
   const hideStatusBar = () => {
     if (owner.generation === connectionGeneration && status.operation === owner) status.parentElement.style.display = "none";
@@ -1880,9 +1933,15 @@ async function sendImageOperation(owner) {
     // Check every layer before the first RESET. In particular, a highly
     // compressible black plane does not guarantee that the red one fits.
     const plans = layers.map(([data, step]) => BleTransfer.planLayer(data, step));
-    for (const [i, [data, step]] of layers.entries()) await writeImageCRC(data, step, owner, plans[i]);
+    const size = layers.reduce((sum, [data]) => sum + data.length, 0);
+    let offset = 0;
+    for (const [i, [data, step]] of layers.entries()) {
+      await writeImageCRC(data, step, owner, plans[i], offset, size);
+      offset += data.length;
+    }
   } catch (e) {
     if (DeviceOperations.current !== owner) return;
+    showToast('图片传输失败，请检查连接后重新发送。详情见操作日志。', 4600);
     addLog(`传图失败: ${e.message || e}`);
     updateButtonStatus();
     hideStatusBar();
@@ -1894,6 +1953,7 @@ async function sendImageOperation(owner) {
   const transferTime = ((transferFinishedAt - transferStartedAt) / 1000).toFixed(3);
   const transferCompletion = `传图完成！传图耗时: ${transferTime}s，等待屏幕刷新…`;
   addLog(transferCompletion);
+  if (progress) progress.hidden = true;
   setStatus(transferCompletion);
   const confirmsRefresh = EpdFirmwarePolicy.isNewFirmware(appVersion);
   const refreshStartedAt = new Date().getTime();
@@ -1909,6 +1969,7 @@ async function sendImageOperation(owner) {
       showToast(disconnectedTip);
     } else {
       addLog('刷新指令发送失败，图片数据可能已过期，请重新发送完整图片。');
+      showToast('屏幕刷新未确认，请重新发送完整图片。', 4600);
     }
     hideStatusBar();
     return;
@@ -1921,6 +1982,10 @@ async function sendImageOperation(owner) {
     : `图片发送完成！传图耗时: ${transferTime}s · 刷新指令已发送，屏幕刷新中。`;
   addLog(completion);
   setStatus(completion);
+  if (confirmsRefresh) {
+    owner.refreshConfirmed = true;
+    showToast('图片已刷新到屏幕');
+  }
   if (!confirmsRefresh) addLog("屏幕刷新完成前请不要操作。");
   // 刷新确认后主动让面板进入睡眠以省电：命令无响应等待，失败只记录日志，
   // 不改变本次图片发送已成功的结果。旧固件（无 0xAB 刷新确认）不发。
@@ -2236,7 +2301,10 @@ function updateButtonStatus(forceDisabled = false) {
   const status = forceDisabled || DeviceOperations.current ? 'disabled' : (connected ? null : 'disabled');
   updateRgbLedControls(!!status || isConnecting);
   const reconnect = document.getElementById('reconnectbutton');
-  if (reconnect) reconnect.disabled = !bleDevice || connected || isConnecting;
+  if (reconnect) {
+    reconnect.disabled = connected || isConnecting || (!bleDevice && !lastAuthorizedId());
+    reconnect.textContent = !bleDevice && !reconnect.disabled ? '重连上次设备' : '重连';
+  }
   updateImageActions(!!status);
   for (const id of ['sendcmdbutton', 'calendarmodebutton', 'clockmodebutton',
                     'clearscreenbutton', 'restartbutton', 'setDriverbutton']) {
@@ -2300,6 +2368,7 @@ function updateButtonStatus(forceDisabled = false) {
     window.ConsoleUI.updateConnection({
       connected,
       connecting: isConnecting,
+      phase: connectionPhase, disconnectHint, idleSeconds: liteIdleTimeout,
       busy: !!(forceDisabled || DeviceOperations.current),
       deviceName: bleDevice && bleDevice.name ? bleDevice.name : '',
       operation: DeviceOperations.current ? DeviceOperations.current.kind : '',
@@ -2311,14 +2380,25 @@ function disconnect() {
   const isInternalRetryDisconnect = internalDisconnectInProgress || Date.now() < internalDisconnectSuppressUntil;
   const supportsIdleDisconnect = !!(deviceCapabilities & (1 << 13));
   const idleEnabled = supportsIdleDisconnect && liteIdleTimeout !== 0;
+  const operation = manualDisconnectDevice && manualDisconnectDevice === bleDevice
+    ? 'disconnecting' : DeviceOperations.current?.kind;
+  if (!isInternalRetryDisconnect) {
+    disconnectHint = manualDisconnectDevice ? '已主动断开，可点击「重连」再次连接。'
+      : operation === 'restarting' ? '设备正在重启，请稍后点击「重连」。'
+      : DeviceOperations.current?.refreshConfirmed ? '图片已刷新，蓝牙连接已断开。'
+      : operation === 'image' ? '传图期间连接断开，刷新结果未确认。请重连后检查屏幕。'
+      : idleEnabled ? '连接已断开，可能是空闲省电或信号中断。请点击「重连」。'
+      : '连接已断开，请确认设备供电和广播状态，再点击「重连」。';
+    if (operation === 'image' || (!isConnecting && !operation && bleDevice))
+      showToast(disconnectHint, 4800);
+  }
   resetVariables();
   updateButtonStatus();
   updateBatteryVoltageDisplay(null);
   updateFirmwareVersionDisplay(null);
   if (!isInternalRetryDisconnect) {
-    clearLogOnNextSuccessfulConnect = true;
     lastWeekStartSent = null;
-    addLog(idleEnabled
+    addLog(operation === 'disconnecting' || operation === 'restarting' ? disconnectHint : idleEnabled
       ? '设备已断开；支持空闲省电断连，继续操作请点击“重新连接”。'
       : '已断开连接.');
     if (supportsIdleDisconnect) setStatus('设备已断开，请点击“重新连接”继续操作。');
@@ -2769,6 +2849,7 @@ async function preConnect() {
     resetVariables();
     isConnecting = true;
     try {
+      showConnectionPhase('请选择要连接的墨水屏');
       const selected = await requestBleDevice();
       if (!selected) return;
       if (selected !== bleDevice) {
@@ -2791,6 +2872,8 @@ async function preConnect() {
       return;
     } finally {
       isConnecting = false;
+      connectionPhase = '';
+      updateButtonStatus();
     }
 
     bleDevice.addEventListener('gattserverdisconnected', disconnect);
@@ -2808,7 +2891,29 @@ async function reConnect() {
     if (typeof showToast === 'function') showToast(BLE_UNSUPPORTED_SHORT, 4600);
     return false;
   }
-  if (bleDevice?.gatt.connected) {
+  if (!bleDevice) {
+    const id = lastAuthorizedId();
+    if (!id) return preConnect();
+    isConnecting = true;
+    try {
+      showConnectionPhase('正在查找上次授权的设备');
+      const devices = await withTimeout(navigator.bluetooth.getDevices(), 5000, '授权列表读取超时');
+      const saved = devices.find(device => device.id === id && device.gatt);
+      if (!saved) throw new Error('未找到上次授权的设备');
+      saved.addEventListener('gattserverdisconnected', disconnect);
+      bleDevice = saved;
+    } catch (error) {
+      disconnectHint = '无法重连上次设备，请点击「连接设备」重新选择。';
+      addLog(error.message || disconnectHint);
+      showToast(disconnectHint, 4200);
+      return false;
+    } finally {
+      isConnecting = false;
+      connectionPhase = '';
+      updateButtonStatus();
+    }
+  }
+  if (bleDevice?.gatt.connected && gattServer?.connected) {
     isConnecting = true;
     try {
       bleDevice.gatt.disconnect();
@@ -3043,12 +3148,7 @@ async function connect() {
   const CONNECT_TIMEOUT_MS = 9000;
   const SERVICE_TIMEOUT_MS = 12000;
   const CHARACTERISTIC_TIMEOUT_MS = 7000;
-  let reconnectKeepFromIndex = null;
-  if (clearLogOnNextSuccessfulConnect) {
-    const log = document.getElementById('log');
-    reconnectKeepFromIndex = log ? log.childNodes.length : 0;
-  }
-
+  disconnectHint = '';
   try {
     for (let retry = 0; retry < MAX_CONNECT_RETRIES; retry++) {
       let phase = '建立 GATT 连接';
@@ -3063,6 +3163,7 @@ async function connect() {
           }
         }
 
+        showConnectionPhase(retry ? '正在重试连接 ' + (retry + 1) + '/' + MAX_CONNECT_RETRIES : '正在建立蓝牙连接');
         startedAt = Date.now();
         addLog("正在连接: " + targetDevice.name);
         if (targetDevice.gatt.connected) {
@@ -3097,6 +3198,7 @@ async function connect() {
         targetDevice.addEventListener?.('gattserverdisconnected', onLost);
         try {
           phase = '发现 EPD 服务';
+          showConnectionPhase('正在查找设备服务');
           const service = await withTimeout(
             Promise.race([lost, server.getPrimaryService('62750001-d828-918d-fb46-b6c11c675aec')]),
             SERVICE_TIMEOUT_MS, `获取服务超时(${SERVICE_TIMEOUT_MS}ms)`
@@ -3161,6 +3263,8 @@ async function connect() {
           internalDisconnectInProgress = false;
           internalDisconnectSuppressUntil = 0;
           disconnect();
+          disconnectHint = '连接失败，请检查设备是否在广播，或重新选择设备。';
+          showToast(disconnectHint, 4600);
           return;
         }
       }
@@ -3168,6 +3272,7 @@ async function connect() {
 
     const connectedCharacteristic = epdCharacteristic;
     const generation = connectionGeneration;
+    showConnectionPhase('正在读取固件版本和设备型号');
     setupOperation = DeviceOperations.begin('connecting');
     const ensureConnected = () => {
       if (generation !== connectionGeneration || targetDevice !== bleDevice ||
@@ -3187,6 +3292,7 @@ async function connect() {
       throw new Error(`无法读取固件版本，请使用与设备固件匹配的网页：${e.message || e}`);
     }
     ensureConnected();
+    showConnectionPhase('正在初始化设备并读取设置');
     if (appVersion < NEW_WEB_MIN_FIRMWARE_VERSION) {
       window.SiteStats?.connected(targetDevice.name, appVersion);
       const action = await showLegacyFirmwareDialog(appVersion);
@@ -3293,15 +3399,11 @@ async function connect() {
         addLog('未能核对设备日历：' + error.message);
       }
     }
-    if (clearLogOnNextSuccessfulConnect) {
-      if (reconnectKeepFromIndex != null) {
-        clearLogBeforeIndex(reconnectKeepFromIndex);
-      } else {
-        clearLog();
-      }
-      clearLogOnNextSuccessfulConnect = false;
-      addLog('已重新连接，历史日志已清空。');
-    }
+    ensureConnected();
+    disconnectHint = '';
+    try {
+      if (targetDevice.id) window.localStorage?.setItem(LAST_DEVICE_KEY, targetDevice.id);
+    } catch (_) { /* Same-page reconnect is still available. */ }
 
     document.getElementById("connectbutton").innerHTML = '断开';
     window.SiteStats?.connected(targetDevice.name, appVersion, deviceCapabilitiesKnown ? deviceCapabilities : null, deviceModelId);
@@ -3320,9 +3422,12 @@ async function connect() {
         catch (error) { addLog(`断开蓝牙失败: ${error.message || error}`); }
       }
       if (gattServer || epdCharacteristic) disconnect();
+      disconnectHint = '设备初始化失败，请检查操作日志后重连。';
+      showToast(disconnectHint, 4600);
     }
   } finally {
     isConnecting = false;
+    connectionPhase = '';
     if (setupOperation) DeviceOperations.end(setupOperation);
     updateButtonStatus();
   }
@@ -3438,16 +3543,6 @@ function addLog(logTXT, action = '') {
 function clearLog() {
   const log = document.getElementById('log');
   if (log) log.innerHTML = '';
-}
-
-function clearLogBeforeIndex(index) {
-  const log = document.getElementById("log");
-  if (!log || index <= 0) return;
-  const removeCount = Math.min(index, log.childNodes.length);
-  for (let i = 0; i < removeCount; i++) {
-    if (!log.firstChild) break;
-    log.removeChild(log.firstChild);
-  }
 }
 
 function fillCanvas(style) {

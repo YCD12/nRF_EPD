@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261222b">
+	<link rel="stylesheet" href="css/main.css?v=20261222c">
 </head>
 
 <body class="workspace-shell">
@@ -56,6 +56,10 @@
 				<button id="openDfuPageButton" type="button" class="secondary" onclick="openDfuPage()" disabled>固件升级</button>
 			</div>
 		</header>
+		<div id="idleNotice" class="idle-notice" hidden>
+			<span role="status">设备即将因空闲断开，继续连接可延长本次使用时间。</span>
+			<button type="button" class="secondary" onclick="extendConnection()">继续连接</button>
+		</div>
 		<nav id="workspaceNav" class="workspace-nav" aria-label="控制台导航">
 			<a class="active" href="#deviceConnection" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10M7 17L17 7M12 3v18"/></svg></span><span class="nav-label">设备连接</span></a>
 			<a href="#imageWorkspace"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 15l-5-5L5 19"/></svg></span><span class="nav-label">图片工作台</span></a>
@@ -67,7 +71,7 @@
 		<div id="deviceConnectionPanel" class="overview-grid" data-workspace-panel="deviceConnection">
 		<section id="deviceConnection" class="section connection-section" aria-labelledby="connectionHeading" tabindex="-1">
 			<div class="section-heading"><div><p class="section-kicker">01 / CONNECT</p><h2 id="connectionHeading">设备连接</h2></div></div>
-			<p id="connectionDetail" class="section-note">连接后读取设备信息，选择显示模式或点击「断开」时校时。</p>
+			<p id="connectionDetail" role="status" class="section-note">连接后读取设备信息，选择显示模式或点击「断开」时校时。</p>
 			<div class="flex-container">
 				<div id="liteHolidaySettings" class="flex-group" hidden>
 					<label for="liteHolidayFile">年度节假日和调休表（JSON）</label>
@@ -316,7 +320,7 @@
 			<div class="image-action-bar" role="region" aria-label="图片发送操作">
 				<div class="image-action-copy">
 					<div class="image-action-title"><b>发送到设备</b><span class="image-orientation">画面方向 <span id="orientationBadge">自动识别中...</span></span></div>
-					<div class="status-bar" role="status" aria-live="polite"><b>传输状态：</b><span id="status"></span></div>
+					<div class="status-bar" role="status" aria-live="polite"><b>传输状态：</b><span id="status"></span><progress id="imageTransferProgress" aria-label="图片传输进度" hidden></progress></div>
 				</div>
 				<div class="image-action-buttons">
 					<button id="downloadPreviewButton" type="button" class="secondary">下载预览</button>
@@ -855,26 +859,26 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261222b"></script>
-	<script defer src="js/china_holidays.js?v=20261222b"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261222b"></script>
-	<script defer src="js/calendar_sync.js?v=20261222b"></script>
-	<script defer src="js/dithering.js?v=20261222b"></script>
-	<script defer src="js/paint.js?v=20261222b"></script>
-	<script defer src="js/paint_schedule.js?v=20261222b"></script>
-	<script defer src="js/crop.js?v=20261222b"></script>
-	<script defer src="js/rle.js?v=20261222b"></script>
-	<script defer src="js/ble_transfer.js?v=20261222b"></script>
-	<script defer src="js/calendar_annotations.js?v=20261222b"></script>
-	<script defer src="js/resource_store.js?v=20261222b"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261222b"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261222b"></script>
-	<script defer src="js/resource_builder.js?v=20261222b"></script>
-	<script defer src="js/todo_sync.js?v=20261222b"></script>
-	<script defer src="js/todo_calendar.js?v=20261222b"></script>
-	<script defer src="js/console_ui.js?v=20261222b"></script>
-	<script defer src="js/first_use.js?v=20261222b"></script>
-	<script defer src="js/site_statistics.js?v=20261222b"></script>
+	<script defer src="js/main.js?v=20261222c"></script>
+	<script defer src="js/china_holidays.js?v=20261222c"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261222c"></script>
+	<script defer src="js/calendar_sync.js?v=20261222c"></script>
+	<script defer src="js/dithering.js?v=20261222c"></script>
+	<script defer src="js/paint.js?v=20261222c"></script>
+	<script defer src="js/paint_schedule.js?v=20261222c"></script>
+	<script defer src="js/crop.js?v=20261222c"></script>
+	<script defer src="js/rle.js?v=20261222c"></script>
+	<script defer src="js/ble_transfer.js?v=20261222c"></script>
+	<script defer src="js/calendar_annotations.js?v=20261222c"></script>
+	<script defer src="js/resource_store.js?v=20261222c"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261222c"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261222c"></script>
+	<script defer src="js/resource_builder.js?v=20261222c"></script>
+	<script defer src="js/todo_sync.js?v=20261222c"></script>
+	<script defer src="js/todo_calendar.js?v=20261222c"></script>
+	<script defer src="js/console_ui.js?v=20261222c"></script>
+	<script defer src="js/first_use.js?v=20261222c"></script>
+	<script defer src="js/site_statistics.js?v=20261222c"></script>
 </body>
 
 </html>

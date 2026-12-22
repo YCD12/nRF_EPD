@@ -36,6 +36,15 @@ async function check(browser, width) {
     await click('[data-topic=' + topic + ']');
   };
   await page.goto('http://localhost/index.html');
+  await page.evaluate(() => {
+    window.ConsoleUI.updateConnection({ connected: true, idleSeconds: 1 });
+  });
+  await page.locator('#idleNotice').waitFor();
+  const notice = await page.locator('#idleNotice').boundingBox();
+  assert(notice.x >= 0 && notice.x + notice.width <= width);
+  await page.evaluate(() => window.ConsoleUI.updateConnection({ connected: false, idleSeconds: 0 }));
+  assert(await page.locator('#idleNotice').isHidden());
+
   await open('start');
   await target('#connectbutton');
   await locked();

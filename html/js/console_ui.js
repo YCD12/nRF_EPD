@@ -41,8 +41,51 @@
     return !!(global.navigator && global.navigator.bluetooth && global.isSecureContext !== false);
   }
 
+  // The MCU tracks command traffic, not mouse or keyboard activity.
+  let lastActivity = 0, idleTimer = null;
+  function noteActivity() {
+    lastActivity = Date.now();
+    if (!connectionState.busy) scheduleIdleNotice();
+  }
+
+  function scheduleIdleNotice() {
+    const notice = byId('idleNotice');
+    if (!notice) return;
+    notice.hidden = true;
+    global.clearTimeout?.(idleTimer);
+    const { connected, connecting, busy, idleSeconds } = connectionState;
+    if (!connected || connecting || busy || !idleSeconds) return;
+    const lead = Math.min(20, idleSeconds / 3);
+    const delay = lastActivity + (idleSeconds - lead) * 1000 - Date.now();
+    if (delay > 0) {
+      idleTimer = global.setTimeout(scheduleIdleNotice, delay);
+      return;
+    }
+    notice.hidden = false;
+  }
+
+  let screenLock = null;
+  const transferKinds = new Set(['image', 'resource', 'resources', 'fonts', 'todo', 'todos',
+    'annotations', 'holiday', 'holidays', 'calendar-sync', 'export']);
+  function updateScreenLock() {
+    const { connected, busy, operation } = connectionState;
+    if (!connected || !busy || !transferKinds.has(operation) || getDocument()?.hidden) {
+      screenLock?.then(lock => lock?.release()).catch(() => {});
+      screenLock = null;
+    } else if (!screenLock && global.navigator?.wakeLock?.request) {
+      // A grant arriving after disconnect is released by the pending handler above.
+      screenLock = Promise.resolve().then(() => global.navigator.wakeLock.request('screen')).catch(() => {
+        global.addLog?.('无法保持屏幕常亮，传输时请勿锁屏。');
+      });
+    }
+  }
+
   function updateConnection(state) {
+    const wasConnected = connectionState.connected;
     connectionState = Object.assign({}, connectionState, state || {});
+    if (!wasConnected && connectionState.connected) lastActivity = Date.now();
+    scheduleIdleNotice();
+    updateScreenLock();
     const supported = supportsBluetooth();
     const connected = !!connectionState.connected;
     const connecting = !!connectionState.connecting;
@@ -53,7 +96,14 @@
     const operationNames = {
       connecting: '正在初始化设备',
       disconnecting: '正在确认设备时间，请保持蓝牙连接',
-      image: '正在传送图片',
+      image: '正在传送图片，请保持页面在前台',
+      todo: '正在同步待办事项',
+      todos: '正在同步待办事项',
+      fonts: '正在更新字模',
+      holiday: '正在同步节假日',
+      holidays: '正在同步节假日',
+      'calendar-sync': '正在同步日历数据',
+      'idle-timeout': '正在确认空闲断开设置',
       mode: '正在切换显示模式',
       control: '正在执行设备操作',
       restarting: '正在重启设备，断开后可重新连接',
@@ -64,7 +114,7 @@
     };
     if (connecting) {
       label = '正在连接';
-      detail = '请在浏览器中选择设备，连接完成后可开始操作。';
+      detail = connectionState.phase || '请在浏览器中选择设备，连接完成后可开始操作。';
       status = 'connecting';
     } else if (connected && busy) {
       label = '设备操作中';
@@ -80,6 +130,8 @@
         ? '请通过 HTTPS 或本机地址打开页面，以使用浏览器蓝牙。'
         : '建议使用支持 Web Bluetooth 的 Chrome 或 Edge 浏览器；图片编辑仍可使用。';
       status = 'unsupported';
+    } else if (connectionState.disconnectHint) {
+      detail = connectionState.disconnectHint;
     }
     const badge = byId('connectionBadge');
     if (badge) {
@@ -834,6 +886,10 @@
     initCanvasView();
     initBackToTop();
     initServiceWorker();
+    getDocument()?.addEventListener?.('visibilitychange', () => {
+      updateScreenLock();
+      scheduleIdleNotice();
+    });
     const actions = {
       exportLogButton: exportLog,
       downloadPreviewButton: downloadPreview,
@@ -846,7 +902,7 @@
     updateConnection(connectionState);
   }
 
-  global.ConsoleUI = { init, initTheme, updateConnection, validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments, ensureLazyWorkspaceBundle };
+  global.ConsoleUI = { init, initTheme, updateConnection, noteActivity, validateImageFile, refreshImageFileName, exportLog, downloadPreview, resetImageAdjustments, ensureLazyWorkspaceBundle };
   const doc = getDocument();
   if (doc) {
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init, { once: true });

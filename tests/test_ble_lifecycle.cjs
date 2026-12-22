@@ -1212,3 +1212,122 @@ test('driver setup verifies saved model, signal pins and enable pin', async () =
   await run('setDriver()');
   assert.match(logs.at(-1), /驱动配置已设置/);
 });
+test('quick reconnect uses only the saved device ID and ignores double clicks', async () => {
+  const { run, context, elements } = setup();
+  const saved = { id: 'last', name: 'NRF_EPD_ONE', gatt: {}, addEventListener() {} };
+  context.window.localStorage = { getItem: () => 'last' };
+  context.navigator = { bluetooth: { getDevices: async () => [{ ...saved, id: 'other' }, saved] } };
+  run('resetVariables(); updateButtonStatus(); let calls = 0; connect = async () => ++calls');
+  assert.equal(elements.get('reconnectbutton').disabled, false);
+  const pending = run('reConnect()');
+  assert.equal(await run('reConnect()'), false);
+  await pending;
+  assert.equal(run('bleDevice'), saved);
+  assert.equal(run('calls'), 1);
+  assert.equal(run('isConnecting'), false);
+});
+
+test('missing authorization never connects a different device or opens the chooser automatically', async () => {
+  const { run, context } = setup();
+  context.window.localStorage = { getItem: () => 'revoked' };
+  context.navigator = { bluetooth: { getDevices: async () => [{ id: 'other', gatt: {} }] } };
+  run('resetVariables(); showToast = () => {}; connect = () => { throw Error("unexpected"); }');
+  assert.equal(await run('reConnect()'), false);
+  assert.equal(run('bleDevice'), undefined);
+  assert.match(run('disconnectHint'), /重新选择/);
+  assert.equal(run('isConnecting'), false);
+});
+
+test('extending the idle window sends a single read without persisting settings', async () => {
+  const { run } = setup();
+  run('liteIdleTimeout = 120; showToast = () => {}; let requests = []; requestLiteIdleTimeout = async (op, bytes) => { requests.push([op, ...bytes]); return 120; }');
+  assert.equal(await run('extendConnection()'), true);
+  assert.equal(run('JSON.stringify(requests)'), '[[0]]');
+  run('liteIdleTimeout = 0');
+  assert.equal(await run('extendConnection()'), false);
+  assert.equal(run('requests.length'), 1);
+});
+
+test('image progress tracks raw RLE sizes across two layers and a retry', async () => {
+  const { run, context } = setup();
+  const readings = [];
+  context.sample = () => readings.push([run('document.getElementById("imageTransferProgress").value'),
+    run('document.getElementById("status").innerHTML')]);
+  await run(`(async () => {
+    BleTransfer.sendImageWithResume = async (data, step, report) => {
+      for (const n of [1,2,1,2]) { report(n, 2, {bytesPerSecond: 1024}); sample(); }
+    };
+    for (const [step, offset] of [['bw',0], ['red',4096]])
+      await writeImageCRC(new Uint8Array(4096), step, null, [{rawBytes:1024},{rawBytes:3072}], offset, 8192);
+  })()`);
+  assert.deepEqual(readings.map(r => r[0]), [1024,4096,1024,4096,5120,8192,5120,8192]);
+  assert.match(readings[0][1], /黑白.*预计剩余 7 秒/);
+  assert.match(readings[4][1], /红色.*预计剩余 3 秒/);
+  assert.match(readings.at(-1)[1], /100%.*等待图层校验/);
+});
+
+function consoleFixture() {
+  const { run, context, elements } = setup();
+  const timers = new Map();
+  Object.assign(context.window, {
+    document: Object.assign(context.document, { readyState: 'loading', addEventListener() {} }),
+    navigator: { bluetooth: {} },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+    Date: { now: () => 0 },
+  });
+  context.Date = context.window.Date;
+  run(fs.readFileSync(path.join(__dirname, '../html/js/console_ui.js'), 'utf8'));
+  return { ui: context.window.ConsoleUI, env: context.window, elements, timers };
+}
+
+test('idle notice follows BLE activity and disappears on disconnect or disabled timeout', () => {
+  const { ui, env, elements, timers } = consoleFixture();
+  ui.updateConnection({ connected: true, idleSeconds: 120 });
+  assert.deepEqual([...timers.values()], [100000]);
+  env.Date.now = () => 5000;
+  ui.noteActivity();
+  assert.equal(timers.size, 1);
+  env.Date.now = () => 105000;
+  timers.keys().next().value();
+  assert.equal(elements.get('idleNotice').hidden, false);
+  ui.updateConnection({ busy: true });
+  assert.equal(elements.get('idleNotice').hidden, true);
+  ui.updateConnection({ busy: false, idleSeconds: 0 });
+  assert.equal(timers.size, 0);
+  ui.updateConnection({ connected: false });
+  assert.equal(elements.get('idleNotice').hidden, true);
+});
+
+test('a late wake lock is released after disconnect, with one request per transfer', async () => {
+  const { ui, env } = consoleFixture();
+  let grant, requested = 0, released = 0;
+  env.navigator.wakeLock = { request() { requested++; return new Promise(resolve => { grant = resolve; }); } };
+  ui.updateConnection({ connected: true, busy: true, operation: 'image' });
+  ui.updateConnection({ busy: true });
+  await new Promise(setImmediate);
+  assert.equal(requested, 1);
+  ui.updateConnection({ connected: false });
+  grant({ release() { released++; } });
+  await new Promise(setImmediate);
+  assert.equal(released, 1);
+  ui.updateConnection({ connected: true, busy: true, operation: 'calendar-sync' });
+  await new Promise(setImmediate);
+  assert.equal(requested, 2);
+  grant({ release() { released++; } });
+  ui.updateConnection({ busy: false });
+  await new Promise(setImmediate);
+  assert.equal(released, 2);
+});
+
+test('manual disconnect remains identifiable when the browser delivers the event later', async () => {
+  const { run } = setup();
+  run(`bleDevice = { gatt: gattServer };
+    gattServer.disconnect = () => { gattServer.connected = false; };
+    modeTimeConfirmed = true; appVersion = 0x21;`);
+  assert.equal(await run('disconnectFromConsole()'), true);
+  assert.equal(run('DeviceOperations.current'), null);
+  run('disconnect()');
+  assert.match(run('disconnectHint'), /主动断开/);
+  assert.equal(run('manualDisconnectDevice'), null);
+});
