@@ -217,7 +217,7 @@ static bool epd_clock_refresh_try(const epd_model_t *epd, gui_data_t *data,
                                   bool prepare_only)
 { (void)epd;(void)data;(void)prepare_only;assert(!"TODO must never use clock partial refresh");return false; }
 static void app_feed_wdt(void) {}
-static void nrf_delay_ms(unsigned ms) { (void)ms; tick(); }
+static void EPD_DelayMs(unsigned ms) { assert(ms == 200U); tick(); }
 static void ble_epd_sleep_prepare(ble_epd_t *p);
 #define NRF_GPIO_PIN_NOPULL 0U
 #define NRF_GPIO_PIN_SENSE_HIGH 1U

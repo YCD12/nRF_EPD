@@ -82,7 +82,7 @@ static unsigned ble_epd_string_send(ble_epd_t *e,uint8_t *p,uint16_t n) {
 }
 static void app_feed_wdt(void) {}
 static void cmd_sys_reset(ble_epd_t *, uint8_t *, uint16_t);
-static void nrf_delay_ms(unsigned ms) {
+static void EPD_DelayMs(unsigned ms) {
     assert(ms == 100U);
     if (interrupt_reset) {
         uint8_t command = EPD_CMD_SYS_RESET;

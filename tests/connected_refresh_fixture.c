@@ -103,7 +103,7 @@ static bool epd_resources_prepare_display(bool todo_mode) { (void)todo_mode; ret
 static void epd_clock_refresh_invalidate(void) { clock_valid = false; }
 static bool epd_clock_refresh_is_valid(void) { return clock_valid; }
 static void app_feed_wdt(void) {}
-static void nrf_delay_ms(unsigned ms) { (void)ms; }
+static void EPD_DelayMs(unsigned ms) { assert(ms == 200U); }
 static unsigned shutdown_calls;
 static void sleep_mode_enter(void) { ++shutdown_calls; }
 static uint32_t timestamp(void) { return now; }

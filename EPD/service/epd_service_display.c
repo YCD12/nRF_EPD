@@ -490,7 +490,7 @@ finish_refresh:
     if (epd->drv->sleep) {
         NRF_LOG_INFO("[EPD]: Powering down display until next refresh\n");
         epd->drv->sleep(epd);
-        nrf_delay_ms(200);  // 等待睡眠生效
+        EPD_DelayMs(200);  // 等待睡眠生效
         p_epd->epd = NULL;
         /* 保留上次时间戳，下一分钟可用 init_partial 仍按 OLD/NEW 提交前后帧。 */
         /* Normal sleep preserves the successfully rendered TODO snapshot.

@@ -1,4 +1,4 @@
-"""Run the production BUSY wait with simulated RTC, BLE wakeups and SDK faults.
+"""Run production BUSY and fixed waits with simulated RTC, BLE wakeups and SDK faults.
 
 This verifies control flow and wake bounds, not electrical power consumption.
 """
@@ -47,7 +47,7 @@ static uint32_t app_timer_cnt_diff_compute(uint32_t a,uint32_t b) {
 static void app_feed_wdt(void) {
     assert(elapsed-last_feed <= 511000U); last_feed=elapsed; ++feeds;
 }
-static void delay(unsigned ms) { ++delays; advance(ms*1000U); }
+static void nrf_delay_ms(unsigned ms) { ++delays; advance(ms*1000U); }
 typedef unsigned app_timer_id_t;
 #define APP_TIMER_DEF(name) static const app_timer_id_t name=1U
 static unsigned ipsr, primask, basepri, faultmask;
@@ -89,6 +89,38 @@ static void reset(void) {
     m_busy_poll_created=m_busy_poll_unavailable=false;
 }
 int main(void) {
+    reset();
+    EPD_DelayMs(10);
+    assert(elapsed==10000 && delays==1 && !starts);
+    for (unsigned ms=50; ms<=200; ms*=2) {
+        reset(); base_ticks=0xFFFF00; ble_wakes=23; abort_at=1000;
+        EPD_DelayMs(ms);
+        assert(elapsed>=ms*1000U && elapsed<ms*1000U+10200U && !active);
+#if !APP_TIMER_CONFIG_USE_SCHEDULER && !defined(USE_SYSVIEW)
+        assert(!delays && sleeps>23 && stops==1 && m_busy_abort);
+        /* The same timer must remain usable in both directions. */
+        abort_at=0; m_busy_abort=false; release_at=elapsed+10000;
+        assert(EPD_WaitBusy(0,1000) && !active);
+        EPD_DelayMs(100);
+        assert(creates==1 && starts==3 && stops==3 && !active);
+#else
+        assert(!starts && !sleeps && delays==1);
+#endif
+    }
+#if !APP_TIMER_CONFIG_USE_SCHEDULER && !defined(USE_SYSVIEW)
+    for (unsigned f=1; f<=3; ++f) {
+        reset(); fail=f; EPD_DelayMs(100);
+        assert(elapsed>=100000 && !active);
+        if (f<3) assert(delays==1 && !sleeps);
+        fail=0; unsigned before=starts;
+        EPD_DelayMs(50);
+        assert(!active && (f==1 ? starts>before : starts==before));
+    }
+    reset(); ipsr=1; EPD_DelayMs(100);
+    assert(!starts && delays==1 && elapsed==100000);
+    reset(); primask=1; EPD_DelayMs(200);
+    assert(!starts && delays==1 && elapsed==200000);
+#endif
     reset(); busy=false;
     assert(EPD_WaitBusy(0,1000) && !sleeps && !delays);
     reset(); m_busy_abort=true;
@@ -144,7 +176,7 @@ int main(void) {
 #if !APP_TIMER_CONFIG_USE_SCHEDULER && !defined(USE_SYSVIEW)
     assert(!active && stops==1 && sleeps<6600 && !delays);
 #endif
-    puts("PASS: BUSY sleep/release/abort/deadline/wrap/WDT/SDK fallback");
+    puts("PASS: fixed delays and BUSY sleep/release/abort/deadline/wrap/WDT/SDK fallback");
 }
 '''
 out = ROOT / '_build/host_tests'

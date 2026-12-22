@@ -20,12 +20,6 @@
 
 #define BUFFER_SIZE 128  // 缓冲区大小(用于填充显存)
 
-/* Share the SDK delay loop across reset, power sequencing and LED pulses. */
-void EPD_DelayMs(uint32_t ms)
-{
-    nrf_delay_ms(ms);
-}
-
 /* The first seven entries follow the signal order in epd_config_t. EN is
  * kept separate when releasing signals because it must hold panel power off. */
 enum {
@@ -489,7 +483,7 @@ static void epd_busy_poll_timeout(void *context)
     (void)context; /* IRQ wakeup only: never run panel/scheduler work here. */
 }
 
-static bool epd_busy_sleep_start(void)
+static bool epd_wait_start(void)
 {
 #ifdef USE_SYSVIEW
     /* Match main's profiling mode: sleep stops DWT's cycle counter. */
@@ -514,6 +508,29 @@ static bool epd_busy_sleep_start(void)
     return false;
 }
 
+static void epd_wait_stop(void)
+{
+    if (app_timer_stop(m_busy_poll_timer) != NRF_SUCCESS)
+        m_busy_poll_unavailable = true;
+}
+
+/* Main runs these waits sequentially with BUSY. Keep short reset pulses on
+ * the SDK loop. A BLE wake or image cancellation must not shorten settling. */
+void EPD_DelayMs(uint32_t ms)
+{
+    if (ms < 50U || ms > 200U || !epd_wait_start()) {
+        nrf_delay_ms(ms);
+        return;
+    }
+    const uint32_t hz = APP_TIMER_CLOCK_FREQ / (APP_TIMER_CONFIG_RTC_FREQUENCY + 1U);
+    /* Round up and allow for the first, possibly incomplete RTC tick. */
+    uint32_t ticks = (ms * hz + 999U) / 1000U + 1U;
+    uint32_t start = app_timer_cnt_get();
+    while (app_timer_cnt_diff_compute(app_timer_cnt_get(), start) < ticks)
+        nrf_pwr_mgmt_run();
+    epd_wait_stop();
+}
+
 bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
     /* Multiply before dividing: APP_TIMER_CLOCK_FREQ/(prescaler+1) is 16384
      * ticks/s, so 16 ticks/ms would truncate 16.384 and shorten every timeout
@@ -534,7 +551,7 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
     uint32_t last_wdt_ticks = start_ticks;
     uint32_t timeout_ticks  = ((uint32_t)timeout * ticks_per_second) / 1000UL;
     const uint32_t wdt_feed_ticks = (500UL * ticks_per_second) / 1000UL;
-    bool sleeping = epd_busy_sleep_start();
+    bool sleeping = epd_wait_start();
     bool released = true;
 
     while (digitalRead(s_panel_pins[PANEL_BUSY]) == value) {
@@ -544,7 +561,7 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
             break;
         }
         if (sleeping) nrf_pwr_mgmt_run();
-        else delay(1);
+        else nrf_delay_ms(1);
 
         uint32_t now_ticks = app_timer_cnt_get();
         if (app_timer_cnt_diff_compute(now_ticks, start_ticks) >= timeout_ticks) {
@@ -561,8 +578,7 @@ bool EPD_WaitBusy(uint32_t value, uint16_t timeout) {
         }
     }
 
-    if (sleeping && app_timer_stop(m_busy_poll_timer) != NRF_SUCCESS)
-        m_busy_poll_unavailable = true;
+    if (sleeping) epd_wait_stop();
     /* RESET_TRANSFER wins even when BUSY released in the same wakeup. */
     if (!released || m_busy_abort) return false;
     NRF_LOG_DEBUG("[EPD]: busy release\n");

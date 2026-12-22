@@ -452,7 +452,7 @@ void sleep_mode_enter(void) {
     NRF_LOG_DEBUG("Entering deep sleep mode\n");
     // 进入深度睡眠模式
     NRF_LOG_FINAL_FLUSH();  // 刷新日志缓冲区
-    nrf_delay_ms(100);      // 延迟100ms确保日志输出完成
+    EPD_DelayMs(100);       // 延迟100ms确保日志输出完成
 
     /* lite retires panel/GPIO in the main shutdown pump, after the current
      * render/command returns and accepted Flash operations have completed. */

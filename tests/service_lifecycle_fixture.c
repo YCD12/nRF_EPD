@@ -218,7 +218,7 @@ static void todo_items_suspend_display(void) { todo_items_loaded = false; todo_i
 static bool GUI_TodoFontMatches(uint8_t size, uint32_t key)
 { assert(size == 12U && key == 123U); todo_font_checks++; return todo_font_matches; }
 static void epd_display_complete(ble_epd_t *p) { (void)p; }
-static void nrf_delay_ms(unsigned ms) { (void)ms; }
+static void EPD_DelayMs(unsigned ms) { assert(ms == 200U); }
 static void sleep_mode_enter(void) { assert(0); }
 enum { INPUT, INPUT_PULLUP, INPUT_PULLDOWN, OUTPUT, DEFAULT };
 enum { NRF_GPIO_PIN_NOPULL, NRF_GPIO_PIN_PULLUP, NRF_GPIO_PIN_PULLDOWN };
