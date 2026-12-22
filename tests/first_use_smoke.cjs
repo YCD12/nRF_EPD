@@ -164,13 +164,13 @@ async function check(browser, width) {
   await target('#dfuStatus');
   await locked();
   assert(await page.isDisabled('[data-action=back]'));
-  await change({ ...pending, hasBootloader: true });
-  await target('#dfuStartButton');
-  assert.match(await page.locator('.guide-copy p').innerText(), /继续写入原设备/);
+  await change({ selfCheckPassed: true, packageReady: true, error: '升级中断，请重新操作' });
+  await target('#dfuPackageFile');
+  assert.match(await page.locator('.guide-copy p').innerText(), /重新操作/);
   if (width <= 375) {
     await open('retry');
     await next();
-    await target('#dfuStartButton');
+    await target('#dfuManualPickButton');
     await change({ ...pending, busy: true, hasBootloader: true });
     await target('#dfuStatus');
     await locked();

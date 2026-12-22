@@ -958,6 +958,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
             0xFFU,
 #endif
             EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER | EPD_CAP_EXT_ADV_SCHEDULE,
+            'F', 'W', (uint8_t)EPD_FIRMWARE_REVISION, (uint8_t)(EPD_FIRMWARE_REVISION >> 8),
         },
     };
     /* Compile-time guard: profile capability bits must match the negotiated

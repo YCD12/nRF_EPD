@@ -54,12 +54,15 @@ function peripheral(name, id, characteristics, identity = full750) {
   return target;
 }
 
-function packageFile(tag = 'EPD750ID', identity = full750) {
+function packageFile(tag = 'EPD750ID', identity = full750, mutate = () => {}) {
+  const bin = Uint8Array.of(1, 2, 3, ...Buffer.from(tag), ...identity);
+  const dat = require('./dfu_application_dat.cjs')(bin);
+  mutate(dat, bin);
   const manifest = { manifest: { application: { dat_file: 'app.dat', bin_file: 'app.bin' } } };
   return { name: 'app-ota.zip', arrayBuffer: async () => createZip([
     { name: 'manifest.json', bytes: new TextEncoder().encode(JSON.stringify(manifest)) },
-    { name: 'app.dat', bytes: Uint8Array.of(0x12, 15, 0x0a, 9, 0x08, 1, 0x12, 5, 0x08, 0xaa, 1, 0x18, 0x06, 0x10, 0, 0x1a, 0) },
-    { name: 'app.bin', bytes: Uint8Array.of(1, 2, 3, ...Buffer.from(tag), ...identity) },
+    { name: 'app.dat', bytes: dat },
+    { name: 'app.bin', bytes: bin },
   ]).buffer };
 }
 
@@ -93,6 +96,7 @@ async function fixture({ renameResult = 1, confirm = false, handoff = null, inte
   const boot = peripheral(temporaryName, 'boot', [control, characteristic(2)]);
   const window = { confirm(message) { confirmations.push(message); return Array.isArray(confirm) ? confirm.shift() : confirm; } };
   const context = { window, TextEncoder, TextDecoder, crypto: {
+    subtle: require('node:crypto').webcrypto.subtle,
     getRandomValues(bytes) { bytes.set([0x12, 0x34, 0x56, 0x78]); return bytes; },
   }, setTimeout, clearTimeout,
     navigator: { bluetooth: { async requestDevice(options) {
@@ -289,19 +293,62 @@ for (const [tag, packageIdentity, identity] of [
   ['EPD420ID', lite420, lite420BW],
   ['EPD420BW', lite420BW, lite420],
 ]) {
-  test(`blocks mismatched DFU package ${packageIdentity} for ${identity} before both switch paths`, async () => {
-    const f = await fixture({ identity, firmware: packageFile(tag, packageIdentity), confirm: true });
-    f.picks.push(f.app, f.app);
+  test(`mismatch prompts for ${packageIdentity} on ${identity} before either switch path`, async () => {
     for (const id of ['dfuSwitchModeButton', 'dfuCompatSwitchButton']) {
+      const f = await fixture({ identity, firmware: packageFile(tag, packageIdentity), confirm: [false, true] });
+      f.picks.push(f.app, f.app);
       await f.click(id);
-      assert.match(f.status(), /固件包与设备型号不匹配/);
+      assert.match(f.confirmations[0], /型号不同[\s\S]*设备[\s\S]*升级包[\s\S]*3150 mV/);
+      assert.deepEqual(f.button.writes, []);
+      assert.equal(f.app.gatt.connected, false);
+      assert.equal(f.window.getDfuPageState().hasPendingSession, false);
+      await f.click(id);
+      assert.deepEqual(f.button.writes.at(-1), [1]);
+      assert.equal(f.window.getDfuPageState().hasPendingSession, true);
     }
-    assert.deepEqual(f.button.writes, []);
-    assert.equal(f.app.gatt.connected, false);
-    assert.equal(f.window.getDfuPageState().hasPendingSession, false);
-    assert.deepEqual(f.confirmations, []);
   });
 }
+
+test('a corrupted ZIP entry fails before Bluetooth selection', async () => {
+  const data = await packageFile().arrayBuffer();
+  const bytes = Buffer.from(data);
+  const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 1, 2]));
+  assert.ok(central > 0);
+  bytes[central + 16] ^= 1;
+  const f = await fixture({ firmware: { name: 'bad.zip', arrayBuffer: async () => data } });
+  assert.match(f.status(), /CRC/);
+  assert.equal(f.window.getDfuPageState().packageReady, false);
+  assert.deepEqual(f.requests, []);
+});
+
+test('invalid signature fields, BIN digest and size are rejected before the chooser', async () => {
+  for (const [mutate, message] of [
+    [(dat) => dat[dat.length - 66] = 34, /签名字段/],
+    [(dat) => dat[dat.length - 65] = 63, /签名字段/],
+    [(_, bin) => bin[0] ^= 1, /SHA-256/],
+    [(dat) => dat[dat.indexOf(56) + 1]++, /长度/],
+  ]) {
+    const f = await fixture({ firmware: packageFile('EPD750ID', full750, mutate) });
+    assert.match(f.status(), message);
+    assert.equal(f.window.getDfuPageState().packageReady, false);
+    assert.deepEqual(f.requests, []);
+  }
+});
+
+test('reboot verification distinguishes revisions using the same BLE protocol', async () => {
+  const rev = n => [...full750, 255, 15, 70, 87, n, 0];
+  const identity = rev(1);
+  const f = await fixture({ identity, firmware: packageFile('EPD750ID', rev(2)), confirm: true });
+  f.picks.push(f.app, f.boot);
+  await f.click('dfuSwitchModeButton');
+  assert.match(f.confirmations[0], /r1 → r2/);
+  await f.click('dfuStartButton');
+  await f.click('dfuVerifyButton');
+  assert.match(f.status(), /预期固件 r2.*r1/);
+  identity[8] = 2;
+  await f.click('dfuVerifyButton');
+  assert.match(f.status(), /升级完成.*r2/);
+});
 
 test('4.2 package matches the 4.2 application and displays its product', async () => {
   const f = await fixture({ confirm: true, identity: lite420, firmware: packageFile('EPD420ID', lite420) });
@@ -362,6 +409,7 @@ test('other unknown or truncated identities still require manual model confirmat
 for (const [tag, identity, message] of [
   ['', full750, /缺少产品标识/],
   ['EPD420ID', full750, /产品标识与能力位不一致/],
+  ['EPD420ID', lite420BW, /产品标识与能力位不一致/],
   ['EPD750IDEPD420ID', full750, /产品标识不完整或重复/],
   ['EPD420BW', lite420, /产品标识不完整或重复/],
   ['EPD420BW', [...lite420, 0x02], /产品标识与能力位不一致/],
@@ -376,7 +424,7 @@ for (const [tag, identity, message] of [
   });
 }
 
-test('interrupted writes can only resume on the previously validated bootloader', async () => {
+test('an interruption releases the session and requires a new user selection', async () => {
   const f = await fixture({ confirm: true, interrupt: true });
   const outcomes = [];
   f.window.SiteStats = { identity() {}, transfer(name, success) { outcomes.push([name, success]); } };
@@ -384,18 +432,17 @@ test('interrupted writes can only resume on the previously validated bootloader'
   await f.click('dfuSwitchModeButton');
   await f.click('dfuStartButton');
   assert.match(f.status(), /link lost/);
-  assert.equal(f.window.getDfuPageState().hasBootloader, true);
-  assert.equal(f.element('dfuPackageFile').disabled, true);
-  const connect = f.boot.gatt.connect;
-  f.boot.gatt.connect = async () => { throw new Error('bootloader offline'); };
-  await f.click('dfuStartButton');
-  assert.deepEqual(outcomes, [[null, false]], 'reconnect without a new write is not a second failed attempt');
-  f.boot.gatt.connect = connect;
+  assert.equal(f.window.getDfuPageState().hasPendingSession, false);
+  assert.equal(f.element('dfuPackageFile').disabled, false);
+  assert.match(f.element('dfuRetryInfo').textContent, /重新操作升级.*第 2 步.*第 3 步/);
   await f.click('dfuStartButton');
   assert.equal(f.requests.length, 2);
+  f.picks.push(f.boot);
+  await f.click('dfuManualPickButton');
+  assert.equal(f.requests.length, 3);
   assert.deepEqual(f.transfers, ['init', 'firmware', 'init', 'firmware']);
-  assert.deepEqual(outcomes, [[null, false], ['NRF_EPD_ONE', true]]);
-  assert.equal(f.confirmations.length, 1);
+  assert.deepEqual(outcomes, [[null, false], [null, true]]);
+  assert.equal(f.confirmations.length, 2);
   assert.match(f.status(), /Bootloader 已确认/);
 });
 

@@ -18,6 +18,10 @@ Full stores up to 32 tasks and Lite stores up to 8. Both support scheduled tasks
 ## Get started
 
 1. Match the panel, color support and firmware build to your device. For a first installation or bootloader update, flash the matching `*-full.hex` via SWD. For an application update with a compatible bootloader, use the signed `*-ota.zip` on the [DFU page](https://ycd12.github.io/nRF_EPD/html/dfu.html).
+
+A model mismatch prompts for confirmation. Different drivers or storage layouts can prevent display updates or make existing data inaccessible. The page checks ZIP entries and compares the application size and SHA-256 against the DAT. The bootloader verifies the signature. Increment `EPD_FIRMWARE_REVISION` for each release independently of the BLE protocol and DFU counter.
+
+The default 8 KiB reserved-area bootloader resets after about 120 seconds of inactivity in normal DFU mode. It starts the application if valid or returns to DFU otherwise. If interrupted, keep power connected and retry with the same ZIP. For a normal device name, repeat step 2. For `DfuTarg` or `EPD-DFU-…`, use the recovery option in step 3. The page does not persist progress or automatically resume. The previous app may have been overwritten. If neither mode advertises after reset, check power and use SWD recovery.
 2. Open the web console in a browser with Web Bluetooth support. Connect to `NRF_EPD` and sync the clock. The console shows controls based on the capabilities reported by the firmware.
 3. On Full, install the default resources in **设备资源** before using the calendar, clock or tasks. Lite includes its basic resources.
 4. Send a photo, select calendar mode or save a task list and select a task layout. The calendar and tasks continue to run after disconnection.

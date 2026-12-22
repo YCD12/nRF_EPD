@@ -20,7 +20,7 @@
   <meta name="apple-mobile-web-app-title" content="墨水屏控制台">
   <title>固件升级 · EPD 控制台</title>
   <link rel="shortcut icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="css/main.css?v=20261222a">
+  <link rel="stylesheet" href="css/main.css?v=20261222b">
 </head>
 
 <body>
@@ -52,7 +52,7 @@
           <div class="step-badge step-pill">01</div>
           <div class="step-body">
             <h3 id="dfuPackageHeading">选择固件包</h3>
-            <p id="dfuPackageHint" class="step-desc">选择当前工程生成的 Nordic Secure DFU 升级包（.zip）。应用包需带有屏型和 Full / Lite 产品标识。</p>
+            <p id="dfuPackageHint" class="step-desc">从 <a href="https://github.com/YCD12/nRF_EPD/releases/latest" target="_blank" rel="noopener noreferrer">最新固件发布页</a> 下载或自行构建 *-ota.zip，无需解压。应用包需带有屏型和 Full / Lite 产品标识。</p>
             <div class="step-action">
               <label class="field-label" for="dfuPackageFile">本地固件文件</label>
               <input type="file" id="dfuPackageFile" accept=".zip" aria-describedby="dfuPackageHint">
@@ -64,7 +64,7 @@
           <div class="step-badge step-pill">02</div>
           <div class="step-body">
             <h3 id="dfuSwitchHeading">选择墨水屏</h3>
-            <p class="step-desc">选择平时连接的墨水屏。网页会检查电池电量，并在设备上报型号时核对固件包。确认后设备将重启进入升级模式。</p>
+            <p class="step-desc">选择平时连接的墨水屏。网页会检查电池电量，型号不同会提醒，可自行确认跨型号升级。确认后设备将重启进入升级模式。</p>
             <div class="step-action">
               <button id="dfuSwitchModeButton" type="button" class="primary" disabled>选择墨水屏并切换</button>
             </div>
@@ -84,12 +84,12 @@
             <p id="dfuTargetRow" class="dfu-target-row" hidden>本次升级名称 <strong id="dfuTargetName"></strong></p>
             <div class="step-action">
               <button id="dfuStartButton" type="button" class="primary" aria-describedby="dfuPickHint dfuTargetRow" disabled>选择升级设备</button>
-              <button id="dfuAbandonSessionButton" type="button" class="secondary" hidden>放弃会话</button>
+              <button id="dfuAbandonSessionButton" type="button" class="secondary" hidden>重新选择</button>
             </div>
             <details id="dfuRecovery" class="help-details">
-              <summary>设备已在升级模式，或找不到临时名称</summary>
-              <p id="dfuRecoveryHint" class="step-desc">有些设备仍广播为 DfuTarg。请让附近只留目标设备处于升级模式，核对实物型号后再确认。若目标已恢复正常广播，请回第 2 步。</p>
-              <button id="dfuManualPickButton" type="button" class="secondary" disabled>查找 DfuTarg</button>
+              <summary>设备已在升级模式，或升级中断</summary>
+              <p id="dfuRecoveryHint" class="step-desc">中断后保持供电。若看到 DfuTarg 或 EPD-DFU-…，选择同一升级包后直接在这里重新升级。请让附近只留目标设备处于升级模式，核对实物型号后再确认。若目标已恢复正常广播，请回第 2 步。</p>
+              <button id="dfuManualPickButton" type="button" class="secondary" disabled>选择已在升级模式的设备</button>
             </details>
           </div>
         </article>
@@ -185,11 +185,11 @@
     });
   }
   </script>
-  <script defer src="js/console_ui.js?v=20261222a"></script>
-  <script defer src="js/dfu.js?v=20261222a"></script>
-  <script defer src="js/dfu_page.js?v=20261222a"></script>
-  <script defer src="js/first_use.js?v=20261222a"></script>
-  <script defer src="js/site_statistics.js?v=20261222a"></script>
+  <script defer src="js/console_ui.js?v=20261222b"></script>
+  <script defer src="js/dfu.js?v=20261222b"></script>
+  <script defer src="js/dfu_page.js?v=20261222b"></script>
+  <script defer src="js/first_use.js?v=20261222b"></script>
+  <script defer src="js/site_statistics.js?v=20261222b"></script>
 </body>
 
 </html>

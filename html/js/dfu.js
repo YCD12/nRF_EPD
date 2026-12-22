@@ -236,12 +236,42 @@
     return null;
   }
 
-  function readPackageVersion(initData) {
+  function readInitCommand(initData) {
     // SDK dfu-cc.proto: Packet → SignedCommand → Command → InitCommand.fw_version.
     const signed = readProtoField(new Uint8Array(initData), 2, 2);
     const command = signed && readProtoField(signed, 1, 2);
     const init = command && readProtoField(command, 2, 2);
+    return init;
+  }
+
+  function readPackageVersion(initData) {
+    const init = readInitCommand(initData);
     return init ? readProtoField(init, 1, 0) : null;
+  }
+
+  async function checkApplicationImage(image) {
+    const signed = readProtoField(new Uint8Array(image.initData), 2, 2);
+    if (!signed || readProtoField(signed, 2, 0) !== 0 || readProtoField(signed, 3, 2)?.length !== 64)
+      throw new Error('应用 DAT 缺少完整的 ECDSA P-256 签名字段');
+    const init = readInitCommand(image.initData);
+    if (!init || readProtoField(init, 4, 0) !== 0 || readPackageVersion(image.initData) == null)
+      throw new Error('应用 DAT 格式、类型或 DFU 版本无效');
+    if (readProtoField(init, 7, 0) !== image.imageData.byteLength)
+      throw new Error('应用 DAT 与 BIN 长度不一致');
+    const hash = readProtoField(init, 8, 2);
+    const expected = hash && readProtoField(hash, 2, 2);
+    if (expected?.length !== 32 || readProtoField(hash, 1, 0) !== 3)
+      throw new Error('应用 DAT 缺少 SHA-256 校验值');
+    if (!globalThis.crypto?.subtle) throw new Error('请通过 HTTPS 或 localhost 打开升级页以校验固件');
+    // Nordic stores the digest little-endian. Signature validation stays in the bootloader.
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', image.imageData));
+    if (!digest.reverse().every((byte, index) => byte === expected[index]))
+      throw new Error('应用 DAT 与 BIN 的 SHA-256 校验不一致，请重新下载升级包');
+  }
+
+  function firmwareRevision(identity) {
+    return identity.byteLength >= 10 && identity.getUint16(6) === 0x4657
+      ? identity.getUint16(8, true) : null;
   }
 
   function applicationProfile(identity) {
@@ -269,13 +299,15 @@
         offset + identityLength > image.imageData.byteLength) {
       throw new Error('固件包的产品标识不完整或重复');
     }
-    const profile = applicationProfile(new DataView(image.imageData, offset, identityLength));
+    const identity = new DataView(image.imageData, offset);
+    const profile = applicationProfile(identity);
     const profileMatches = tag === 'EPD420BW' ? profile === PROFILE_420_BW :
-      (profile === PROFILE_420) === (tag === 'EPD420ID');
+      tag === 'EPD420ID' ? profile === PROFILE_420 :
+      profile !== PROFILE_420 && profile !== PROFILE_420_BW;
     if (!profile || !profileMatches) {
       throw new Error('固件包的产品标识与能力位不一致');
     }
-    return { profile, protocol: new DataView(image.imageData).getUint8(offset) };
+    return { profile, protocol: identity.getUint8(0), revision: firmwareRevision(identity) };
   }
 
   async function readApplicationIdentity(server) {
@@ -316,9 +348,7 @@
     window.SiteStats?.identity(device.name, identity);
     const packageProfile = dfuPackage.profile;
     const deviceProfile = applicationProfile(identity);
-    if (packageProfile && deviceProfile && packageProfile !== deviceProfile) {
-      throw new Error(`固件包与设备型号不匹配。固件包为 ${packageProfile}，设备为 ${deviceProfile}`);
-    }
+    const mismatch = packageProfile && deviceProfile && packageProfile !== deviceProfile;
     const name = device.name || '已选墨水屏';
     setDfuStatus(`已选择 ${name}，正在检查电池电量…`);
     const mv = await readBatteryVoltage(device, service).catch(() => null);
@@ -327,7 +357,9 @@
     const voltage = mv === null ? '未读取到设备电压' : `设备电压 ${(mv / 1000).toFixed(2)} V（${mv} mV）`;
     emitLog(low ? `${voltage}，电量偏低，建议先充电或更换电池` : voltage);
     let target;
-    if (identity.byteLength === 1 && identity.getUint8(0) === 0x20) {
+    if (mismatch) {
+      target = `型号不同，请确认是否跨型号升级。\n设备 ${name}：${deviceProfile}\n升级包：${packageProfile}\n驱动、颜色或存储布局不同可能导致无法显示或原数据不可用。请先备份。`;
+    } else if (identity.byteLength === 1 && identity.getUint8(0) === 0x20) {
       const packageInfo = packageProfile ? `固件包适用 ${packageProfile}。` : '已选择基础固件包。';
       target = `已选择 ${name}。固件 0x20 不支持上报型号。\n${packageInfo}`;
     } else if (packageProfile && deviceProfile) {
@@ -335,6 +367,8 @@
     } else {
       target = `设备 ${name}（${deviceProfile || '型号未上报'}），固件包 ${packageProfile || '基础固件包（没有应用型号）'}。请手动确认型号匹配。`;
     }
+    const current = firmwareRevision(identity), next = dfuPackage.application?.revision;
+    if (next != null) target += `\n固件修订号：${current == null ? '未上报' : 'r' + current} → r${next}`;
     const reminder = low
       ? '电池电量偏低，升级时可能断电。建议取消升级，先充电或更换电池。'
       : mv === null ? '请手动检查电池电量，确保升级期间供电稳定。' : '请确认电池电量充足，升级期间不要断电。';
@@ -388,7 +422,9 @@
     const percent = currentBytes >= totalBytes ? 100 : Math.min(99.9, (currentBytes / totalBytes) * 100);
     barEl.style.width = `${percent.toFixed(1)}%`;
     const label = state.object === 'firmware' ? '固件' : '初始化';
-    const speed = state.speed ? ` · ${state.speed.toFixed(2)} KiB/s` : '';
+    const seconds = Math.ceil((totalBytes - currentBytes) / (1024 * state.speed));
+    const eta = state.speed > 0 && seconds > 0 ? ` · 预计剩余 ${seconds} 秒` : '';
+    const speed = state.speed ? ` · ${state.speed.toFixed(2)} KiB/s${eta}` : '';
     textEl.textContent = `${label} ${percent.toFixed(1)}% · ${currentBytes}/${totalBytes} B${speed}`;
   }
 
@@ -482,11 +518,13 @@
     const centralEnd = centralDirOffset + centralDirSize;
     const textDecoder = new TextDecoder();
     const files = new Map();
+    const crc32 = makeCrc32();
+    if (centralEnd > eocdOffset) throw new Error('ZIP 中央目录越界');
 
     let ptr = centralDirOffset;
     while (ptr < centralEnd) {
       const sig = dv.getUint32(ptr, true);
-      if (sig !== 0x02014b50) break;
+      if (sig !== 0x02014b50) throw new Error('ZIP 中央目录无效');
       const compression = dv.getUint16(ptr + 10, true);
       const compressedSize = dv.getUint32(ptr + 20, true);
       const fileNameLen = dv.getUint16(ptr + 28, true);
@@ -505,9 +543,15 @@
       } else {
         throw new Error(`ZIP压缩方法不支持: ${compression} (${fileName})`);
       }
+      if (files.has(fileName)) throw new Error(`ZIP 文件重名：${fileName}`);
+      if (fileData.length !== dv.getUint32(ptr + 24, true) ||
+          (crc32(fileData) >>> 0) !== dv.getUint32(ptr + 16, true))
+        throw new Error(`ZIP 长度或 CRC 校验失败：${fileName}`);
       files.set(fileName, fileData);
       ptr = nameStart + fileNameLen + extraLen + commentLen;
     }
+    if (ptr !== centralEnd || files.size !== dv.getUint16(eocdOffset + 10, true))
+      throw new Error('ZIP 目录不完整');
     return files;
   }
 
@@ -944,7 +988,7 @@
           } else {
             write = this.packetChar.writeValue(packet);
           }
-          await withTimeout(write, PACKET_WRITE_TIMEOUT_MS, 'DFU 分片写入超时，请重连后继续写入', device);
+          await withTimeout(write, PACKET_WRITE_TIMEOUT_MS, 'DFU 分片写入超时，请重新操作升级', device);
           this.assertConnection(generation);
           return;
         } catch (err) {
@@ -1038,7 +1082,7 @@
         if (this.prn > COMPAT_PRN) await this.setPrn(COMPAT_PRN);
         if (selected.offset !== expectedOffset || (this.crc32 && selected.crc !== expectedCrc)) return false;
         if (transfer.consecutiveFailures >= MAX_CONSECUTIVE_PRN_FAILURES) {
-          throw new Error('PRN 连续异常，请重连后继续写入');
+          throw new Error('PRN 连续异常，请重新操作升级');
         }
         this.log(`设备已确认 ${expectedOffset} B，分片间隔调整为 ${this.packetDelay} ms`);
         return true;
@@ -1134,7 +1178,7 @@
         // CREATE rolls back to the last EXECUTE. Verify that prefix on every attempt.
         const prefix = await this.selectObject(selectType);
         if (prefix.offset !== start || !this.checkCrc(buffer, start, prefix.crc)) {
-          throw new Error('DFU 已提交数据与固件不一致，无法安全续传');
+          throw new Error('DFU 已提交数据与固件不一致，请重新选择原升级包');
         }
         const received = await this.transferData(transfer, start, end, prefix.crc);
         await this.delayPromise(100);
@@ -1313,8 +1357,7 @@
   }
 
   async function loadPackageFromFile(file) {
-    // A resumable session owns its original image buffers until completed or
-    // abandoned. A new selection must never silently replace those images.
+    // Keep the selected package fixed between the two Bluetooth pickers.
     if (dfuBusy || pendingManualSession) return;
     const generation = ++packageLoadGeneration;
     transferConfirmed = false;
@@ -1326,6 +1369,7 @@
     notifyDfuPageStateChange();
     setDfuProgress(null);
     setDfuPrecheck('');
+    setDfuRetryInfo('');
     if (!file) {
       setDfuStatus('未选择 DFU 固件包');
       return;
@@ -1340,7 +1384,13 @@
       if (!appImage && !baseImage) throw new Error('固件包中未找到可升级镜像');
       pkg.application = appImage ? readPackageProfile(appImage) : null;
       pkg.profile = pkg.application?.profile || null;
-      const precheck = updateVersionPrecheck(baseImage, appImage, pkg.profile);
+      if (appImage && appImage.imageData.byteLength <= APP_FLASH_SIZE_BYTES) {
+        await checkApplicationImage(appImage);
+        if (generation !== packageLoadGeneration) return;
+      }
+      const revision = pkg.application?.revision;
+      const precheck = updateVersionPrecheck(baseImage, appImage,
+        revision == null ? pkg.profile : `${pkg.profile} | 固件修订号: r${revision}`);
       dfuPackage = pkg;
       packageReady = !precheck.sizeError;
       notifyDfuPageStateChange();
@@ -1369,8 +1419,6 @@
       expectedName: '',
       nameConfirmed: false,
       device: null,
-      completedImages: 0,
-      remainingImages: [dfuPackage.getBaseImage(), dfuPackage.getAppImage()].filter(Boolean)
     };
   }
 
@@ -1418,7 +1466,7 @@
         ? '列表可能需要几秒显示重启后的设备，请选择页面显示的临时名称。'
         : '设备未确认临时名称，请在第 3 步查找 DfuTarg。');
     } catch (error) {
-      if (isPickerCancelled(error)) {
+      if (!session.appDevice && isPickerCancelled(error)) {
         setDfuStatus('已取消选择应用设备，可以重新选择');
       } else {
         setDfuStatus(`切换失败：${getErrorMessage(error)}`, true);
@@ -1453,11 +1501,10 @@
   }
 
   async function performDfuTransfer(session, device, onWriteReady) {
-    const { dfu, remainingImages } = session;
-    while (remainingImages.length) {
-      const image = remainingImages[0];
-      const imageCount = session.completedImages + remainingImages.length;
-      setDfuStatus(`正在写入固件 ${session.completedImages + 1}/${imageCount}（${image.imageFile}）…`);
+    const { dfu } = session;
+    const images = [dfuPackage.getBaseImage(), dfuPackage.getAppImage()].filter(Boolean);
+    for (const [index, image] of images.entries()) {
+      setDfuStatus(`正在写入固件 ${index + 1}/${images.length}（${image.imageFile}）…`);
       await dfu.update(device, image.initData, image.imageData, () => {
         // Only lock the session once its Control Point and Packet are present
         // and the link is ready to start writing this image.
@@ -1465,9 +1512,7 @@
         onWriteReady();
         notifyDfuPageStateChange();
       });
-      session.completedImages++;
-      remainingImages.shift();
-      if (remainingImages.length) {
+      if (index + 1 < images.length) {
         setDfuStatus('当前镜像已确认，正在等待同一台设备重启…');
         await dfu.delayPromise(2200);
       }
@@ -1492,29 +1537,33 @@
   async function continueDfu(useFallback = false) {
     if (dfuBusy || (!pendingManualSession && (!useFallback || !canStartDfu()))) return;
     const session = pendingManualSession || newDfuSession();
-    let started = false;
+    let started = false, selected = false;
     setDfuRetryInfo('');
     setBusy(true);
     try {
-      const selection = session.device ? session : await selectBootloader(session, useFallback);
+      const selection = await selectBootloader(session, useFallback);
       if (!selection) {
         setDfuStatus('已取消设备确认，可以重新选择');
         return;
       }
+      selected = true;
       session.matchedApplication = selection.matchedApplication;
       setPendingManualSession(session);
-      // A retained session.device alone does not imply this retry reached the writer.
       await performDfuTransfer(session, selection.device, () => { started = true; });
     } catch (error) {
-      if (isPickerCancelled(error)) {
+      if (!selected && isPickerCancelled(error)) {
         setDfuStatus('未选中升级设备，可再次打开蓝牙列表');
-        setDfuRetryInfo('请保持墨水屏供电并靠近电脑或手机。若它已恢复正常广播，可放弃当前会话并从第 2 步重新切换。');
+        setDfuRetryInfo('请保持墨水屏供电并靠近电脑或手机。若它已恢复正常广播，请点「重新选择」并从第 2 步开始。');
       } else {
         const message = getErrorMessage(error);
         setDfuStatus(`升级未完成：${message}`, true);
         emitLog(message);
-        if (session.device) {
-          setDfuRetryInfo('“继续写入”将重连原设备，并根据 Bootloader 的偏移与 CRC 继续。同一设备已退出升级模式时，请重新进入升级模式。');
+        if (started || !session.appDevice) {
+          setPendingManualSession(null);
+          setDfuProgress(null);
+          setDfuRetryInfo('保持供电，重新操作升级。看到普通设备名请从第 2 步开始；看到 DfuTarg 或 EPD-DFU-… 请在第 3 步直接选择升级设备，使用同一个 ZIP。');
+          const recovery = document.getElementById('dfuRecovery');
+          if (recovery) recovery.open = true;
         }
       }
     } finally {
@@ -1540,7 +1589,10 @@
           identity.getUint8(0) !== expectedApplication.protocol)) {
         throw new Error('重连后的型号或协议版本与固件包不一致，请核对设备和升级包');
       }
-      setDfuStatus(`升级完成，已确认 ${device.name || '原设备'} 恢复运行。应用协议版本 ${formatVersionValue(identity.getUint8(0))}。`);
+      const revision = firmwareRevision(identity);
+      if (expectedApplication?.revision != null && revision !== expectedApplication.revision)
+        throw new Error(`预期固件 r${expectedApplication.revision}，设备${revision == null ? '未上报修订号' : '仍运行 r' + revision}`);
+      setDfuStatus(`升级完成，已确认 ${device.name || '原设备'} 恢复运行。应用协议版本 ${formatVersionValue(identity.getUint8(0))}。${revision == null ? '' : '固件修订号 r' + revision}`);
       emitLog('升级后已读取原设备的应用协议版本');
       verificationDevice = null;
       expectedApplication = null;
@@ -1646,7 +1698,7 @@
     setPendingManualSession(null);
     setDfuProgress(null);
     setDfuRetryInfo('');
-    setDfuStatus('已放弃当前会话。设备仍在升级模式时，可使用恢复入口');
+    setDfuStatus('已清除设备选择。普通模式请从第 2 步开始，升级模式请从第 3 步开始');
     return true;
   };
 })();

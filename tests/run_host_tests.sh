@@ -209,6 +209,7 @@ $PYTHON tests/test_resource_pack.py
 $PYTHON tools/export_web_template.py --check
 $PYTHON tools/ui_resource_codec.py --check
 $PYTHON tests/test_dfu_release.py
+$PYTHON tests/test_dfu_disconnect.py
 $PYTHON tests/test_service_lifecycle.py
 $PYTHON tests/test_clock_timekeeping.py
 $PYTHON tests/test_rtc_timer_lifecycle.py

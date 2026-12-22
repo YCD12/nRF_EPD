@@ -12,7 +12,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = EpdFirmwar
 
 let bleDevice, gattServer;
 let epdService, epdCharacteristic;
-let startTime, appVersion;
+let startTime, appVersion, firmwareRevision;
 let canvas, ctx, textDecoder;
 let paintManager, cropManager;
 
@@ -456,6 +456,7 @@ function applyDeviceIdentity(data) {
   if (data.byteLength !== 1 && data.byteLength < 4) throw new Error('固件版本信息长度不兼容');
   if (data.byteLength >= 4 && data.getUint8(1) !== 1) throw new Error('固件协议代次不兼容，请更新网页');
   appVersion = data.getUint8(0);
+  firmwareRevision = data.byteLength >= 10 && data.getUint16(6) === 0x4657 ? data.getUint16(8, true) : null;
   deviceCapabilitiesKnown = data.byteLength >= 4;
   deviceCapabilities = deviceCapabilitiesKnown ? data.getUint16(2, true) : 0;
   deviceModelId = data.byteLength >= 5 ? data.getUint8(4) : null;
@@ -1267,6 +1268,7 @@ function resetVariables() {
   epdService = null;
   epdCharacteristic = null;
   appVersion = null;
+  firmwareRevision = null;
   deviceCapabilities = 0;
   deviceCapabilitiesKnown = false;
   deviceModelId = null;
@@ -1292,7 +1294,7 @@ function formatVoltageDisplay(voltageMv) {
 
 function updateFirmwareVersionDisplay(version = null) {
   const firmwareVersion = document.getElementById('firmwareVersion');
-  if (firmwareVersion) firmwareVersion.innerText = typeof version === 'number' ? `0x${version.toString(16)}` : '—';
+  if (firmwareVersion) firmwareVersion.innerText = typeof version === 'number' ? `0x${version.toString(16)}${firmwareRevision == null ? '' : ' · r' + firmwareRevision}` : '—';
   const profile = document.getElementById('firmwareProfile');
   if (profile) profile.innerText = typeof version === 'number' ? deviceProfileLabel() : '—';
 }

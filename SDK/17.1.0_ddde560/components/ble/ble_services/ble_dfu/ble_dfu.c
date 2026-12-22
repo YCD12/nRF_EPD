@@ -168,6 +168,11 @@ static void on_disconnect(ble_evt_t const * p_ble_evt)
         return;
     }
 
+#if !NRF_DFU_BLE_BUTTONLESS_SUPPORTS_BONDS
+    /* An ENTER indication belongs to this link. A later SET_NAME indication
+     * on a new link must never acknowledge an interrupted ENTER. */
+    m_dfu.is_waiting_for_reset = false;
+#endif
     m_dfu.conn_handle = BLE_CONN_HANDLE_INVALID;
 }
 
@@ -183,11 +188,17 @@ static void on_hvc(ble_evt_t const * p_ble_evt)
     uint32_t err_code;
     ble_gatts_evt_hvc_t const * p_hvc = &p_ble_evt->evt.gatts_evt.params.hvc;
 
-    if (p_hvc->handle == m_dfu.control_point_char.value_handle)
+    if (m_dfu.conn_handle != BLE_CONN_HANDLE_INVALID &&
+        p_ble_evt->evt.gatts_evt.conn_handle == m_dfu.conn_handle &&
+        p_hvc->handle == m_dfu.control_point_char.value_handle)
     {
         // Enter bootloader if we were waiting for reset after hvc indication confimation.
         if (m_dfu.is_waiting_for_reset)
         {
+#if !NRF_DFU_BLE_BUTTONLESS_SUPPORTS_BONDS
+            /* Bonded DFU needs this flag until peer updates complete. */
+            m_dfu.is_waiting_for_reset = false;
+#endif
             err_code = ble_dfu_buttonless_bootloader_start_prepare();
             if (err_code != NRF_SUCCESS)
             {

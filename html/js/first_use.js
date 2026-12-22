@@ -127,10 +127,10 @@
       ['#dfuManualPickButton', '查找 DfuTarg', '附近只能有目标设备处于升级模式。核对实物、固件包和电量再确认。已绑定临时名时只能选该名称。'],
       upgrade[5], upgrade[6], upgrade[7]
     ]],
-    retry: ['中断续传与排查', [
+    retry: ['中断后重新升级', [
       ['#dfuStatus', '先看当前状态', '写入中不要断电或离开。确认传输已停止，再根据页面提示操作。'],
-      ['#dfuStartButton', '重连原设备', '保留原页面和同一 ZIP。显示「继续写入原设备」时点它，按已确认的位置续传。'],
-      ['#dfuAbandonSessionButton', '已恢复普通广播？', '仅当原设备已退出升级模式且传输停止，才放弃会话，重新选普通设备。'],
+      ['#dfuManualPickButton', '仍在升级模式', '重新选择同一 ZIP，再选择 DfuTarg 或 EPD-DFU-…，核对设备后重新升级。'],
+      ['#dfuSwitchModeButton', '已恢复普通广播', '看到原设备名称时，从第 2 步重新切换。'],
       ['#exportLogButton', '导出日志', '版本拒绝或签名错误请保存日志，联系维护者核对升级计数和签名。改文件名无效。']
     ]]
   };
@@ -356,13 +356,8 @@
         return { selector, title, text: error + text, freeze: true,
           wait: state.canVerify ? '等待验证' : '', label: '完成教程' };
       }
-      if (step[0] === '#dfuStartButton' && !state.hasPendingSession) {
-        return { selector: '#dfuStatus', title: '没有可续传的会话',
-          text: '请从目录重新进入升级流程。若设备仍在升级模式，选择「DfuTarg 兼容升级」。' };
-      }
-      if (step[0] === '#dfuAbandonSessionButton' && !state.hasPendingSession) {
-        return { selector: '#dfuStatus', text: '当前没有待恢复的会话。请检查状态或导出日志。' };
-      }
+      if (state.hasPendingSession) return { selector: '#dfuStartButton', text: '请先选择已切换的升级设备，或点「重新选择」清除设备选择。' };
+      if (!state.packageReady && step[0] !== '#exportLogButton') return { selector: '#dfuPackageFile', text: '请先选择原升级包。' };
       return {};
     }
     if (step === upgrade[0]) return state.selfCheckPassed ? {} :
@@ -372,13 +367,12 @@
     };
     if (step === upgrade[2]) return {
       selector: find('#dfuPrecheck').getClientRects().length ? '#dfuPrecheck' : '#dfuPackageFile',
-      label: '已核对'
+      text: error + step[2], label: '已核对'
     };
     if (step === upgrade[3]) return { wait: '等待切换', text: error + step[2] };
     if (step === upgrade[4] || step[0] === '#dfuManualPickButton') {
-      const text = state.hasBootloader ? '传输已停止。保留原包，点「继续写入原设备」。'
-        : state.nameConfirmed ? '只选本次临时名称 ' + state.expectedName + '。选中后会开始写入，请保持供电。'
-        : '仅保留目标设备在升级模式，再选 DfuTarg。核对实物、电量和包后才确认写入。';
+      const text = state.nameConfirmed ? '只选本次临时名称 ' + state.expectedName + '。选中后会开始写入，请保持供电。'
+        : '仅保留目标设备在升级模式，再选 DfuTarg 或 EPD-DFU-… 。核对实物、电量和包后才确认写入。';
       return { selector: state.hasPendingSession ? '#dfuStartButton' : step[0],
         text: error + text, wait: '等待写入', freeze: state.hasPendingSession };
     }

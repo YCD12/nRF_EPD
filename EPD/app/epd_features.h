@@ -88,7 +88,9 @@
 #define EPD_FW_PROTO_GEN 1U
 
 /* 版本特征 0x0003：前四字节兼容旧版，之后是型号 ID 和扩展能力。 */
-#define EPD_VERSION_CHAR_LEN 6U
+#define EPD_VERSION_CHAR_LEN 10U
+/* Bump for each firmware release, independently of BLE and Nordic DFU versions. */
+#define EPD_FIRMWARE_REVISION 1U
 #define EPD_CAP_EXT_RGB_LED (1U << 0)
 #define EPD_CAP_EXT_RGB_PWM (1U << 1)
 #define EPD_CAP_EXT_ADV_SCHEDULE (1U << 3)

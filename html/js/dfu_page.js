@@ -111,14 +111,34 @@
     return state.busy || state.hasPendingSession;
   }
 
+  // A lock belongs only to a live write. A late grant after failure must be released.
+  let screenLock = null;
+  function updateScreenLock(state) {
+    const writing = state.busy && state.hasBootloader;
+    if (!writing || document.hidden) {
+      screenLock?.then(lock => lock?.release()).catch(() => {});
+      screenLock = null;
+    } else if (!screenLock && navigator.wakeLock?.request) {
+      screenLock = navigator.wakeLock.request('screen').catch(() => {
+        addLog('无法保持屏幕常亮，升级时请勿锁屏');
+      });
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    const state = window.getDfuPageState();
+    if (document.hidden && state.busy && state.hasBootloader) addLog('页面已进入后台，蓝牙可能中断，请返回升级页');
+    updateScreenLock(state);
+  });
+
   function renderDfuModeState(state) {
+    updateScreenLock(state);
     const { busy, packageReady, hasPendingSession, hasBootloader, expectedName, nameConfirmed, canVerify } = state;
     const switchDisabled = busy || !packageReady || hasPendingSession;
     document.getElementById('dfuSwitchModeButton').disabled = switchDisabled;
     document.getElementById('dfuCompatSwitchButton').disabled = switchDisabled;
     const start = document.getElementById('dfuStartButton');
     start.disabled = busy || !hasPendingSession;
-    start.textContent = hasBootloader ? '继续写入原设备'
+    start.textContent = hasBootloader ? '正在写入'
       : hasPendingSession && !nameConfirmed ? '选择 DfuTarg 并确认' : '选择升级设备';
     const abandon = document.getElementById('dfuAbandonSessionButton');
     abandon.hidden = !hasPendingSession;
@@ -127,8 +147,8 @@
     recovery.hidden = hasBootloader;
     document.getElementById('dfuManualPickButton').disabled = busy || !packageReady || hasBootloader || nameConfirmed;
     document.getElementById('dfuRecoveryHint').textContent = nameConfirmed
-      ? '本次升级已绑定临时名称。若列表尚未显示，请稍后重选；设备恢复正常广播后，可放弃会话并重新切换。'
-      : '有些设备仍广播为 DfuTarg。请让附近只留目标设备处于升级模式，核对实物型号后再确认。若目标已恢复正常广播，请回第 2 步。';
+      ? '本次升级已绑定临时名称。若列表尚未显示，请稍后重选；设备恢复正常广播后，可点击「重新选择」后从第 2 步开始。'
+      : '中断后保持供电。若看到 DfuTarg 或 EPD-DFU-…，请使用同一 ZIP 在这里重新升级。附近只保留目标设备处于升级模式。若已恢复普通广播，请回第 2 步。';
     document.getElementById('dfuVerifyButton').disabled = busy || !canVerify;
     document.getElementById('dfuSelfCheckButton').disabled = busy;
     document.getElementById('dfuPrnValue').disabled = busy || hasPendingSession;
@@ -138,12 +158,13 @@
     document.getElementById('dfuTargetName').textContent = expectedName;
     let hint = '切换完成后，点击下方按钮重新授权蓝牙设备。';
     if (hasBootloader) {
-      hint = `升级目标 ${state.bootloaderName || '已确认的设备'}。中断后可继续写入这台设备。`;
+      hint = `升级目标 ${state.bootloaderName || '已确认的设备'}。请保持页面在前台，升级期间不要断电。`;
     } else if (hasPendingSession) {
       const name = state.applicationName || '墨水屏';
       hint = nameConfirmed
         ? `原设备 ${name}。打开蓝牙列表并选择下方显示的临时名称。`
         : `原设备 ${name}。请确认附近只留这台设备处于升级模式，再选择 DfuTarg。`;
+      hint += ' 默认 Bootloader 约 2 分钟无操作会复位。若已恢复普通广播，点「重新选择」后从第 2 步开始。';
     }
     document.getElementById('dfuPickHint').textContent = hint;
     window.FirstUseGuide?.dfuChanged(state);
@@ -182,9 +203,9 @@
           return;
         }
         if (state.hasPendingSession) {
-          const confirmed = window.confirm('当前有可恢复的 DFU 会话，离开页面后将无法继续。确定返回主界面吗？');
+          const confirmed = window.confirm('设备可能已进入升级模式，离开后需重新选包和设备。确定返回主界面吗？');
           if (!confirmed) {
-            addLog('已取消返回主界面：保留当前可恢复的 DFU 会话');
+            addLog('已取消返回主界面：保留设备选择');
             return;
           }
         }
@@ -207,17 +228,17 @@
           return;
         }
         if (!state.hasPendingSession) {
-          showToast('当前没有可放弃的 DFU 会话');
+          showToast('当前未选择设备');
           return;
         }
-        const confirmed = window.confirm('放弃后将无法继续当前 DFU 会话。确定要放弃吗？');
+        const confirmed = window.confirm('这只会清除网页中的设备选择，设备可能仍在升级模式。确定重新选择吗？');
         if (!confirmed) {
-          addLog('已取消放弃当前 DFU 会话');
+          addLog('已取消清除设备选择');
           return;
         }
         if (typeof window.abandonPendingDfuSession === 'function' && window.abandonPendingDfuSession()) {
           renderDfuModeState(window.getDfuPageState());
-          showToast('已放弃当前 DFU 会话');
+          showToast('已清除设备选择');
         }
       });
     }

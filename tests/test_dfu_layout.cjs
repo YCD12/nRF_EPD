@@ -36,7 +36,7 @@ function fixture() {
   const forbidPrompt = () => { throw new Error('Layout precheck must not request confirmation'); };
   const window = { confirm: forbidPrompt };
   const context = vm.createContext({
-    window,
+    window, crypto: require('node:crypto').webcrypto,
     document: { getElementById: element },
     confirm: forbidPrompt,
     TextDecoder,
@@ -67,7 +67,7 @@ function packageFile(name, appSize, baseSize = null) {
   const appBytes = new Uint8Array(appSize);
   appBytes.set([...Buffer.from('EPD750ID'), 0x21, 1, 0xff, 0x10]);
   const files = [
-    { name: 'app.dat', bytes: Uint8Array.of(0x18, 1) },
+    { name: 'app.dat', bytes: require('./dfu_application_dat.cjs')(appBytes) },
     { name: 'app.bin', bytes: appBytes },
   ];
   if (baseSize !== null) {

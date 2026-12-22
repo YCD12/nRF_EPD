@@ -78,7 +78,7 @@ class LiteProfileContracts(unittest.TestCase):
         # static guard here so the 14-bit product field cannot drift silently.
         self.assertIn('EPD_CAP_PRODUCT_SHIFT 14U', features)
         self.assertIn('EPD_FW_PROTO_GEN 1U', features)
-        self.assertIn('EPD_VERSION_CHAR_LEN 6U', features)
+        self.assertIn('EPD_VERSION_CHAR_LEN 10U', features)
 
     def test_ext_protocol_constants_are_frozen(self):
         ext = read(EXT_PROTOCOL)
