@@ -22,11 +22,11 @@
  */
 'use strict';
 
-const ASSET_VERSION = '20261222h';
+const ASSET_VERSION = '20261222i';
 const asset = path => path + '?v=' + ASSET_VERSION;
 
 const CACHE_PREFIX = 'epd-console-';
-const CACHE_VERSION = '20261222-8';
+const CACHE_VERSION = '20261222-9';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 // Mandatory shell: if any of these is missing the install must fail so the
@@ -69,6 +69,7 @@ const OPTIONAL_PRECACHE = [
   asset('./js/ui_tools/ui_model.js'),
   asset('./js/resource_builder.js'),
   asset('./js/todo_sync.js'),
+  asset('./js/todo_planner.js'),
   asset('./js/todo_calendar.js'),
   asset('./js/site_statistics.js'),
 ];

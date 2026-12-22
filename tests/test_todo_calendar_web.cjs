@@ -1819,3 +1819,16 @@ test('Lite save and display rejects excess storage before writing, and forces fu
   assert.equal(await api.saveAndDisplay(),true);
   assert.deepEqual(actions,['saved',5]);
 });
+
+test('read-only todo comparison is cleared when the device disconnects', async () => {
+  const { api, context, element, calls } = fixture({ dom: true });
+  vm.runInNewContext(fs.readFileSync(require.resolve('../html/js/todo_planner.js'), 'utf8'), context);
+  const output = element('todoComparison');
+  await context.TodoPlanner.compareDevice(api, output);
+  assert.match(output.textContent, /设备尚无待办记录.*[\s\S]*本地清单为空/);
+  assert.deepEqual(calls.map(call => call[0]), ['operation', 'read']);
+  context.epdCharacteristic = null;
+  api.controls();
+  assert.match(output.textContent, /连接已变化/);
+  assert.equal(element('todoCompare').disabled, true);
+});

@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261222h">
+	<link rel="stylesheet" href="css/main.css?v=20261222i">
 </head>
 
 <body class="workspace-shell">
@@ -599,8 +599,44 @@
 							<div class="field"><label for="todoCalendarEnd">截止时间（距触发至少 1 分钟）</label><input id="todoCalendarEnd" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59:59" step="1"></div>
 							<div class="todo-shortcuts"><button type="button" class="secondary" id="todoToday">今天</button><button type="button" class="secondary" id="todoTomorrow">明天</button><button id="todoCalendarNextHour" type="button" class="secondary">从现在起 1 小时</button></div>
 						</div>
+						<div id="todoPlanner" class="todo-planner">
+							<details id="todoRepeat">
+								<summary>重复事项</summary>
+								<div class="todo-plan-actions">
+									<label class="field">重复频率<select id="todoRepeatFrequency"><option value="DAILY">每天</option><option value="WEEKLY">每周</option><option value="MONTHLY">每月同日</option></select></label>
+									<label class="field">总次数（含首次）<input type="text" inputmode="numeric" maxlength="2" value="3" id="todoRepeatCount"></label>
+								</div>
+								<p class="field-hint">按上方时间生成独立事项，跳过没有对应日期的月份。生成后不会自动续期。</p>
+								<p id="todoRepeatHint" class="todo-plan-result" role="status"></p>
+								<button type="button" id="todoRepeatAdd" class="secondary">添加整组</button>
+							</details>
+							<details id="todoTemplates">
+								<summary>常用模板</summary>
+								<p class="field-hint">保留文字、常驻状态或时段。套用时从今天开始，不会直接加入清单。</p>
+								<button type="button" id="todoSaveTemplate" class="secondary">保存当前表单为模板</button>
+								<div id="todoTemplateList"></div>
+							</details>
+						</div>
 						<div class="todo-calendar-edit-actions"><button id="todoCalendarSubmit" type="submit" class="primary">添加事项</button><button id="todoCalendarCancel" type="button" class="secondary" hidden>取消编辑</button><span id="todoCalendarPendingEditor" class="field-hint" hidden>表单有改动，提交后才会加入清单。</span></div>
 					</form>
+					<div class="todo-plan-tools">
+						<details id="todoIcs">
+							<summary>从日历导入 ICS</summary>
+							<p class="field-hint">仅在本机解析。时间按浏览器所在时区显示。未写结束时间时，全天事件按一天，其他事件按一小时。支持简单的每日、每周和每月定次重复。</p>
+							<label class="todo-calendar-import-label">选择 ICS 文件<input type="file" id="todoIcsFile" accept=".ics,text/calendar"></label>
+							<p id="todoIcsSummary" class="todo-plan-result" role="status"></p>
+							<div id="todoIcsRows"></div>
+							<p id="todoIcsUsage" class="field-hint" role="status"></p>
+							<button type="button" class="secondary" id="todoIcsApply" disabled>追加勾选项</button>
+						</details>
+						<details id="todoCheckPanel">
+							<summary>容量与同步预览</summary>
+							<p id="todoUsage" class="field-hint"></p>
+							<p id="todoGlyphs" class="field-hint"></p>
+							<button type="button" class="secondary" data-device-operation id="todoCompare" disabled>与设备清单比较</button>
+							<p id="todoComparison" class="todo-plan-result" role="status">只读取设备，显示保存时的变化，不会覆盖草稿。</p>
+						</details>
+					</div>
 					<div class="todo-list-heading">
 						<div><h3>待办清单 <span id="todoCalendarCount" class="device-badge">0 / 32</span></h3><p id="todoCalendarListSummary" class="field-hint"></p></div>
 						<div class="todo-list-tools">
@@ -613,6 +649,13 @@
 					<div id="todoCalendarBatchBar" class="todo-batch-bar" role="group" aria-label="批量操作" hidden>
 						<label class="todo-batch-select"><input id="todoCalendarSelectAll" type="checkbox"> 全选当前列表</label>
 						<span id="todoCalendarSelectedCount" class="todo-batch-count" aria-live="polite">已选 0 项</span>
+						<div class="todo-plan-actions">
+							<label>移动天数 <input id="todoShiftDays" type="number" min="-3650" max="3650" value="1" aria-describedby="todoShiftHint"></label>
+							<label>分钟 <input id="todoShiftMinutes" type="number" min="-1439" max="1439" value="0" aria-describedby="todoShiftHint"></label>
+							<button id="todoBatchShift" type="button" class="secondary" disabled>调整时间</button>
+							<button id="todoBatchResident" type="button" class="secondary" disabled>改为常驻</button>
+							<span class="field-hint" id="todoShiftHint">负数提前，常驻不变</span>
+						</div>
 						<div class="todo-batch-actions">
 							<button id="todoCalendarBatchComplete" type="button" class="secondary" disabled>完成</button>
 							<button id="todoCalendarBatchRestore" type="button" class="secondary" disabled>恢复</button>
@@ -927,26 +970,27 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261222h"></script>
-	<script defer src="js/china_holidays.js?v=20261222h"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261222h"></script>
-	<script defer src="js/calendar_sync.js?v=20261222h"></script>
-	<script defer id="ditherScript" src="js/dithering.js?v=20261222h"></script>
-	<script defer src="js/paint.js?v=20261222h"></script>
-	<script defer src="js/paint_schedule.js?v=20261222h"></script>
-	<script defer src="js/crop.js?v=20261222h"></script>
-	<script defer src="js/rle.js?v=20261222h"></script>
-	<script defer src="js/ble_transfer.js?v=20261222h"></script>
-	<script defer src="js/calendar_annotations.js?v=20261222h"></script>
-	<script defer src="js/resource_store.js?v=20261222h"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261222h"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261222h"></script>
-	<script defer src="js/resource_builder.js?v=20261222h"></script>
-	<script defer src="js/todo_sync.js?v=20261222h"></script>
-	<script defer src="js/todo_calendar.js?v=20261222h"></script>
-	<script defer src="js/console_ui.js?v=20261222h"></script>
-	<script defer src="js/first_use.js?v=20261222h"></script>
-	<script defer src="js/site_statistics.js?v=20261222h"></script>
+	<script defer src="js/main.js?v=20261222i"></script>
+	<script defer src="js/china_holidays.js?v=20261222i"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261222i"></script>
+	<script defer src="js/calendar_sync.js?v=20261222i"></script>
+	<script defer id="ditherScript" src="js/dithering.js?v=20261222i"></script>
+	<script defer src="js/paint.js?v=20261222i"></script>
+	<script defer src="js/paint_schedule.js?v=20261222i"></script>
+	<script defer src="js/crop.js?v=20261222i"></script>
+	<script defer src="js/rle.js?v=20261222i"></script>
+	<script defer src="js/ble_transfer.js?v=20261222i"></script>
+	<script defer src="js/calendar_annotations.js?v=20261222i"></script>
+	<script defer src="js/resource_store.js?v=20261222i"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261222i"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261222i"></script>
+	<script defer src="js/resource_builder.js?v=20261222i"></script>
+	<script defer src="js/todo_sync.js?v=20261222i"></script>
+	<script defer src="js/todo_planner.js?v=20261222i"></script>
+	<script defer src="js/todo_calendar.js?v=20261222i"></script>
+	<script defer src="js/console_ui.js?v=20261222i"></script>
+	<script defer src="js/first_use.js?v=20261222i"></script>
+	<script defer src="js/site_statistics.js?v=20261222i"></script>
 </body>
 
 </html>

@@ -288,6 +288,21 @@ canvas.text-placement-mode { border: 2px dashed var(--primary-color) !important;
 .todo-row-actions button { min-width: 42px; min-height: 32px; padding: 4px 7px; font-size: 12px; white-space: nowrap; }
 .todo-calendar-workbench { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 24px; }
 .todo-calendar-form { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--border-color); border-radius: 12px; }
+.todo-planner, .todo-plan-tools { display: flex; flex-wrap: wrap; gap: 8px 18px; min-width: 0; }
+.todo-plan-tools { margin: 12px 0; padding: 0 4px; }
+:is(.todo-planner, .todo-plan-tools) details { min-width: 0; max-width: 100%; }
+:is(.todo-planner, .todo-plan-tools) details[open] { flex: 1 0 100%; }
+:is(.todo-planner, .todo-plan-tools) summary { color: var(--accent-text); font-size: 13px; font-weight: 600; cursor: pointer; padding-block: 6px; }
+:is(.todo-planner, .todo-plan-tools) .field-hint { margin: 6px 0 10px; overflow-wrap: anywhere; }
+.todo-plan-actions, .todo-template-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+.todo-plan-actions .field { flex: 1 1 112px; }
+.todo-plan-actions input, .todo-plan-actions select { width: 100%; min-width: 0; }
+#todoShiftDays, #todoShiftMinutes { width: 86px; }
+.todo-template-row button:first-child { flex: 1; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.todo-plan-result, #todoIcsRows { max-height: 200px; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; font-size: 13px; }
+.todo-plan-result:not(:empty) { padding: 10px; background: var(--accent-bg); border-radius: 8px; }
+#todoIcsRows label { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border-color); }
+#todoIcsApply { margin-top: 10px; }
 .todo-calendar-form h3 { margin: 0; font-size: 15px; }
 .todo-calendar-form .field, .todo-calendar-options .field, .todo-preview-settings .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .todo-calendar-capacity { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--warning-bg); }
@@ -1470,6 +1485,9 @@ html.guiding { scroll-behavior: auto; scroll-padding-bottom: var(--guide-height)
     .guiding .console-page .workspace-nav { position: static; margin-bottom: 12px; border-radius: 10px; border-width: 1px; }
     .guiding .workspace-shell :is(.toast-message, .update-banner) { bottom: var(--guide-height); }
     .workspace-shell:has(:is(input:not([type=checkbox], [type=radio], [type=range], [type=file]), textarea):focus) :is(.image-action-bar, .todo-device-bar, .annotation-device-actions) { position: static; }
+    /* Avoid the sticky bar covering a pressed button when a number field blurs. */
+    #todoWorkspace:has(.todo-batch-bar:not([hidden])) .todo-device-bar,
+    #todoWorkspace:has(.todo-calendar-form button:active) .todo-device-bar { position: static; }
     .workspace-shell.soft-keyboard .workspace-nav { visibility: hidden; }
     .workspace-shell.soft-keyboard .back-to-top { display: none; }
 }

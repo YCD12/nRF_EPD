@@ -208,8 +208,8 @@
         temperature.setAttribute('aria-label', this._temperature === null ? '设备温度未知' : `设备温度 ${this._temperature} 摄氏度`);
       }
     },
-    nextId() {
-      const used = new Set(this.items.map(item => item.id));
+    nextId(items = this.items) {
+      const used = new Set(items.map(item => item.id));
       let candidate = Math.max(0, ...used) + 1;
       if (candidate <= 0xffffffff) return candidate;
       candidate = 1;
@@ -534,6 +534,7 @@
       if (heading) heading.textContent = editing ? '编辑事项' : replacing ? '替换事项' : '新增事项';
       const pending = this.element('todoCalendarPendingEditor');
       if (pending) pending.hidden = !this.hasPendingEditor();
+      this._refreshPlanner?.();
       const hint = this.element('todoCalendarTextHint');
       if (hint) {
         const bytes = this.textByteLength(this.value('todoCalendarText'));
@@ -732,6 +733,11 @@
       if (complete) complete.disabled = !selected.some(item => !item.completed);
       if (restore) restore.disabled = !selected.some(item => item.completed);
       if (remove) remove.disabled = !selected.length;
+      const shift = this.element('todoBatchShift');
+      const resident = this.element('todoBatchResident');
+      const timed = selected.some(item => !item.resident);
+      if (shift) shift.disabled = !timed || !this.supportsTiming();
+      if (resident) resident.disabled = !timed;
     },
     batchSetCompleted(completed) {
       const selected = this.selectedItems();
@@ -1070,10 +1076,10 @@
       if (warning.textContent !== text) warning.textContent = text;
     },
     recordLimit() { return this.usesInternalStorage() ? 8 : this.MAX_RECORDS; },
-    packForDevice() {
-      if (!this.usesInternalStorage()) return this.pack();
+    packForDevice(items = this.items) {
+      if (!this.usesInternalStorage()) return items === this.items ? this.pack() : this.pack({ ...this, items });
       const timing = this.supportsTiming();
-      return this.pack({ items: this.items, limit: this.limit, fontSize: 9, fontFamily: '',
+      return this.pack({ items, limit: this.limit, fontSize: 9, fontFamily: '',
         fontBold: false, fontItalic: false, leadMinutes: timing ? this.leadMinutes : 0,
         retainMinutes: timing ? this.retainMinutes : 0 });
     },
@@ -1131,6 +1137,10 @@
           if (internal && ok === null) return false;
           if (ok !== true) throw new Error('设备未确认待办保存成功，请重试');
           this.rememberDeviceSync(deviceId, fingerprint);
+          if (this._comparison) {
+            this._comparison = null;
+            this.element('todoComparison').textContent = '设备已保存，请重新比较以查看最新差异。';
+          }
           if (internal) {
             this._liteStorageError = this._liteDeviceConflict = null;
             if (glyphs) this._liteSavedGlyphs = { deviceId, key: [...glyphs.keys()].join(','), glyphs };
@@ -1241,9 +1251,13 @@
       const ready = typeof epdCharacteristic !== 'undefined' && !!epdCharacteristic &&
         firmwarePolicy.isNewFirmware(typeof appVersion === 'undefined' ? undefined : appVersion) &&
         (typeof root.deviceSupports !== 'function' || root.deviceSupports(3));
+      if (this._comparison && (!ready || profileChanged || this._comparison.device !== this.deviceId())) {
+        this._comparison = null;
+        this.element('todoComparison').textContent = '设备连接已变化，请重新比较。';
+      }
       if (profileChanged && redraw) this.render();
       const busy = forceDisabled || !!root.DeviceOperations?.current || !!root.ExternalResourceInstaller?.busy?.();
-      for (const id of ['todoSaveDisplay', 'todoCalendarSave', 'todoCalendarRead', 'todocalendarmodebutton', 'todofullmodebutton', 'todoCalendarActivate']) {
+      for (const id of ['todoSaveDisplay', 'todoCalendarSave', 'todoCalendarRead', 'todoCompare', 'todocalendarmodebutton', 'todofullmodebutton', 'todoCalendarActivate']) {
         const button = this.element(id); if (button) button.disabled = !ready || busy;
       }
       this.updateUnsavedBadge();
@@ -1273,6 +1287,12 @@
       this.render();
     },
     updateStorageEstimate() {
+      const usage = this.element('todoUsage');
+      if (usage && root.TodoPlanner) {
+        try { usage.textContent = root.TodoPlanner.capacity(this, this.items); }
+        catch (error) { usage.textContent = error.message; }
+        this.element('todoGlyphs').textContent = '';
+      }
       const hint = this.element('todoStorageEstimate');
       if (!hint) return;
       hint.hidden = !this.usesInternalStorage() || !!root.deviceSupportsLiteTodoFontUpload?.() ||
@@ -1446,6 +1466,10 @@
           const fontMode = this.litePreviewFontMode();
           const uploaded = fontMode === 'uploaded' ? await this.liteUploadedGlyphs(this.items.map(item => item.text), this.packForDevice().length) : null;
           if (token !== this._resourcePreviewToken) return;
+          const glyphHint = this.element('todoGlyphs');
+          if (uploaded && glyphHint && root.TodoPlanner)
+            glyphHint.textContent = '含字模共 ' + (2 + this.packForDevice().length + root.EPDLiteTodoFont.packedLength(uploaded)) +
+              ' / ' + root.EPDLiteTodoFont.MAX_PAYLOAD_BYTES + ' B · ' + root.TodoPlanner.glyphSummary([...uploaded.keys()]);
           const glyphs = uploaded ? null : litePersonalGlyphs(litePersonalCodepoints(items.map(item => item.text)));
           root.EPDUIRenderer.drawLiteTodo(canvas, font, items, this.limit, glyphs, ...this.litePreviewSize(),
             fontMode !== 'small', fontMode === 'calendar' ? calendarFont : null, uploaded,
@@ -1459,8 +1483,12 @@
           if (!model || token!==this._resourcePreviewToken) return;
           const ui = uiModel.migrate(model.ui);
           const requests = this.fontRequests(this, ui);
-          const fonts=(await root.EPDWebFonts.extendFonts(model.fonts,requests,{fontFamily:this.fontFamily||undefined})).fonts;
+          const { fonts, added } = await root.EPDWebFonts.extendFonts(model.fonts,requests,{fontFamily:this.fontFamily||undefined});
           if (token!==this._resourcePreviewToken) return;
+          const glyphHint = this.element('todoGlyphs');
+          if (glyphHint && added && root.TodoPlanner && this.items.length)
+            glyphHint.textContent = '相对网页预览字库需补充 ' + root.TodoPlanner.glyphSummary(added.map(item => item.codePoint)) +
+              '。保存时按设备实际字库核对。';
           root.EPDUIRenderer.draw(canvas,ui,model.calendar,fonts,
             {...root.ExternalResourceEditor.previewRuntime(this.previewMode),timestamp:now,todoCounts:!!counts,onTodoClipped},this,root.CalendarAnnotations?.annotations||[]);
           this._previewLayout = ui;
@@ -1478,6 +1506,8 @@
       } catch (error) {
         if (token !== this._resourcePreviewToken) return;
         const fallback = this.element('todoCalendarPreviewScreen'), status = this.element('todoCalendarPreviewError');
+        const hint = this.element('todoGlyphs');
+        if (hint) hint.textContent = '字模预估未完成，' + error.message;
         canvas.hidden = true;
         if (fallback) fallback.hidden = internal;
         if (status) {
@@ -1512,6 +1542,7 @@
       if (this._initialized || !this.element('todoWorkspace')) return;
       this._initialized = true;
       this.initFontOptions(); this.resetEditor(false); this.loadLocal();
+      root.TodoPlanner?.init(this);
       const on = (id, event, listener) => this.element(id)?.addEventListener(event, listener);
       on('todoCalendarForm', 'submit', event => { event.preventDefault(); this.addOrUpdate(); });
       on('todoCalendarCancel', 'click', () => { this.resetEditor(); this.render(); });

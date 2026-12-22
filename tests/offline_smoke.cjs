@@ -84,8 +84,9 @@ async function check(browser) {
   await page.evaluate(() => ConsoleUI.ensureLazyWorkspaceBundle());
   await page.locator('#todoCalendarText').fill('离线待办');
   await click('#todoTomorrow');
-  await click('#todoCalendarSubmit');
-  assert.equal(await page.locator('#todoCalendarList .todo-calendar-row').count(),1, await page.locator('#todoCalendarStatus').textContent());
+  await click('#todoRepeat summary');
+  await click('#todoRepeatAdd');
+  assert.equal(await page.locator('#todoCalendarList .todo-calendar-row').count(),3, await page.locator('#todoCalendarStatus').textContent());
   await page.evaluate(() => ExternalResourceEditor.ensureReady());
   assert(await page.evaluate(() => ExternalResourceInstaller.getBundle()?.packages.length > 0),
     await page.locator('#resourceEditorStatus').textContent());
