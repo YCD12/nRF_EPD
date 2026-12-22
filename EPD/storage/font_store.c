@@ -13,12 +13,6 @@
 #define FONT_PACK_HEADER_SIZE        8U
 #define FONT_PACK_RECORD_SIZE        16U
 #define FONT_PACK_DIRECTORY_SIZE     (FONT_PACK_HEADER_SIZE + FONT_STORE_MAX_SLOTS * FONT_PACK_RECORD_SIZE)
-typedef struct {
-    uint32_t offset;
-    uint32_t length;
-    uint32_t crc32;
-} font_record_t;
-
 #define FONT_VALIDATE_CACHE_SIZE 251U
 
 typedef struct {
@@ -29,8 +23,7 @@ typedef struct {
     uint32_t address;
     uint32_t length;
     uint32_t cache_base;
-    uint16_t cache_length;
-    bool cache_valid;
+    uint32_t cache_length;
     uint8_t cache[FONT_VALIDATE_CACHE_SIZE];
 } font_flash_reader_t;
 
@@ -39,66 +32,17 @@ static bool validate_font_records(uint32_t address, uint32_t length,
                                   uint16_t start_upper, uint16_t start_lower,
                                   uint16_t start_unicode);
 static uint8_t m_ready;
-static uint32_t m_revision = 1U;
-static font_record_t m_records[FONT_STORE_MAX_SLOTS];
 static uint32_t m_todo_key;
 static uint8_t m_todo_size;
 static const u8g2_font_placeholder_t *m_todo_metrics;
 static u8g2_font_placeholder_t m_base_metrics[FONT_STORE_SLOT_COUNT],m_custom_metrics;
 
-static uint32_t m_data_base;
 static fm25q04b_region_t m_regions[FONT_STORE_MAX_SLOTS];
 static u8g2_font_source_t m_sources[FONT_STORE_MAX_SLOTS];
 
 static bool slot_valid(font_store_slot_t slot)
 {
     return slot < FONT_STORE_MAX_SLOTS;
-}
-
-static uint32_t record_address(const font_record_t* record)
-{
-    return m_data_base + record->offset;
-}
-
-static bool records_non_overlapping(const font_record_t* records)
-{
-    uint8_t i;
-    uint8_t j;
-
-    for (i = 0U; i < FONT_STORE_MAX_SLOTS; i++) {
-        if (records[i].length == 0U) {
-            continue;
-        }
-        for (j = (uint8_t)(i + 1U); j < FONT_STORE_MAX_SLOTS; j++) {
-            uint32_t i_end;
-            uint32_t j_end;
-
-            if (records[j].length == 0U) {
-                continue;
-            }
-            i_end = records[i].offset + records[i].length;
-            j_end = records[j].offset + records[j].length;
-            if (records[i].offset < j_end && records[j].offset < i_end) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-static void font_store_update_sources(void)
-{
-    uint8_t slot;
-
-    for (slot = 0U; slot < FONT_STORE_MAX_SLOTS; slot++) {
-        m_regions[slot].base_address = m_data_base + m_records[slot].offset;
-        m_regions[slot].length = m_records[slot].length;
-        m_sources[slot].data = NULL;
-        m_sources[slot].length = m_records[slot].length;
-        m_sources[slot].read = fm25q04b_read_region;
-        m_sources[slot].context = &m_regions[slot];
-        m_sources[slot].revision = m_revision;
-    }
 }
 
 static bool resource_font_pack_load(void)
@@ -120,40 +64,45 @@ static bool resource_font_pack_load(void)
         resource_store_read(RS_PART_FONTS, FONT_PACK_HEADER_SIZE, raw + FONT_PACK_HEADER_SIZE,
                             directory_size - FONT_PACK_HEADER_SIZE) != RS_OK) return false;
 
-    for (uint8_t slot = 0U; slot < count; slot++) {
-        uint32_t base = FONT_PACK_HEADER_SIZE + slot * FONT_PACK_RECORD_SIZE;
-        font_record_t *record = &m_records[slot];
-        record->offset = resource_decode_u32(&raw[base]);
-        record->length = resource_decode_u32(&raw[base + 4U]);
-        record->crc32 = resource_decode_u32(&raw[base + 8U]);
-        uint32_t key = resource_decode_u32(&raw[base + 12U]);
+    /* Stage regions while m_ready is false. Check all directory entries before
+     * reading glyph data, and only expose sources after every CRC and font passes. */
+    const uint32_t data_base = partition.offset + RS_HEADER_SIZE;
+    for (unsigned slot = 0; slot < count; ++slot) {
+        const uint8_t *record = raw + FONT_PACK_HEADER_SIZE + slot * FONT_PACK_RECORD_SIZE;
+        uint32_t offset = resource_decode_u32(record);
+        uint32_t length = resource_decode_u32(record + 4U);
+        uint32_t key = resource_decode_u32(record + 12U);
         if ((slot < FONT_STORE_SLOT_COUNT && key != 0U) ||
-            (slot == FONT_STORE_SLOT_TODO && ((record->length != 0U) != (key != 0U))) ||
-            (record->length == 0U && (record->offset != 0U || record->crc32 != 0U)) ||
-            (record->length != 0U &&
-             (record->offset < directory_size || record->offset >= package.length ||
-              record->length > package.length - record->offset))) {
-            memset(m_records, 0, sizeof(m_records));
-            return false;
+            (slot == FONT_STORE_SLOT_TODO && ((length != 0U) != (key != 0U)))) return false;
+        if (!length) {
+            if (offset || resource_decode_u32(record + 8U)) return false;
+            continue;
         }
+        if (offset < directory_size || offset >= package.length || length > package.length - offset)
+            return false;
+        for (unsigned j = 0; j < slot; ++j) {
+            const uint8_t *prev = raw + FONT_PACK_HEADER_SIZE + j * FONT_PACK_RECORD_SIZE;
+            uint32_t start = resource_decode_u32(prev);
+            uint32_t size = resource_decode_u32(prev + 4U);
+            if (size && offset < start + size && start < offset + length) return false;
+        }
+        m_regions[slot] = (fm25q04b_region_t){data_base + offset, length};
         if (slot == FONT_STORE_SLOT_TODO) m_todo_key = key;
     }
-    if (!records_non_overlapping(m_records)) {
-        memset(m_records, 0, sizeof(m_records));
-        return false;
-    }
-    m_data_base = partition.offset + RS_HEADER_SIZE;
-    for (uint8_t slot = 0U; slot < count; slot++) {
-        font_record_t *record = &m_records[slot];
-        if (record->length == 0U) continue;
-        if (resource_crc32_flash(record_address(record), record->length, record->crc32) != RS_OK ||
-            !validate_font_structure((font_store_slot_t)slot,
-                                     record_address(record), record->length)) {
-            memset(m_records, 0, sizeof(m_records));
+    for (unsigned slot = 0; slot < count; ++slot) {
+        fm25q04b_region_t *region = &m_regions[slot];
+        if (!region->length) continue;
+        uint32_t crc = resource_decode_u32(raw + FONT_PACK_HEADER_SIZE + slot * FONT_PACK_RECORD_SIZE + 8U);
+        if (resource_crc32_flash(region->base_address, region->length, crc) != RS_OK ||
+            !validate_font_structure((font_store_slot_t)slot, region->base_address, region->length))
             return false;
-        }
     }
-    m_revision = package.revision;
+    for (unsigned slot = 0; slot < count; ++slot) {
+        m_sources[slot].length = m_regions[slot].length;
+        m_sources[slot].read = fm25q04b_read_region;
+        m_sources[slot].context = &m_regions[slot];
+        m_sources[slot].revision = package.revision;
+    }
     return true;
 }
 
@@ -173,15 +122,18 @@ static bool font_header_matches_slot(font_store_slot_t slot, uint32_t length,
 {
     if (!slot_valid(slot) || header == NULL || header->bytes[0] == 0U ||
         header->bytes[0] == 0xFFU) return false;
-    for (unsigned i = 2U; i <= 8U; i++) {
-        if (header->bytes[i] == 0U || header->bytes[i] > 8U) return false;
+    /* U8g2 header bytes 2..16: bit counts, dimensions, offsets and baselines. */
+    static const int8_t bounds[][2] = {
+        {1,8}, {1,8}, {1,8}, {1,8}, {1,8}, {1,8}, {1,8},
+        {1,64}, {1,80}, {-32,32}, {-64,0}, {0,64}, {-64,0}, {0,80}, {-64,0}
+    };
+    for (unsigned i = 0; i < sizeof(bounds) / sizeof(bounds[0]); ++i) {
+        int value = (int8_t)header->bytes[2U + i];
+        if (value < bounds[i][0] || value > bounds[i][1]) return false;
     }
-    const uint8_t *p=header->bytes+9U;
-    if(!p[0] || p[0]>64U || !p[1] || p[1]>80U ||
-       (int8_t)p[2]<-32 || (int8_t)p[2]>32 || (int8_t)p[3]<-64 || (int8_t)p[3]>0 ||
-       (int8_t)p[4]<0 || p[4]>64U || (int8_t)p[5]<-64 || (int8_t)p[5]>0 ||
-       (int8_t)p[6]<0 || p[6]>80U || (int8_t)p[7]<-64 || (int8_t)p[7]>0 ||
-       (int8_t)p[4]-(int8_t)p[5]>100 || (int8_t)p[6]-(int8_t)p[7]>127) return false;
+    const uint8_t *p = header->bytes + 9U;
+    if ((int8_t)p[4] - (int8_t)p[5] > 100 || (int8_t)p[6] - (int8_t)p[7] > 127)
+        return false;
     u8g2_font_placeholder_t *metrics=slot==FONT_STORE_SLOT_TODO?&m_custom_metrics:&m_base_metrics[slot];
     memcpy(metrics,p,8U);metrics->advance=p[0]+1U;
     if(slot==FONT_STORE_SLOT_TODO) {
@@ -220,20 +172,20 @@ static bool font_reader_byte(font_flash_reader_t* reader, uint32_t offset,
     if (reader == NULL || value == NULL || offset >= reader->length) {
         return false;
     }
-    if (!reader->cache_valid || offset < reader->cache_base ||
-        offset >= reader->cache_base + reader->cache_length) {
+    /* Zero length means empty. Unsigned subtraction also rejects earlier blocks
+     * because the cached region is bounded by the physical Flash capacity. */
+    if (offset - reader->cache_base >= reader->cache_length) {
         base = (offset / FONT_VALIDATE_CACHE_SIZE) * FONT_VALIDATE_CACHE_SIZE;
         read_length = FONT_VALIDATE_CACHE_SIZE;
         if (read_length > (size_t)(reader->length - base)) {
             read_length = (size_t)(reader->length - base);
         }
         if (resource_store_read_flash(reader->address + base, reader->cache, read_length) != RS_OK) {
-            reader->cache_valid = false;
+            reader->cache_length = 0;
             return false;
         }
         reader->cache_base = base;
-        reader->cache_length = (uint16_t)read_length;
-        reader->cache_valid = true;
+        reader->cache_length = read_length;
     }
     *value = reader->cache[offset - reader->cache_base];
     return true;
@@ -255,8 +207,8 @@ static bool font_reader_u16(font_flash_reader_t* reader, uint32_t offset,
 
 static bool validate_glyph_records(font_flash_reader_t* reader, uint32_t offset, bool unicode)
 {
-    uint32_t record_count = 0U;
-    while (record_count++ < reader->length) {
+    /* Every accepted record advances by at least two bytes within the region. */
+    while (offset < reader->length) {
         uint8_t first, second, size;
         if (!font_reader_byte(reader, offset, &first) ||
             !font_reader_byte(reader, offset + 1U, &second)) return false;
@@ -324,7 +276,6 @@ ret_code_t font_store_init(void)
     /* BSS initialization and font_store_invalidate clear the inactive slots. */
     (void)resource_font_pack_load();
     m_ready = 1U;
-    font_store_update_sources();
     return NRF_SUCCESS;
 }
 
@@ -348,7 +299,7 @@ ret_code_t font_store_retry_init(void)
 
 const u8g2_font_source_t* font_store_get_source(font_store_slot_t slot)
 {
-    if (!m_ready || !slot_valid(slot) || m_records[slot].length == 0U) {
+    if (!m_ready || !slot_valid(slot) || m_sources[slot].length == 0U) {
         return NULL;
     }
     return &m_sources[slot];
@@ -382,10 +333,7 @@ const u8g2_font_placeholder_t *font_store_font_metrics(font_store_slot_t slot)
 void font_store_invalidate(void)
 {
     m_ready = 0U;
-    m_revision = 1U;
-    m_data_base = 0U;
     m_todo_key = 0U; m_todo_size = 0U; m_todo_metrics = NULL;
-    memset(m_records, 0, sizeof(m_records));
     memset(m_regions, 0, sizeof(m_regions));
     memset(m_sources, 0, sizeof(m_sources));
 }

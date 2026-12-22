@@ -1,4 +1,5 @@
 #include "calendar_annotations.h"
+#include "../EPD/storage/resource_store.h"
 
 #include <string.h>
 
@@ -33,20 +34,9 @@ static uint8_t* live_bytes(void)
     return (uint8_t*)m_live_words;
 }
 
-static uint16_t read_u16_le(const uint8_t* value)
-{
-    return (uint16_t)value[0] | ((uint16_t)value[1] << 8);
-}
-
-static uint32_t read_u32_le(const uint8_t* value)
-{
-    return (uint32_t)value[0] | ((uint32_t)value[1] << 8) |
-           ((uint32_t)value[2] << 16) | ((uint32_t)value[3] << 24);
-}
-
 static uint32_t record_key(const uint8_t* record)
 {
-    return ((uint32_t)read_u16_le(record) << 16) | ((uint32_t)record[2] << 8) | record[3];
+    return ((uint32_t)resource_decode_u16(record) << 16) | ((uint32_t)record[2] << 8) | record[3];
 }
 
 static void abort_rx(void)
@@ -63,20 +53,12 @@ static void decode_record(const uint8_t* record, calendar_annotation_t* annotati
     uint8_t color_mode = (uint8_t)((record[4] & COLOR_MODE_MASK) >> COLOR_MODE_SHIFT);
 
     annotation->present = true;
-    if (font_mode == 1U) {
-        annotation->font_size = CALENDAR_ANNOTATION_FONT_SMALL;
-    } else if (font_mode == 2U) {
-        annotation->font_size = CALENDAR_ANNOTATION_FONT_LARGE;
-    } else {
-        annotation->font_size = CALENDAR_ANNOTATION_FONT_FOLLOW;
-    }
-    if (color_mode == 1U) {
-        annotation->color = CALENDAR_ANNOTATION_COLOR_WHITE;
-    } else if (color_mode == 2U) {
-        annotation->color = CALENDAR_ANNOTATION_COLOR_RED;
-    } else {
-        annotation->color = CALENDAR_ANNOTATION_COLOR_BLACK;
-    }
+    static const uint8_t sizes[] = {
+        CALENDAR_ANNOTATION_FONT_FOLLOW, CALENDAR_ANNOTATION_FONT_SMALL,
+        CALENDAR_ANNOTATION_FONT_LARGE, CALENDAR_ANNOTATION_FONT_FOLLOW
+    };
+    annotation->font_size = sizes[font_mode];
+    annotation->color = color_mode <= 2U ? color_mode : CALENDAR_ANNOTATION_COLOR_BLACK;
     annotation->position = ((record[4] & FLAG_POSITION_MASK) != 0U)
                                ? CALENDAR_ANNOTATION_POS_CORNER
                                : CALENDAR_ANNOTATION_POS_BELOW;
@@ -133,27 +115,22 @@ static bool blob_valid(const uint8_t* data, size_t length)
     uint16_t count;
     size_t expected;
     uint32_t prev_key = 0;
-    bool have_prev = false;
-    uint16_t i;
+    unsigned i;
 
     if (data == NULL || length < CALENDAR_ANNOTATIONS_HEADER_SIZE) {
         return false;
     }
-    count = read_u16_le(data + 6);
+    count = resource_decode_u16(data + 6);
     expected = CALENDAR_ANNOTATIONS_HEADER_SIZE +
                (size_t)count * CALENDAR_ANNOTATIONS_RECORD_SIZE;
-    if (read_u32_le(data) != CALENDAR_ANNOTATIONS_MAGIC ||
-        data[4] != CALENDAR_ANNOTATIONS_VERSION ||
-        data[5] != CALENDAR_ANNOTATIONS_RECORD_SIZE ||
+    if (resource_decode_u32(data) != CALENDAR_ANNOTATIONS_MAGIC ||
+        resource_decode_u16(data + 4) != (CALENDAR_ANNOTATIONS_VERSION | (CALENDAR_ANNOTATIONS_RECORD_SIZE << 8)) ||
         count > CALENDAR_ANNOTATIONS_MAX_RECORDS ||
         expected > CALENDAR_ANNOTATIONS_MAX_BYTES || expected > length) {
         return false;
     }
-    for (i = 8; i < CALENDAR_ANNOTATIONS_HEADER_SIZE; i++) {
-        if (data[i] != 0U) {
-            return false;
-        }
-    }
+    if (resource_decode_u32(data + 8) || resource_decode_u32(data + 12))
+        return false;
     for (i = 0; i < count; i++) {
         const uint8_t* record =
             data + CALENDAR_ANNOTATIONS_HEADER_SIZE + (size_t)i * CALENDAR_ANNOTATIONS_RECORD_SIZE;
@@ -169,11 +146,11 @@ static bool blob_valid(const uint8_t* data, size_t length)
             label_len > CALENDAR_ANNOTATIONS_LABEL_MAX || record[15] != 0U) {
             return false;
         }
-        if (have_prev && key <= prev_key) {
+        /* Valid month and day make even the first key strictly positive. */
+        if (key <= prev_key) {
             return false;
         }
         prev_key = key;
-        have_prev = true;
     }
     return true;
 }
@@ -186,7 +163,7 @@ static bool copy_live(const uint8_t* data, size_t length)
     if (!blob_valid(data, length)) {
         return false;
     }
-    count = read_u16_le(data + 6);
+    count = resource_decode_u16(data + 6);
     expected = CALENDAR_ANNOTATIONS_HEADER_SIZE +
                (size_t)count * CALENDAR_ANNOTATIONS_RECORD_SIZE;
     memset(m_live_words, 0, sizeof(m_live_words));
@@ -238,7 +215,7 @@ uint16_t calendar_annotations_count(void)
     uint16_t count = 0U;
     ANNO_CRITICAL_ENTER();
     if (!m_rx_active && !m_reload_pending && m_live_len >= CALENDAR_ANNOTATIONS_HEADER_SIZE) {
-        count = read_u16_le(live_bytes() + 6);
+        count = resource_decode_u16(live_bytes() + 6);
     }
     ANNO_CRITICAL_EXIT();
     return count;
@@ -261,8 +238,8 @@ uint16_t calendar_annotations_blob(const uint8_t** data)
 bool calendar_annotations_get(uint16_t year, uint8_t month, uint8_t day,
                               calendar_annotation_t* annotation)
 {
-    uint16_t low = 0;
-    uint16_t high;
+    unsigned low = 0;
+    unsigned high;
     uint32_t want;
     bool found = false;
 
@@ -274,10 +251,10 @@ bool calendar_annotations_get(uint16_t year, uint8_t month, uint8_t day,
     }
     ANNO_CRITICAL_ENTER();
     if (!m_rx_active && !m_reload_pending && m_live_len >= CALENDAR_ANNOTATIONS_HEADER_SIZE) {
-        high = read_u16_le(live_bytes() + 6);
+        high = resource_decode_u16(live_bytes() + 6);
         want = ((uint32_t)year << 16) | ((uint32_t)month << 8) | day;
         while (low < high) {
-            uint16_t middle = (uint16_t)(low + (high - low) / 2U);
+            unsigned middle = (low + high) / 2U;
             const uint8_t* record = live_bytes() + CALENDAR_ANNOTATIONS_HEADER_SIZE +
                                     (size_t)middle * CALENDAR_ANNOTATIONS_RECORD_SIZE;
             uint32_t key = record_key(record);
@@ -287,7 +264,7 @@ bool calendar_annotations_get(uint16_t year, uint8_t month, uint8_t day,
                 found = true;
                 break;
             }
-            if (key < want) low = (uint16_t)(middle + 1U);
+            if (key < want) low = middle + 1U;
             else high = middle;
         }
     }
@@ -315,7 +292,7 @@ bool calendar_annotations_load_commit(uint16_t length)
         return false;
     }
     expected = CALENDAR_ANNOTATIONS_HEADER_SIZE +
-               (size_t)read_u16_le(live_bytes() + 6) * CALENDAR_ANNOTATIONS_RECORD_SIZE;
+               (size_t)resource_decode_u16(live_bytes() + 6) * CALENDAR_ANNOTATIONS_RECORD_SIZE;
     m_live_len = (uint16_t)expected;
     m_reload_pending = false;
     return true;

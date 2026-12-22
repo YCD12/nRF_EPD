@@ -19,26 +19,28 @@ static void DrawClockFace(Adafruit_GFX *gfx, const tm_t *tm, const ui_component_
                           const int16_t *s, bool local) {
     ui_clock_layout_t layout;
     ui_resource_clock_layout(c, s, &layout);
-    int scale = c->value0, step = layout.step, block = layout.block;
-    int x = layout.x + (local ? 0 : c->x), y = layout.y + (local ? 0 : c->y);
-    int minute = layout.minute;
+    int scale = c->value0;
+    if (!local) {
+        layout.x += c->x;
+        layout.y += c->y;
+    }
     const uint8_t digits[] = {tm->tm_hour / 10, tm->tm_hour % 10, tm->tm_min / 10, tm->tm_min % 10};
-    for (uint8_t n = 0; n < 4; n++)
-        for (uint8_t seg = 0; seg < 7; seg++) {
-            const int16_t *a = s + UI_CLOCK_SEGMENT_0_X_SCALE + 5U * seg;
-            uint16_t color = ui_color(
-                (s[UI_CLOCK_DIGIT_0 + digits[n]] & (1U << seg)) ? c->foreground : c->background);
-            Draw7Segment(gfx,
-                         x + (n < 2 ? n * step : minute + (n - 2) * step) + a[0] * scale + a[1],
-                         y + a[2] * scale + a[3], scale, s[UI_CLOCK_HORIZONTAL_LENGTH] * scale,
-                         s[UI_CLOCK_VERTICAL_LENGTH] * scale, a[4] != 0, color);
+    for (unsigned n = 0; n < 4; ++n) {
+        int dx = (n >= 2 ? layout.minute : 0) + (n & 1U ? layout.step : 0);
+        unsigned mask = s[UI_CLOCK_DIGIT_0 + digits[n]];
+        for (unsigned seg = 0; seg < 7; ++seg) {
+            ui_clock_part_t p;
+            ui_clock_part(&layout, s, scale, seg, &p);
+            bool horizontal = s[UI_CLOCK_SEGMENT_0_X_SCALE + 5U * seg + 4U] != 0;
+            Draw7Segment(gfx, p.x + dx, p.y, scale, (horizontal ? p.w : p.h) - 2 * scale,
+                         horizontal, ui_color((mask & (1U << seg)) ? c->foreground : c->background));
         }
-    for (uint8_t i = 0; i < 2; i++)
-        GFX_fillRect(gfx, x + block + s[UI_CLOCK_HOUR_GAP] * scale,
-                     y + s[UI_CLOCK_COLON_TOP + 2U * i] * scale / 2 +
-                         s[UI_CLOCK_COLON_TOP_BIAS + 2U * i],
-                     s[UI_CLOCK_COLON_WIDTH] * scale, s[UI_CLOCK_COLON_HEIGHT] * scale,
-                     ui_color(c->foreground));
+    }
+    for (unsigned part = 7; part < 9; ++part) {
+        ui_clock_part_t p;
+        ui_clock_part(&layout, s, scale, part, &p);
+        GFX_fillRect(gfx, p.x, p.y, p.w, p.h, ui_color(c->foreground));
+    }
 }
 
 #if EPD_FEATURE_TODO
@@ -49,17 +51,17 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
     const gui_font_id_t font = (gui_font_id_t)todo_items_font_slot();
     const gui_font_metrics_t *metrics = GUI_GetFontMetrics(font);
     /* 以下布局变量提前声明并稍后赋值，避免 goto invalid 跳过初始化（ARMCC #546）。 */
-    int16_t row_height;
+    int row_height;
     bool extended;
-    int16_t text_x;
-    int16_t first;
-    int16_t line;
-    int16_t marker_y;
-    int16_t descent;
-    int16_t wrap_height;
-    int16_t column_width;
-    const int16_t column_gap = 48;
-    int16_t text_inset;
+    int text_x;
+    int first;
+    int line;
+    int marker_y;
+    int descent;
+    int wrap_height;
+    int column_width;
+    const int column_gap = 48;
+    int text_inset;
     uint8_t columns;
     uint8_t rows;
     bool two_lines;
@@ -80,15 +82,15 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
         if (ui_resource_text(c, 0, message, sizeof(message))) {
             const char *cursor = message;
-            int16_t inset = 0;
-            int16_t y = c->y + s[UI_TODO_EMPTY_BASELINE];
+            int inset = 0;
+            int y = c->y + s[UI_TODO_EMPTY_BASELINE];
             if (data->mode == MODE_TODO && c->h >= 80) {
                 y = c->y + c->h / 2;
                 const gui_font_metrics_t *empty_font = GUI_GetFontMetrics((gui_font_id_t)c->font_primary);
                 if (empty_font && !gui_page_hits(gfx, y - empty_font->max_char_height,
                                                 y + empty_font->max_char_height))
                     return;
-                int16_t width = todo_text_width(gfx, message);
+                int width = todo_text_width(gfx, message);
                 if (width < c->w) inset = (c->w - width) / 2;
             }
             GFX_setCursor(gfx, c->x + inset, y);
@@ -126,7 +128,7 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
     two_lines = row_height >= wrap_height && s[UI_TODO_MAX_LINES] > 1;
     if (two_lines && columns == 1U) {
         /* Keep space for a wrapped title without stretching sparse rows. */
-        int16_t used = first + line + descent;
+        int used = first + line + descent;
         if (used < marker_y + s[UI_TODO_MARKER_SIZE]) used = marker_y + s[UI_TODO_MARKER_SIZE];
         if (used < wrap_height) used = wrap_height;
         used += s[UI_TODO_ROW_PADDING];
@@ -134,28 +136,25 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
     }
     if (columns == 2U) {
         /* Align both columns to the same two-line text area. */
-        int16_t space = row_height - first - (two_lines ? line : 0) - descent;
+        int space = row_height - first - (two_lines ? line : 0) - descent;
         if (space > 0) {
             first += space / 2;
             marker_y += space / 2;
         }
     }
-    for (uint8_t index = 0; index < selection.count; index++) {
-        int16_t y = c->y + (index / columns) * row_height;
+    for (unsigned index = 0; index < selection.count; index++) {
+        int y = c->y + (index / columns) * row_height;
         if (!gui_page_hits(gfx, y, y + row_height))
             continue;
-        int16_t x = c->x + ((columns == 2U && (index & 1U)) ? column_width + column_gap : 0);
+        int x = c->x + ((columns == 2U && (index & 1U)) ? column_width + column_gap : 0);
         text_x = x + text_inset;
-        gfx->clip_left = x;
-        gfx->clip_right = x + column_width;
-        gfx->clip_top = y;
-        gfx->clip_bottom = y + row_height;
+        gui_clip(gfx, x, y, column_width, row_height);
         todo_item_t item;
         if (!todo_items_read(selection.index[index], &item)) {
             s_render_valid = false;
             continue;
         }
-        int16_t size = s[UI_TODO_MARKER_SIZE], mark = y + marker_y;
+        int size = s[UI_TODO_MARKER_SIZE], mark = y + marker_y;
         bool active = selection.phase[index] == TODO_PHASE_ACTIVE;
         bool expired = selection.phase[index] == TODO_PHASE_EXPIRED;
         uint16_t ink = ui_color(c->foreground);
@@ -169,17 +168,16 @@ static void DrawTodo(Adafruit_GFX *gfx, const gui_data_t *data, const ui_compone
                 GFX_drawRect(gfx, x + 1, mark + 1, size - 2, size - 2, color);
             } else if (expired && size >= 7) {
                 /* A short dash distinguishes a retained item from an upcoming one. */
-                int16_t inset = size / 3;
+                int inset = size / 3;
                 GFX_fillRect(gfx, x + inset, mark + size / 2 - 1, size - 2 * inset, 2, color);
             }
         }
         const char *cursor = item.text;
-        GFX_setCursor(gfx, text_x, y + first);
         bool strike = expired && s[UI_TODO_STRIKE];
-        DrawTodoText(gfx, &cursor, column_width - text_inset, !two_lines, strike, s);
-        if (two_lines && *cursor) {
-            GFX_setCursor(gfx, text_x, y + first + line);
-            DrawTodoText(gfx, &cursor, column_width - text_inset, true, strike, s);
+        for (unsigned n = 0; n < (two_lines ? 2U : 1U); ++n) {
+            GFX_setCursor(gfx, text_x, y + first + (n ? line : 0));
+            DrawTodoText(gfx, &cursor, column_width - text_inset, n == 1U || !two_lines, strike, s);
+            if (!*cursor) break;
         }
         if (columns == 2U && index + 2U < selection.count)
             GFX_drawFastHLine(gfx, x, y + row_height - 1, column_width, ink);
@@ -205,12 +203,16 @@ static inline uint8_t ui_battery_percent(uint16_t voltage_mv) {
     return 0U;
 }
 
+/* Keep the token formatter separate from the large scene dispatch on Full. */
+#if defined(__GNUC__) && !EPD_IS_LITE
+__attribute__((noinline))
+#endif
 static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
                        const struct Lunar_Date *lunar, const gui_data_t *data,
                        const int16_t *style) {
     const char *text = NULL;
     int number = 0;
-    uint8_t padding = 1;
+    unsigned padding = 1;
     switch (token) {
     case UI_TOKEN_YEAR:
         if (UI_BINDING_ENABLED(UI_TOKEN_YEAR)) number = tm->tm_year + YEAR0;
@@ -256,7 +258,7 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
         break;
     case UI_TOKEN_WEEK:
         if (UI_BINDING_ENABLED(UI_TOKEN_WEEK))
-            number = GetWeekOfYear(tm->tm_year, tm->tm_mon, tm->tm_mday, tm->tm_wday);
+            number = calendar_iso_week(tm);
         break;
     case UI_TOKEN_TEMPERATURE:
         if (UI_BINDING_ENABLED(UI_TOKEN_TEMPERATURE)) number = data->temperature;
@@ -266,9 +268,9 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
         break;
     case UI_TOKEN_VOLTAGE: {
         if (!UI_BINDING_ENABLED(UI_TOKEN_VOLTAGE)) break;
-        uint16_t factor = 1U;
+        unsigned factor = 1U;
         uint8_t decimals = style[UI_TEXT_VOLTAGE_DECIMALS];
-        for (uint8_t i = 0; i < decimals; i++)
+        for (unsigned i = 0; i < decimals; i++)
             factor *= 10U;
         unsigned value = ((uint32_t)data->voltage_mv * factor + 500U) / 1000U;
         size_t pos = gui_format_int(out, size, value / factor, 1);
@@ -329,6 +331,12 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
         gui_format_int(out, size, number, padding);
 }
 
+static int text_offset(const ui_component_t *c, int width)
+{
+    int space = c->w - width;
+    return c->align == 1 ? space / 2 : c->align == 2 ? space : 0;
+}
+
 /* Run the same template twice: first measure advances with its font switches,
  * then draw at the configured anchor. No sensor/time-dependent sample widths. */
 static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const tm_t *tm,
@@ -350,10 +358,10 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
         used += gui_format_int(value + used, sizeof(value) - used, todo_items_count(), 1);
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
         int16_t advance;
-        todo_text_extent(gfx, value, NULL, &advance);
+        GFX_getUTF8Extent(gfx, value, NULL, &advance);
         gfx_text_bounds_t bounds;
         if (advance <= c->w && GFX_getUTF8Bounds(gfx, value, &bounds)) {
-            int16_t left = c->align == 1 ? (c->w - advance) / 2 : c->align == 2 ? c->w - advance : 0;
+            int left = text_offset(c, advance);
             if (left + bounds.left >= 0 && left + bounds.right <= c->w &&
                 style[UI_TEXT_BASELINE] + bounds.top >= 0 && style[UI_TEXT_BASELINE] + bounds.bottom <= c->h)
                 memcpy(source, value, used + 1);
@@ -361,11 +369,11 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
     }
 #endif
     int16_t width = 0;
-    for (uint8_t pass = 0; pass < 2; pass++) {
+    for (unsigned pass = 0; pass < 2; pass++) {
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
         GFX_setFontMode(gfx, 1);
         gui_text_color(gfx, c, c->foreground);
-        int16_t x = c->x + (c->align == 1 ? (c->w - width) / 2 : c->align == 2 ? c->w - width : 0);
+        int x = c->x + text_offset(c, width);
         GFX_setCursor(gfx, pass ? x : 0, c->y + style[UI_TEXT_BASELINE]);
         uint8_t *p = (uint8_t *)source;
         while (*p) {
@@ -404,7 +412,7 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
             else {
 #if EPD_FEATURE_TODO
                 int16_t advance;
-                todo_text_extent(gfx, text, NULL, &advance);
+                GFX_getUTF8Extent(gfx, text, NULL, &advance);
                 gfx->tx += advance;
 #else
                 gfx->tx += GFX_getUTF8Advance(gfx, text);
@@ -452,7 +460,7 @@ static void DrawCalendar420Header(Adafruit_GFX *gfx, const tm_t *tm,
         GFX_puts(gfx, LUNAR_DateName(lunar->Date));
         GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
         GFX_puts(gfx, " [");
-        calendar_420_number(gfx, GetWeekOfYear(tm->tm_year, tm->tm_mon, tm->tm_mday, tm->tm_wday));
+        calendar_420_number(gfx, calendar_iso_week(tm));
         GFX_puts(gfx, "周]");
 
         GFX_setCursor(gfx, lunar_x, 14);
@@ -475,10 +483,8 @@ static void DrawCalendar420Header(Adafruit_GFX *gfx, const tm_t *tm,
     voltage[used++] = 'V';
     voltage[used] = '\0';
     GFX_setTextColor(gfx, GFX_BLACK, GFX_WHITE);
-    GFX_setCursor(gfx, 390 - GFX_getUTF8Width(gfx, voltage), 15);
-    GFX_puts(gfx, voltage);
-    GFX_setCursor(gfx, 390 - GFX_getUTF8Width(gfx, data->ssid), 28);
-    GFX_puts(gfx, data->ssid);
+    gui_put(gfx, 390 - GFX_getUTF8Width(gfx, voltage), 15, voltage);
+    gui_put(gfx, 390 - GFX_getUTF8Width(gfx, data->ssid), 28, data->ssid);
 }
 
 static void DrawCalendar420(Adafruit_GFX *gfx, const tm_t *tm, const struct Lunar_Date *lunar,
@@ -587,10 +593,7 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
             return;
         }
         gfx->clip_enabled = true;
-        gfx->clip_left = c->x;
-        gfx->clip_right = c->x + c->w;
-        gfx->clip_top = c->y;
-        gfx->clip_bottom = c->y + c->h;
+        gui_clip(gfx, c->x, c->y, c->w, c->h);
         switch (c->kind) {
         case UI_KIND_TEXT:
             DrawResourceText(gfx, c, tm, lunar, data, style);
@@ -631,8 +634,7 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
     if (todo_mode && data->time_pending && gui_page_hits(gfx, gfx->_height - 22, gfx->_height - 5)) {
         gui_set_font(gfx, GUI_FONT_WQY9);
         GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
-        GFX_setCursor(gfx, gfx->_width / 2 - 35, gfx->_height - 8);
-        GFX_puts(gfx, "SYNC TIME!");
+        gui_put(gfx, gfx->_width / 2 - 35, gfx->_height - 8, "SYNC TIME!");
     }
 #endif
 #endif

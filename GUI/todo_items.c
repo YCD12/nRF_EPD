@@ -157,10 +157,10 @@ bool todo_items_init(void)
         header[5] != TODO_ITEMS_RECORD_SIZE || count > TODO_ITEMS_MAX_RECORDS ||
         header[8] < 1U || header[8] > TODO_ITEMS_MAX_VISIBLE ||
         header[11] > TODO_ITEMS_TEXT_MAX ||
-        (version == TODO_ITEMS_VERSION && !bytes_zero(header + 10U, 6U)) ||
-        (!timing && version != TODO_ITEMS_VERSION && !custom) ||
-        (!custom && !bytes_zero(header + 10U, 6U)) ||
-        (custom && resource_decode_u32(header + 12U) == 0U) ||
+        /* V1 forbids custom fonts, V2/V3 require one, V4 allows either.
+         * Built-in fonts reserve all six bytes, including the font key. */
+        (custom ? (version == TODO_ITEMS_VERSION || resource_decode_u32(header + 12U) == 0U)
+                : ((!timing && version != TODO_ITEMS_VERSION) || !bytes_zero(header + 10U, 6U))) ||
         length != tail + header[11] + tail_size)
         return false;
     if (tail_size != 0U) {
@@ -185,18 +185,18 @@ bool todo_items_init(void)
         return false;
     }
     /* The web uses the font name. The MCU only needs its length and the font key. */
-    for (uint16_t i = 0U; i < count; i++) {
+    for (unsigned i = 0U; i < count; i++) {
         if (!todo_load_read(TODO_ITEMS_HEADER_SIZE + (uint32_t)i * TODO_ITEMS_RECORD_SIZE,
                             raw, sizeof(raw)) || !record_valid(raw)) return false;
         uint32_t id = resource_decode_u32(raw);
-        for (uint16_t j = 0U; j < i; j++) {
+        for (unsigned j = 0U; j < i; j++) {
             if (m_items[j].id == id) return false;
         }
         m_items[i].id = id;
         m_items[i].start = resource_decode_u32(raw + 4U);
         m_items[i].end = resource_decode_u32(raw + 8U);
         m_flags[i] = raw[12];
-        uint8_t at = (uint8_t)i;
+        unsigned at = i;
         while (at > 0U && item_before((uint8_t)i, m_order[at - 1U])) {
             m_order[at] = m_order[at - 1U];
             at--;

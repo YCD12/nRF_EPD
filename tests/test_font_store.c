@@ -188,6 +188,44 @@ static void assert_font_structure(const uint8_t *font, size_t length, bool valid
     assert((font_store_get_source(FONT_STORE_SLOT_WQY9) != NULL) == valid);
 }
 
+static void test_header_ranges(void)
+{
+    uint8_t font[64];
+    for (unsigned field = 2; field <= 8; ++field) {
+        make_font(font, sizeof(font), FONT_STORE_SLOT_WQY9);
+        font[field] = 8;
+        assert_font_structure(font, sizeof(font), true);
+        font[field] = 0;
+        assert_font_structure(font, sizeof(font), false);
+        font[field] = 9;
+        assert_font_structure(font, sizeof(font), false);
+    }
+    static const int8_t lo[] = {1, 1, -32, -64, 0, -64, 0, -64};
+    static const int8_t hi[] = {64, 80, 32, 0, 64, 0, 80, 0};
+    for (unsigned i = 0; i < sizeof(lo); ++i) {
+        make_font(font, sizeof(font), FONT_STORE_SLOT_WQY9);
+        font[9 + i] = (uint8_t)lo[i];
+        assert_font_structure(font, sizeof(font), true);
+        font[9 + i] = (uint8_t)(lo[i] - 1);
+        assert_font_structure(font, sizeof(font), false);
+        font[9 + i] = (uint8_t)hi[i];
+        assert_font_structure(font, sizeof(font), true);
+        font[9 + i] = (uint8_t)(hi[i] + 1);
+        assert_font_structure(font, sizeof(font), false);
+    }
+    /* Individually valid baselines can still exceed the combined limit. */
+    make_font(font, sizeof(font), FONT_STORE_SLOT_WQY9);
+    font[13] = 64;
+    font[14] = (uint8_t)-37;
+    assert_font_structure(font, sizeof(font), false);
+    font[14] = (uint8_t)-36;
+    font[15] = 80;
+    font[16] = (uint8_t)-48;
+    assert_font_structure(font, sizeof(font), false);
+    font[16] = (uint8_t)-47;
+    assert_font_structure(font, sizeof(font), true);
+}
+
 static void test_glyph_record_boundaries(void)
 {
     uint8_t font[300];
@@ -226,6 +264,34 @@ static void test_glyph_record_boundaries(void)
     assert_font_structure(font, sizeof(font), true);
 }
 
+static void test_pack_publication(void)
+{
+    uint8_t font[64];
+    make_font(font, sizeof(font), FONT_STORE_SLOT_WQY9);
+    uint8_t *payload = install_pack(font, sizeof(font));
+    /* Leave slot 1 empty. A duplicate valid record in slot 2 still overlaps. */
+    memcpy(payload + 40, payload + 8, 16);
+    font_store_host_reset();
+    assert(font_store_init() == NRF_SUCCESS);
+    assert(!font_store_get_source(FONT_STORE_SLOT_WQY9));
+    assert(!font_store_get_source(FONT_STORE_SLOT_HELVB18));
+
+    /* Adjacent regions are legal. A late CRC error must hide the first one too. */
+    make_font(font, sizeof(font), FONT_STORE_SLOT_HELVB18);
+    write_u32_le(payload + 40, resource_payload_length);
+    memcpy(payload + resource_payload_length, font, sizeof(font));
+    resource_payload_length += sizeof(font);
+    write_u32_le(payload + 48, font_crc32(font, sizeof(font)) ^ 1U);
+    assert(font_store_retry_init() == NRF_SUCCESS);
+    assert(!font_store_get_source(FONT_STORE_SLOT_WQY9));
+    assert(!font_store_get_source(FONT_STORE_SLOT_HELVB18));
+    payload[48] ^= 1U;
+    assert(font_store_retry_init() == NRF_SUCCESS);
+    assert_source(FONT_STORE_SLOT_WQY9, 0x18000U + RS_HEADER_SIZE + 56U, sizeof(font));
+    assert_source(FONT_STORE_SLOT_HELVB18, 0x18000U + RS_HEADER_SIZE + 120U, sizeof(font));
+    assert(!font_store_get_source(FONT_STORE_SLOT_WQY12));
+}
+
 int main(void)
 {
     uint8_t font[300];
@@ -240,6 +306,7 @@ int main(void)
     }
 
     use_resource_layout = true;
+    test_pack_publication();
     resource_payload_length = 0U;
     font_store_host_reset();
     assert(font_store_init() == NRF_SUCCESS && font_store_ready());
@@ -324,6 +391,7 @@ int main(void)
     install_pack(font, sizeof(font));
     font_store_host_reset(); assert(font_store_init() == NRF_SUCCESS);
     assert(font_store_todo_font_key() == 0U);
+    test_header_ranges();
     test_glyph_record_boundaries();
     puts("PASS: ERS font packs, geometry/glyph bounds, cache boundaries and recovery");
     return 0;

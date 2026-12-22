@@ -61,6 +61,14 @@ typedef struct {
 } ui_clock_layout_t;
 void ui_resource_clock_layout(const ui_component_t *c, const int16_t *style,
                               ui_clock_layout_t *layout);
+/* The first seven parts are the segments of one digit. Parts 7 and 8
+ * are the colon. Coordinates are local to the clock canvas. */
+typedef struct {
+    int x, y, w, h;
+} ui_clock_part_t;
+
+void ui_clock_part(const ui_clock_layout_t *layout, const int16_t *s,
+                   int scale, unsigned part, ui_clock_part_t *p);
 bool ui_resources_init(void);
 /* Retry failed initialization only; valid metadata remains cached. */
 bool ui_resources_retry_init(void);

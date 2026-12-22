@@ -3,6 +3,7 @@
 #include "stubs/ui_default_payload.h"
 #include "ui_resources.h"
 #include <assert.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 static uint8_t payload[4096];
@@ -84,6 +85,17 @@ int main(void) {
     test_clock_outer_digits();
     test_conditional_clocks_require_full_refresh();
     _Static_assert(sizeof(ui_component_t) == 32, "UIR2 wire layout");
+    /* Each byte of both packed pairs must still be validated independently. */
+    for (unsigned i = 8; i < 16; ++i) {
+        reset();
+        payload[i] ^= 1U;
+        assert(!ui_resources_init());
+    }
+    for (unsigned i = 0; i < ui_default_payload[6]; ++i) {
+        reset();
+        payload[16 + i * sizeof(ui_component_t) + offsetof(ui_component_t, text_count)] ^= 1U;
+        assert(!ui_resources_init());
+    }
     reset();
     assert(ui_resources_init());
     assert(ui_resources_count() == 51);

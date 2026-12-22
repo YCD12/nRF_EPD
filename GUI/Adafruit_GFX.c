@@ -117,7 +117,7 @@ uint8_t s_gfx_buffer[GFX_PAGE_BUFFER_SIZE];
 uint8_t *GFX_get_buffer(void)      { return s_gfx_buffer; }
 size_t   GFX_get_buffer_size(void) { return sizeof(s_gfx_buffer); }
 
-void GFX_begin(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height) {
+static void begin_pages(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height, unsigned planes) {
     // 清零整个GFX结构体 | Zero out the entire GFX structure
     memset(gfx, 0, sizeof(Adafruit_GFX));
 
@@ -130,18 +130,21 @@ void GFX_begin(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height) {
 
     // 使用静态缓冲区，避免嵌入式目标依赖动态内存
     // Use a static buffer so the embedded target does not depend on heap allocation.
-    int16_t max_height = sizeof(s_gfx_buffer) / ((gfx->WIDTH + 7) / 8);
-    if (buffer_height <= 0 || buffer_height > max_height) {
-        buffer_height = max_height;
-    }
+    unsigned stride = (w + 7) / 8;
+    int max_height = sizeof(s_gfx_buffer) / stride;
+    if (buffer_height <= 0 || buffer_height > max_height) buffer_height = max_height;
     gfx->buffer = s_gfx_buffer;
-    gfx->page_height = buffer_height;
+    /* A two-plane page needs at least one row per plane. */
+    gfx->page_height = buffer_height / planes;
+    if (!gfx->page_height) gfx->page_height = 1;
 
-    // 计算总页数（向上取整）| Calculate total pages (rounded up)
-    gfx->total_pages = (gfx->HEIGHT / gfx->page_height) + (gfx->HEIGHT % gfx->page_height > 0);
+    gfx->pw = stride * 8;
+    gfx->ph = h;
+    gfx->total_pages = (h + gfx->page_height - 1) / gfx->page_height;
+}
 
-    // 设置默认窗口为整个屏幕 | Set default window to entire screen
-    GFX_setWindow(gfx, 0, 0, gfx->WIDTH, gfx->HEIGHT);
+void GFX_begin(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height) {
+    begin_pages(gfx, w, h, buffer_height, 1);
 }
 
 /**************************************************************************/
@@ -164,19 +167,8 @@ void GFX_begin(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height) {
 */
 /**************************************************************************/
 void GFX_begin_3c(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height) {
-    // 首先按单色模式初始化 | First initialize in monochrome mode
-    GFX_begin(gfx, w, h, buffer_height);
-
-    // 页高度减半，因为要分出一半给彩色缓冲区
-    // Halve page height because half is needed for color buffer
-    gfx->page_height /= 2;
-
-    // 彩色缓冲区指向黑色缓冲区的后半部分
-    // Color buffer points to the second half of black buffer
-    gfx->color = gfx->buffer + ((gfx->WIDTH + 7) / 8) * gfx->page_height;
-
-    // 重新计算总页数 | Recalculate total pages
-    gfx->total_pages = (gfx->HEIGHT / gfx->page_height) + (gfx->HEIGHT % gfx->page_height > 0);
+    begin_pages(gfx, w, h, buffer_height, 2);
+    gfx->color = gfx->buffer + ((w + 7) / 8) * gfx->page_height;
 }
 
 /**************************************************************************/
@@ -198,12 +190,8 @@ void GFX_begin_3c(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height
 */
 /**************************************************************************/
 void GFX_begin_4c(Adafruit_GFX* gfx, int16_t w, int16_t h, int16_t buffer_height) {
-    GFX_begin(gfx, w, h, buffer_height);
-    gfx->page_height /= 2;
-    // color指向buffer自身，作为4色模式的标识
-    // color points to buffer itself as a marker for 4-color mode
+    begin_pages(gfx, w, h, buffer_height, 2);
     gfx->color = gfx->buffer;
-    gfx->total_pages = (gfx->HEIGHT / gfx->page_height) + (gfx->HEIGHT % gfx->page_height > 0);
 }
 
 /**************************************************************************/
@@ -255,22 +243,13 @@ void GFX_firstPage(Adafruit_GFX* gfx) {
 /**************************************************************************/
 bool GFX_nextPage(Adafruit_GFX* gfx, buffer_callback callback, void* user_data) {
     if (callback) {
-        // 计算当前页的起始Y坐标 | Calculate starting Y coordinate of current page
-        int16_t page_ys = gfx->current_page * gfx->page_height;
-
-        // 检查是否设置了局部窗口（非全屏）| Check if partial window is set (not full screen)
-        if (gfx->px != 0 || gfx->py != 0 || gfx->pw != gfx->_width || gfx->ph != gfx->_height) {
-            // 局部刷新模式 | Partial refresh mode
-            int16_t page_ye = gfx->current_page < gfx->total_pages - 1 ? page_ys + gfx->page_height : gfx->HEIGHT;
-            uint16_t dest_ys = gfx->py + page_ys;  // transposed 转换后的起始Y
-            uint16_t dest_ye = MIN(gfx->py + gfx->ph, gfx->py + page_ye);
-            if (dest_ye > dest_ys)
-                callback(user_data, gfx->buffer, gfx->color, gfx->px, dest_ys, gfx->pw, dest_ye - dest_ys);
-        } else {
-            // 全屏刷新模式 | Full screen refresh mode
-            int16_t height = MIN(gfx->page_height, gfx->HEIGHT - page_ys);
-            callback(user_data, gfx->buffer, gfx->color, 0, page_ys, gfx->WIDTH, height);
-        }
+        /* GFX_setWindow stores physical coordinates. Full-screen output is
+         * the same page walk with zero offsets and the entire panel height. */
+        int start = gfx->current_page * gfx->page_height;
+        int remaining = gfx->ph - start;
+        if (remaining > 0)
+            callback(user_data, gfx->buffer, gfx->color, gfx->px, gfx->py + start,
+                     gfx->pw, MIN(remaining, gfx->page_height));
     }
 
     // 准备下一页 | Prepare for next page
@@ -368,9 +347,8 @@ void GFX_setWindow(Adafruit_GFX* gfx, uint16_t x, uint16_t y, uint16_t w, uint16
 
     // 调整宽度和x坐标到8的倍数边界（电子纸控制器要求）
     // Align width and x to 8-pixel boundary (e-paper controller requirement)
-    gfx->pw += gfx->px % 8;                          // 补偿x偏移 | Compensate for x offset
-    if (gfx->pw % 8 > 0) gfx->pw += 8 - (gfx->pw % 8);  // 向上取整到8的倍数 | Round up to multiple of 8
-    gfx->px -= gfx->px % 8;                          // 向下对齐到8的倍数 | Align down to multiple of 8
+    gfx->pw = (uint16_t)((gfx->pw + (gfx->px & 7U) + 7U) & ~7U);
+    gfx->px &= (uint16_t)~7U;
     gfx->total_pages = (gfx->ph + gfx->page_height - 1) / gfx->page_height;
 }
 
@@ -474,7 +452,7 @@ static uint8_t color4(uint16_t color) {
              5. Writing pixel data based on color mode (mono/3-color/4-color)
 */
 /**************************************************************************/
-void GFX_drawPixel(Adafruit_GFX* gfx, int16_t x, int16_t y, uint16_t color) {
+void GFX_drawPixel(Adafruit_GFX* gfx, int x, int y, uint16_t color) {
     if (gfx->clip_enabled && (x < gfx->clip_left || x >= gfx->clip_right ||
                              y < gfx->clip_top || y >= gfx->clip_bottom)) return;
     // 边界检查：确保坐标在屏幕范围内 | Boundary check: ensure coordinates are within screen
@@ -713,8 +691,8 @@ void GFX_drawDottedLine(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t x1, i
    @param    color 16-bit 5-6-5 Color to fill with 填充颜色
 */
 /**************************************************************************/
-void GFX_drawFastVLine(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t h, uint16_t color) {
-    for (int16_t i = 0; i < h; ++i) GFX_drawPixel(gfx, x, y + i, color);
+void GFX_drawFastVLine(Adafruit_GFX* gfx, int x, int y, int16_t h, uint16_t color) {
+    for (int i = 0; i < h; ++i) GFX_drawPixel(gfx, x, y + i, color);
 }
 
 /**************************************************************************/
@@ -727,8 +705,8 @@ void GFX_drawFastVLine(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t h, uint1
    @param    color 16-bit 5-6-5 Color to fill with 填充颜色
 */
 /**************************************************************************/
-void GFX_drawFastHLine(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, uint16_t color) {
-    for (int16_t i = 0; i < w; ++i) GFX_drawPixel(gfx, x + i, y, color);
+void GFX_drawFastHLine(Adafruit_GFX* gfx, int x, int y, int16_t w, uint16_t color) {
+    for (int i = 0; i < w; ++i) GFX_drawPixel(gfx, x + i, y, color);
 }
 
 /**************************************************************************/
@@ -744,9 +722,9 @@ void GFX_drawFastHLine(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, uint1
              Implements rectangle filling by drawing multiple vertical lines
 */
 /**************************************************************************/
-void GFX_fillRect(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
-    for (int16_t i = x; i < x + w; i++) {
-        GFX_drawFastVLine(gfx, i, y, h, color);
+void GFX_fillRect(Adafruit_GFX* gfx, int x, int y, int16_t w, int16_t h, uint16_t color) {
+    for (int i = 0; i < w; ++i) {
+        GFX_drawFastVLine(gfx, x + i, y, h, color);
     }
 }
 
@@ -798,7 +776,7 @@ void GFX_fillScreen(Adafruit_GFX* gfx, uint16_t color) {
              of a circle to draw the entire circle by computing only 1/8 of it.
 */
 /**************************************************************************/
-void GFX_drawCircle(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint16_t color) {
+void GFX_drawCircle(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint16_t color) {
     // 绘制圆的4个基本点（上下左右）| Draw 4 cardinal points
     GFX_drawPixel(gfx, x0, y0 + r, color);  // 底部 | Bottom
     GFX_drawPixel(gfx, x0, y0 - r, color);  // 顶部 | Top
@@ -818,28 +796,25 @@ void GFX_drawCircle(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint16
     @param    color 16-bit 5-6-5 Color to draw with
 */
 /**************************************************************************/
-void GFX_drawCircleHelper(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint8_t cornername, uint16_t color) {
-    int16_t f = 1 - r;
-    int16_t ddF_x = 1;
-    int16_t ddF_y = -2 * r;
-    int16_t x = 0;
-    int16_t y = r;
+void GFX_drawCircleHelper(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint8_t cornername, uint16_t color) {
+    /* Midpoint differences are -2*y and 2*x+1 after each step. */
+    int f = 1 - r;
+    int x = 0;
+    int y = r;
 
     while (x < y) {
         if (f >= 0) {
             y--;
-            ddF_y += 2;
-            f += ddF_y;
+            f -= 2 * y;
         }
         x++;
-        ddF_x += 2;
-        f += ddF_x;
+        f += 2 * x + 1;
         for (uint8_t remaining = cornername & 0x0fU; remaining; remaining &= remaining - 1U) {
             uint8_t corner = remaining & (0U - remaining); /* Lowest selected bit. */
-            int16_t dx1 = corner & 0x9U ? -x : x;
-            int16_t dx2 = corner & 0x9U ? -y : y;
-            int16_t dy1 = corner & 0x3U ? -y : y;
-            int16_t dy2 = corner & 0x3U ? -x : x;
+            int dx1 = corner & 0x9U ? -x : x;
+            int dx2 = corner & 0x9U ? -y : y;
+            int dy1 = corner & 0x3U ? -y : y;
+            int dy2 = corner & 0x3U ? -x : x;
             GFX_drawPixel(gfx, x0 + dx1, y0 + dy1, color);
             GFX_drawPixel(gfx, x0 + dx2, y0 + dy2, color);
         }
@@ -855,9 +830,43 @@ void GFX_drawCircleHelper(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, 
     @param    color 16-bit 5-6-5 Color to fill with
 */
 /**************************************************************************/
-void GFX_fillCircle(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint16_t color) {
+void GFX_fillCircle(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint16_t color) {
     GFX_drawFastVLine(gfx, x0, y0 - r, 2 * r + 1, color);
     GFX_fillCircleHelper(gfx, x0, y0, r, 3, 0, color);
+}
+
+/* Emit both sides from one midpoint walk, retaining the duplicate-line guards. */
+static void fill_arcs(Adafruit_GFX *gfx, int left, int right, int y0, int r,
+                      unsigned cornername, int16_t delta, uint16_t color) {
+    /* Midpoint differences are -2*y and 2*x+1 after each step. */
+    int f = 1 - r;
+    int x = 0;
+    int y = r;
+    int px = x;
+    int py = y;
+
+    delta++;  // Avoid some +1's in the loop
+
+    while (x < y) {
+        if (f >= 0) {
+            y--;
+            f -= 2 * y;
+        }
+        x++;
+        f += 2 * x + 1;
+        // These checks avoid double-drawing certain lines, important
+        // for the SSD1306 library which has an INVERT drawing mode.
+        if (x < (y + 1)) {
+            if (cornername & 1) GFX_drawFastVLine(gfx, right + x, y0 - y, 2 * y + delta, color);
+            if (cornername & 2) GFX_drawFastVLine(gfx, left - x, y0 - y, 2 * y + delta, color);
+        }
+        if (y != py) {
+            if (cornername & 1) GFX_drawFastVLine(gfx, right + py, y0 - px, 2 * px + delta, color);
+            if (cornername & 2) GFX_drawFastVLine(gfx, left - py, y0 - px, 2 * px + delta, color);
+            py = y;
+        }
+        px = x;
+    }
 }
 
 /**************************************************************************/
@@ -871,40 +880,9 @@ void GFX_fillCircle(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint16
     @param  color    16-bit 5-6-5 Color to fill with
 */
 /**************************************************************************/
-void GFX_fillCircleHelper(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint8_t cornername, int16_t delta,
+void GFX_fillCircleHelper(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint8_t cornername, int16_t delta,
                           uint16_t color) {
-    int16_t f = 1 - r;
-    int16_t ddF_x = 1;
-    int16_t ddF_y = -2 * r;
-    int16_t x = 0;
-    int16_t y = r;
-    int16_t px = x;
-    int16_t py = y;
-
-    delta++;  // Avoid some +1's in the loop
-
-    while (x < y) {
-        if (f >= 0) {
-            y--;
-            ddF_y += 2;
-            f += ddF_y;
-        }
-        x++;
-        ddF_x += 2;
-        f += ddF_x;
-        // These checks avoid double-drawing certain lines, important
-        // for the SSD1306 library which has an INVERT drawing mode.
-        if (x < (y + 1)) {
-            if (cornername & 1) GFX_drawFastVLine(gfx, x0 + x, y0 - y, 2 * y + delta, color);
-            if (cornername & 2) GFX_drawFastVLine(gfx, x0 - x, y0 - y, 2 * y + delta, color);
-        }
-        if (y != py) {
-            if (cornername & 1) GFX_drawFastVLine(gfx, x0 + py, y0 - px, 2 * px + delta, color);
-            if (cornername & 2) GFX_drawFastVLine(gfx, x0 - py, y0 - px, 2 * px + delta, color);
-            py = y;
-        }
-        px = x;
-    }
+    fill_arcs(gfx, x0, x0, y0, r, cornername, delta, color);
 }
 
 /**************************************************************************/
@@ -917,11 +895,15 @@ void GFX_fillCircleHelper(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, 
     @param    color 16-bit 5-6-5 Color to draw with
 */
 /**************************************************************************/
-void GFX_drawRect(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
-    GFX_drawFastHLine(gfx, x, y, w, color);
-    GFX_drawFastHLine(gfx, x, y + h - 1, w, color);
-    GFX_drawFastVLine(gfx, x, y, h, color);
-    GFX_drawFastVLine(gfx, x + w - 1, y, h, color);
+static void rect_edges(Adafruit_GFX *gfx, int x, int y, int w, int h, int r, uint16_t color) {
+    GFX_drawFastHLine(gfx, x + r, y, w - 2 * r, color);
+    GFX_drawFastHLine(gfx, x + r, y + h - 1, w - 2 * r, color);
+    GFX_drawFastVLine(gfx, x, y + r, h - 2 * r, color);
+    GFX_drawFastVLine(gfx, x + w - 1, y + r, h - 2 * r, color);
+}
+
+void GFX_drawRect(Adafruit_GFX* gfx, int x, int y, int16_t w, int16_t h, uint16_t color) {
+    rect_edges(gfx, x, y, w, h, 0, color);
 }
 
 /**************************************************************************/
@@ -935,15 +917,11 @@ void GFX_drawRect(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, int16_t h,
     @param    color 16-bit 5-6-5 Color to draw with
 */
 /**************************************************************************/
-void GFX_drawRoundRect(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t w, int16_t h, int16_t radius,
+void GFX_drawRoundRect(Adafruit_GFX* gfx, int x0, int y0, int16_t w, int16_t h, int16_t radius,
                        uint16_t color) {
     int16_t max_radius = ((w < h) ? w : h) / 2;  // 1/2 minor axis
     if (radius > max_radius) radius = max_radius;
-    // smarter version
-    GFX_drawFastHLine(gfx, x0 + radius, y0, w - 2 * radius, color);          // Top
-    GFX_drawFastHLine(gfx, x0 + radius, y0 + h - 1, w - 2 * radius, color);  // Bottom
-    GFX_drawFastVLine(gfx, x0, y0 + radius, h - 2 * radius, color);          // Left
-    GFX_drawFastVLine(gfx, x0 + w - 1, y0 + radius, h - 2 * radius, color);  // Right
+    rect_edges(gfx, x0, y0, w, h, radius, color);
     // draw four corners
     GFX_drawCircleHelper(gfx, x0 + radius, y0 + radius, radius, 1, color);
     GFX_drawCircleHelper(gfx, x0 + w - radius - 1, y0 + radius, radius, 2, color);
@@ -962,15 +940,14 @@ void GFX_drawRoundRect(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t w, int
     @param    color 16-bit 5-6-5 Color to draw/fill with
 */
 /**************************************************************************/
-void GFX_fillRoundRect(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t w, int16_t h, int16_t radius,
+void GFX_fillRoundRect(Adafruit_GFX* gfx, int x0, int y0, int16_t w, int16_t h, int16_t radius,
                        uint16_t color) {
     int16_t max_radius = ((w < h) ? w : h) / 2;  // 1/2 minor axis
     if (radius > max_radius) radius = max_radius;
     // smarter version
     GFX_fillRect(gfx, x0 + radius, y0, w - 2 * radius, h, color);
-    // draw four corners
-    GFX_fillCircleHelper(gfx, x0 + w - radius - 1, y0 + radius, radius, 1, h - 2 * radius - 1, color);
-    GFX_fillCircleHelper(gfx, x0 + radius, y0 + radius, radius, 2, h - 2 * radius - 1, color);
+    fill_arcs(gfx, x0 + radius, x0 + w - radius - 1, y0 + radius,
+              radius, 3U, h - 2 * radius - 1, color);
 }
 
 /**************************************************************************/
@@ -1298,26 +1275,13 @@ static uint16_t utf8_next(Adafruit_GFX* gfx, uint8_t b) {
     if (b == 0)         /* '\n' terminates the string to support the string list procedures */
         return 0x0ffff; /* end of string detected, pending UTF8 is discarded */
     if (gfx->utf8_state == 0) {
-        if (b >= 0xfc) /* 6 byte sequence */
-        {
-            gfx->utf8_state = 5;
-            b &= 1;
-        } else if (b >= 0xf8) {
-            gfx->utf8_state = 4;
-            b &= 3;
-        } else if (b >= 0xf0) {
-            gfx->utf8_state = 3;
-            b &= 7;
-        } else if (b >= 0xe0) {
-            gfx->utf8_state = 2;
-            b &= 15;
-        } else if (b >= 0xc0) {
-            gfx->utf8_state = 1;
-            b &= 0x01f;
-        } else {
-            /* do nothing, just use the value as encoding */
-            return b;
-        }
+        if (b < 0xc0U) return b;
+        /* Count continuation bytes from the leading ones. Preserve the
+         * existing decoder's limit of five, including legacy 5/6-byte forms. */
+        unsigned count = 1;
+        while (count < 5 && (b & (0x20U >> (count - 1U)))) ++count;
+        gfx->utf8_state = count;
+        b &= 0x3fU >> count;
         gfx->encoding = b;
         return 0x0fffe;
     } else {
@@ -1425,9 +1389,10 @@ int16_t GFX_getUTF8Advance(Adafruit_GFX* gfx, const char* str) {
     }
 }
 
-bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bounds) {
+static bool measure_utf8(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bounds,
+                         int16_t *extent_advance) {
     int16_t x = 0;
-    bool complete = true, have_ink = false;
+    bool complete = true, have_ink = extent_advance != NULL;
     *bounds = (gfx_text_bounds_t){0};
     gfx->utf8_state = 0;
     for (;;) {
@@ -1442,23 +1407,31 @@ bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bo
             left = x + gfx->u8g2.glyph_x_offset;
             top = -gfx->u8g2.glyph_y_offset - height;
         } else {
-            if (code == ' ') continue;
-            complete = false;
+            if (code != ' ') complete = false;
 #if defined(EPD_PROFILE_LITE) && !GUI_USE_EXTERNAL_FONTS
             /* Lite only uses its fixed internal fonts. */
             continue;
 #else
-            if (!gfx->u8g2.placeholder_enabled) continue;
-            const u8g2_font_placeholder_t* glyph = &gfx->u8g2.placeholder;
-            advance = glyph->advance;
-            width = glyph->max_char_width;
-            height = glyph->max_char_height;
-            left = x + glyph->x_offset;
-            top = -glyph->ascent;
+            if (code == ' ' || !gfx->u8g2.placeholder_enabled) {
+                if (!extent_advance) continue;
+                width = height = advance = 0;
+                left = x;
+                top = 0;
+            } else {
+                const u8g2_font_placeholder_t* glyph = &gfx->u8g2.placeholder;
+                advance = glyph->advance;
+                width = glyph->max_char_width;
+                height = glyph->max_char_height;
+                left = x + glyph->x_offset;
+                top = -glyph->ascent;
+            }
 #endif
         }
+        /* Horizontal layout includes the origin and the cursor at blanks.
+         * Ink bounds instead ignore empty glyphs on both axes. */
+        if (extent_advance && !width) left = x;
         x += advance;
-        if (width <= 0 || height <= 0) continue;
+        if (!extent_advance && (width <= 0 || height <= 0)) continue;
         int16_t right = left + width, bottom = top + height;
         if (!have_ink) {
             *bounds = (gfx_text_bounds_t){left, top, right, bottom};
@@ -1470,7 +1443,21 @@ bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bo
             if (bottom > bounds->bottom) bounds->bottom = bottom;
         }
     }
+    if (extent_advance) *extent_advance = x;
     return complete;
+}
+
+bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bounds) {
+    return measure_utf8(gfx, str, bounds, NULL);
+}
+
+int16_t GFX_getUTF8Extent(Adafruit_GFX *gfx, const char *text, int16_t *left, int16_t *advance) {
+    gfx_text_bounds_t bounds;
+    int16_t cursor;
+    measure_utf8(gfx, text, &bounds, &cursor);
+    if (left) *left = bounds.left;
+    if (advance) *advance = cursor;
+    return bounds.right;
 }
 
 static size_t gfx_append_char(char* out, size_t out_size, size_t pos, char c) {
@@ -1624,7 +1611,9 @@ size_t GFX_write(Adafruit_GFX* gfx, const char* buffer, size_t size) {
 }
 
 size_t GFX_puts(Adafruit_GFX* gfx, const char* text) {
-    return GFX_write(gfx, text, strlen(text));
+    size_t count = 0;
+    while (*text) count += GFX_print(gfx, *text++);
+    return count;
 }
 
 size_t GFX_printf(Adafruit_GFX* gfx, const char* format, ...) {

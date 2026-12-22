@@ -1,4 +1,5 @@
 #include "builtin_calendar_resources.h"
+#include "ui_clock_parts.inc"
 bool ui_resources_init(void) { return true; }
 bool ui_resources_retry_init(void) { return true; }
 void ui_resources_invalidate(void) {}

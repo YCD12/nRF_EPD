@@ -110,6 +110,25 @@ static void test_unix_time_conversion(void)
     }
 }
 
+static void test_calendar_labels(void)
+{
+    assert(get_last_day(2000, 1) == 29);
+    assert(get_last_day(2100, 1) == 28);
+    assert(get_last_day(2104, 1) == 29);
+    /* Cover every date representable by the device, including all week-year
+     * transitions, the leap day in 2000 and the non-leap century in 2100. */
+    for (uint64_t t = 0; t <= UINT32_MAX; t += 86400U) {
+        time_t seconds = (time_t)t;
+        const struct tm *utc = gmtime(&seconds);
+        char week[3];
+        assert(utc && strftime(week, sizeof(week), "%V", utc) == 2);
+        tm_t tm;
+        transformTime((uint32_t)t, &tm);
+        assert(calendar_iso_week(&tm) == 10 * (week[0] - '0') + week[1] - '0');
+        assert(calendar_month_start(&tm) == get_first_day_week(utc->tm_year + 1900, utc->tm_mon + 1));
+    }
+}
+
 int main(void)
 {
     test_display_range_is_2025_to_2027();
@@ -119,6 +138,7 @@ int main(void)
     test_august_11_2025_is_lunar_june_18();
     test_august_11_2026_is_lunar_june_29();
     test_unix_time_conversion();
+    test_calendar_labels();
     puts("PASS: lunar range");
     return 0;
 }

@@ -15,7 +15,7 @@ bool ui_resource_params(const ui_component_t *c, int16_t *v) {
 }
 bool ui_resource_text(const ui_component_t *c, uint8_t index, char *text, uint16_t size) {
     uint8_t ch;
-    uint16_t at = 0;
+    unsigned at = 0;
     if (!c || !text || !size || index >= c->text_count)
         return false;
     while (index && at < c->text_length) {
@@ -24,7 +24,7 @@ bool ui_resource_text(const ui_component_t *c, uint8_t index, char *text, uint16
         if (!ch)
             --index;
     }
-    uint16_t n = c->text_length - at;
+    unsigned n = c->text_length - at;
     if (n > size)
         n = size;
     if (!n || resource_store_read(RS_PART_UI_RESOURCES, c->text_offset + at, text, n) != RS_OK)
@@ -45,16 +45,16 @@ uint16_t ui_resource_decode_utf8_bmp(const uint8_t *text, uint16_t size)
 }
 
 static bool valid_text(const ui_component_t *c, bool *uses_calendar) {
-    uint16_t at = 0;
-    for (uint8_t i = 0; i < c->text_count; i++) {
+    unsigned at = 0;
+    for (unsigned i = 0; i < c->text_count; i++) {
         uint8_t text[UI_TEXT_BYTES];
-        uint16_t size = c->text_length - at;
+        unsigned size = c->text_length - at;
         if (size > sizeof(text))
             size = sizeof(text);
         if (!size ||
             resource_store_read(RS_PART_UI_RESOURCES, c->text_offset + at, text, size) != RS_OK)
             return false;
-        uint16_t pos = 0;
+        unsigned pos = 0;
         while (pos < size && text[pos]) {
             uint8_t op = text[pos++];
             if (op < 4U) {
@@ -62,7 +62,7 @@ static bool valid_text(const ui_component_t *c, bool *uses_calendar) {
                     return false;
                 uint8_t n = text[pos++];
                 if ((op == 1U && (!n || n > UI_TOKEN_COUNT)) ||
-                    (op == 2U && (n > 2U || (&c->font_primary)[n] == 255U)) || (op == 3U && n > 2U))
+                    (op != 1U && n > 2U) || (op == 2U && (&c->font_primary)[n] == 255U))
                     return false;
                 if (op == 1U && (n <= UI_TOKEN_WEEK || n == UI_TOKEN_JIEQI ||
                                  n == UI_TOKEN_JIEQI_DAYS || n == UI_TOKEN_MONTH2 || n == UI_TOKEN_DAY2))
@@ -90,6 +90,8 @@ void ui_resource_clock_layout(const ui_component_t *c, const int16_t *s,
     layout->y = (c->h - height) / 2 + s[UI_CLOCK_OFFSET_Y];
     layout->minute = layout->block + (s[UI_CLOCK_HOUR_GAP] + s[UI_CLOCK_MINUTE_GAP]) * scale;
 }
+#include "ui_clock_parts.inc"
+
 static bool clock_geometry(const ui_component_t *c, const int16_t *s, clock_refresh_geom_t *g) {
     ui_clock_layout_t layout;
     ui_resource_clock_layout(c, s, &layout);
@@ -100,27 +102,13 @@ static bool clock_geometry(const ui_component_t *c, const int16_t *s, clock_refr
         return false;
     /* All four digits use the same seven segments at horizontal offsets
      * 0, step, minute and minute + step. Only the two extremes affect bounds. */
-    for (uint8_t seg = 0; seg < 7; seg++) {
-        const int16_t *a = s + UI_CLOCK_SEGMENT_0_X_SCALE + 5U * seg;
-        int sx = x + a[0] * scale + a[1];
-        int sy = y + a[2] * scale + a[3];
-        int w = a[4] ? (s[UI_CLOCK_HORIZONTAL_LENGTH] + 2) * scale : 2 * scale;
-        int h = a[4] ? 2 * scale : (s[UI_CLOCK_VERTICAL_LENGTH] + 2) * scale;
-        if (sx < 0 || sy < 0) return false;
-        int right = sx + minute + step + w;
+    for (unsigned part = 0; part < 9; ++part) {
+        ui_clock_part_t p;
+        ui_clock_part(&layout, s, scale, part, &p);
+        if (p.x < 0 || p.y < 0) return false;
+        int right = p.x + p.w + (part < 7 ? minute + step : 0);
         if (right > maxx) maxx = right;
-        if (sy + h > maxy) maxy = sy + h;
-    }
-    for (uint8_t i = 0; i < 2; i++) {
-        int sx = x + block + s[UI_CLOCK_HOUR_GAP] * scale;
-        int sy =
-            y + s[UI_CLOCK_COLON_TOP + 2U * i] * scale / 2 + s[UI_CLOCK_COLON_TOP_BIAS + 2U * i];
-        int w = s[UI_CLOCK_COLON_WIDTH] * scale, h = s[UI_CLOCK_COLON_HEIGHT] * scale;
-        if (sx < 0 || sy < 0) return false;
-        if (sx + w > maxx)
-            maxx = sx + w;
-        if (sy + h > maxy)
-            maxy = sy + h;
+        if (p.y + p.h > maxy) maxy = p.y + p.h;
     }
     if (maxx > c->w || maxy > c->h)
         return false;
@@ -155,13 +143,15 @@ bool ui_resources_init(void) {
         info.length < 16 || info.length > 65504 ||
         resource_store_read(RS_PART_UI_RESOURCES, 0, raw, 16) != RS_OK ||
         resource_get_u32(raw) != 0x32524955UL || resource_decode_u16(raw + 4) != 2 || !resource_decode_u16(raw + 6) ||
-        resource_decode_u16(raw + 6) > UI_MAX_COMPONENTS || resource_decode_u16(raw + 8) != 800 || resource_decode_u16(raw + 10) != 480 ||
-        resource_decode_u16(raw + 12) != 32 || resource_decode_u16(raw + 14))
+        resource_decode_u16(raw + 6) > UI_MAX_COMPONENTS ||
+        /* Compare pairs of little-endian fields: width/height, then record size/reserved. */
+        resource_decode_u32(raw + 8) != (800U | (480UL << 16)) ||
+        resource_decode_u32(raw + 12) != 32U)
         return false;
     m_count = (uint8_t)resource_decode_u16(raw + 6);
     m_calendar_modes = 0U;
     uint32_t tail = 16U + 32U * m_count;
-    for (uint8_t i = 0; i < m_count; i++) {
+    for (unsigned i = 0; i < m_count; i++) {
         ui_component_t *c = &m_components[i];
         if (resource_store_read(RS_PART_UI_RESOURCES, 16U + 32U * i, c, 32) != RS_OK || !c->id ||
             !c->modes || c->modes > 31 || c->kind < 1 || c->kind > 6 || c->flags > 15 ||
@@ -173,27 +163,27 @@ bool ui_resources_init(void) {
             c->text_offset != tail + 2U * c->params_count ||
             (uint32_t)c->text_offset + c->text_length > info.length)
             return false;
-        for (uint8_t j = 0; j < i; j++)
+        for (unsigned j = 0; j < i; j++)
             if (m_components[j].id == c->id)
                 return false;
-        for (uint8_t j = 0; j < 3; j++)
+        for (unsigned j = 0; j < 3; j++)
             if ((&c->font_primary)[j] != 255U && (&c->font_primary)[j] > 3U)
                 return false;
-        uint8_t expected = c->kind == UI_KIND_TEXT   ? 1U
-                           : c->kind == UI_KIND_GRID ? 2U
-                           : c->kind == UI_KIND_TODO ? 3U
-                                                     : 0U;
+        static const uint8_t text_counts[7] = {
+            [UI_KIND_TEXT] = 1, [UI_KIND_GRID] = 2, [UI_KIND_TODO] = 3
+        };
+        uint8_t expected = text_counts[c->kind];
         if (c->text_count != expected || (expected && c->font_primary == 255U) ||
             (c->kind == UI_KIND_WEEK && c->font_primary == 255U) ||
             (c->kind == UI_KIND_GRID && (c->font_secondary == 255U || c->font_tertiary == 255U)))
             return false;
         int16_t params[UI_MAX_PARAMS];
-        uint16_t base = 0;
-        for (uint8_t j = 1; j < c->kind; j++)
+        unsigned base = 0;
+        for (unsigned j = 1; j < c->kind; j++)
             base += ui_style_counts[j];
         if (!ui_resource_params(c, params))
             return false;
-        for (uint8_t j = 0; j < c->params_count; j++)
+        for (unsigned j = 0; j < c->params_count; j++)
             if (params[j] < ui_style_bounds[ui_style_bound_index[base + j]][0] ||
                 params[j] > ui_style_bounds[ui_style_bound_index[base + j]][1])
                 return false;
@@ -232,7 +222,7 @@ const ui_component_t *ui_resource_at(uint8_t i) {
 }
 const ui_component_t *ui_resource_component(ui_component_id_t id) {
     if (ui_resources_init())
-        for (uint8_t i = 0; i < m_count; i++)
+        for (unsigned i = 0; i < m_count; i++)
             if (m_components[i].id == id)
                 return &m_components[i];
     return NULL;
@@ -244,7 +234,7 @@ uint8_t ui_resources_todo_capacity(uint8_t height) {
             return resource_store_io_failed() ? UI_TODO_CAPACITY_RETRY : 0U;
     }
     uint8_t maximum = 8;
-    for (uint8_t i = 0; i < m_count; i++) {
+    for (unsigned i = 0; i < m_count; i++) {
         const ui_component_t *c = &m_components[i];
         if (c->kind != UI_KIND_TODO || (c->flags & UI_FLAG_HIDDEN))
             continue;
@@ -265,7 +255,7 @@ const ui_component_t *ui_resources_clock_prepare(bool full, uint16_t w, uint16_t
      * alone cannot reconstruct a face that the full scene did not draw. */
     g->partial_allowed = c->foreground == 0 && c->background == 1 && c->flags == 0 &&
                          (c->modes & mode);
-    for (uint8_t i = 0; i < m_count; i++) {
+    for (unsigned i = 0; i < m_count; i++) {
         const ui_component_t *other = &m_components[i];
         if (other != c && (other->modes & mode) && !(other->flags & UI_FLAG_HIDDEN) &&
             c->x < other->x + other->w && c->x + c->w > other->x && c->y < other->y + other->h &&

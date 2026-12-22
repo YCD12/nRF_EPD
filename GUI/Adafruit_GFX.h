@@ -118,36 +118,36 @@ bool GFX_isBoxInPage(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, int16_t
 // 基本图形绘制函数 | Basic drawing functions
 
 // 绘制单个像素点 | Draw a single pixel
-void GFX_drawPixel(Adafruit_GFX* gfx, int16_t x, int16_t y, uint16_t color);
+void GFX_drawPixel(Adafruit_GFX* gfx, int x, int y, uint16_t color);
 // 绘制任意斜率的直线（使用Bresenham算法）| Draw a line with any slope (using Bresenham's algorithm)
 void GFX_drawLine(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color);
 // 绘制虚线 | Draw a dotted line
 void GFX_drawDottedLine(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color,
                         uint8_t dot_len, uint8_t space_len);
 // 绘制垂直快速线（优化版）| Draw a fast vertical line (optimized)
-void GFX_drawFastVLine(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t h, uint16_t color);
+void GFX_drawFastVLine(Adafruit_GFX* gfx, int x, int y, int16_t h, uint16_t color);
 // 绘制水平快速线（优化版）| Draw a fast horizontal line (optimized)
-void GFX_drawFastHLine(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, uint16_t color);
+void GFX_drawFastHLine(Adafruit_GFX* gfx, int x, int y, int16_t w, uint16_t color);
 
 // 矩形绘制函数 | Rectangle drawing functions
 
 // 绘制填充矩形 | Draw a filled rectangle
-void GFX_fillRect(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
+void GFX_fillRect(Adafruit_GFX* gfx, int x, int y, int16_t w, int16_t h, uint16_t color);
 // 填充整个屏幕 | Fill the entire screen
 void GFX_fillScreen(Adafruit_GFX* gfx, uint16_t color);
 // 绘制空心矩形（边框）| Draw a hollow rectangle (outline only)
-void GFX_drawRect(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
+void GFX_drawRect(Adafruit_GFX* gfx, int x, int y, int16_t w, int16_t h, uint16_t color);
 
 // 圆形绘制函数 | Circle drawing functions
 
 // 绘制空心圆 | Draw a circle outline
-void GFX_drawCircle(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint16_t color);
+void GFX_drawCircle(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint16_t color);
 // 绘制圆的指定象限（用于圆角矩形）| Draw specified quadrants of a circle (for rounded rectangles)
-void GFX_drawCircleHelper(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint8_t cornername, uint16_t color);
+void GFX_drawCircleHelper(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint8_t cornername, uint16_t color);
 // 绘制填充圆 | Draw a filled circle
-void GFX_fillCircle(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint16_t color);
+void GFX_fillCircle(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint16_t color);
 // 绘制填充圆的指定象限（用于圆角矩形填充）| Draw filled quadrants of a circle (for filled rounded rectangles)
-void GFX_fillCircleHelper(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t r, uint8_t cornername, int16_t delta,
+void GFX_fillCircleHelper(Adafruit_GFX* gfx, int x0, int y0, int16_t r, uint8_t cornername, int16_t delta,
                           uint16_t color);
 
 // 三角形绘制函数 | Triangle drawing functions
@@ -162,9 +162,9 @@ void GFX_fillTriangle(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t x1, int
 // 圆角矩形绘制函数 | Rounded rectangle drawing functions
 
 // 绘制空心圆角矩形 | Draw a rounded rectangle outline
-void GFX_drawRoundRect(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t w, int16_t h, int16_t radius, uint16_t color);
+void GFX_drawRoundRect(Adafruit_GFX* gfx, int x0, int y0, int16_t w, int16_t h, int16_t radius, uint16_t color);
 // 绘制填充圆角矩形 | Draw a filled rounded rectangle
-void GFX_fillRoundRect(Adafruit_GFX* gfx, int16_t x0, int16_t y0, int16_t w, int16_t h, int16_t radius, uint16_t color);
+void GFX_fillRoundRect(Adafruit_GFX* gfx, int x0, int y0, int16_t w, int16_t h, int16_t radius, uint16_t color);
 
 // 位图绘制函数 | Bitmap drawing function
 
@@ -214,6 +214,9 @@ int16_t GFX_getUTF8Advance(Adafruit_GFX* gfx, const char* str);
 typedef struct {
     int16_t left, top, right, bottom;
 } gfx_text_bounds_t;
+/* Horizontal layout includes the cursor origin, blank positions and missing
+ * glyph placeholders. Return the right edge. Both output pointers are optional. */
+int16_t GFX_getUTF8Extent(Adafruit_GFX *gfx, const char *text, int16_t *left, int16_t *advance);
 /* Bounds are relative to the cursor and baseline, with exclusive right/bottom
  * edges. Missing glyphs contribute their placeholder bounds and return false. */
 bool GFX_getUTF8Bounds(Adafruit_GFX* gfx, const char* str, gfx_text_bounds_t* bounds);

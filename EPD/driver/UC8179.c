@@ -163,26 +163,31 @@ static void UC8179_SetPartialRamArea(uint16_t x, uint16_t y, uint16_t w, uint16_
  * - 使用芯片OTP(一次性可编程存储器)中的默认LUT
  */
 
-static void UC8179_ConfigurePowerAndTiming(const epd_model_t *epd) /* PWR/TRES/TCON */
+static void UC8179_WriteRegister(uint8_t command, uint8_t value)
+{
+    EPD_WriteCmd(command);
+    EPD_WriteData(&value, 1U);
+}
+
+static void UC8179_ConfigurePanel(const epd_model_t *epd, uint8_t psr, uint8_t vcom, uint8_t cdi)
 {
     /* UC8179c C0.6 的 PWR 有 5 个参数。第 2 字节 bit4 固定为 1。 */
     EPD_Write(UC81xx_PWR, 0x07, 0x17, 0x3F, 0x3F, 0x03);
     EPD_Write(UC81xx_TRES,
               epd->width >> 8, epd->width & 0xFF,
               epd->height >> 8, epd->height & 0xFF);
-    EPD_Write(UC81xx_DUSPI, 0x00);
-    EPD_Write(UC81xx_TCON, 0x22);
+    UC8179_WriteRegister(UC81xx_DUSPI, 0x00);
+    UC8179_WriteRegister(UC81xx_TCON, 0x22);
+    UC8179_WriteRegister(UC81xx_PSR, psr);
+    UC8179_WriteRegister(UC81xx_VDCS, vcom);
+    EPD_Write(UC81xx_CDI, cdi, UC8179_CDI_INTERVAL);
 }
 
 static void UC8179_ConfigureFull(const epd_model_t *epd) /* OTP LUT 全刷 PSR/CDI */
 {
-    UC8179_ConfigurePowerAndTiming(epd);
-    EPD_Write(UC81xx_PSR,
-              epd->color == EPD_COLOR_BWR ? UC8179_PSR_KWR_OTP : UC8179_PSR_KW_OTP);
-    EPD_Write(UC81xx_VDCS, 0x00);
-    EPD_Write(UC81xx_CDI,
-              epd->color == EPD_COLOR_BWR ? UC8179_CDI_KWR : UC8179_CDI_KW_FULL,
-              UC8179_CDI_INTERVAL);
+    const bool bwr = epd->color == EPD_COLOR_BWR;
+    UC8179_ConfigurePanel(epd, bwr ? UC8179_PSR_KWR_OTP : UC8179_PSR_KW_OTP,
+                          0x00, bwr ? UC8179_CDI_KWR : UC8179_CDI_KW_FULL);
 }
 
 /* OTP 全刷：PON → DRF → POF。 */
@@ -228,11 +233,8 @@ void UC8179_Init_Partial(const epd_model_t *epd)
     EPD_Reset(HIGH, 10);
     if (!UC8179_WaitBusy(1000)) return;
 
-    UC8179_ConfigurePowerAndTiming(epd);
     /* REG=1, KW/R=1：寄存器 LUT，DTM1=OLD，DTM2=NEW */
-    EPD_Write(UC81xx_PSR, UC8179_PSR_KW_REG);
-    EPD_Write(UC81xx_VDCS, UC8179_PARTIAL_VCOM);
-    EPD_Write(UC81xx_CDI, UC8179_CDI_KW_DIFF, UC8179_CDI_INTERVAL);
+    UC8179_ConfigurePanel(epd, UC8179_PSR_KW_REG, UC8179_PARTIAL_VCOM, UC8179_CDI_KW_DIFF);
     UC8179_Load_Partial_LUT();
 
     /* 写入 OLD/NEW SRAM 期间保持高压电源关闭 */
@@ -435,7 +437,7 @@ void UC8179_Write_Ram(const epd_model_t * epd, uint8_t cfg, uint8_t* data, uint8
 void UC8179_Sleep(const epd_model_t * epd) {
     (void)epd;
     delay(100);  // 与 POF 后的放电间隔一致,等待电源完全关闭
-    EPD_Write(UC81xx_DSLP, 0xA5);  // 进入深度睡眠,0xA5是确认码
+    UC8179_WriteRegister(UC81xx_DSLP, 0xA5);  // 进入深度睡眠,0xA5是确认码
 }
 
 /*

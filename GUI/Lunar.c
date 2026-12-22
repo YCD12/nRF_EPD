@@ -185,6 +185,13 @@ static uint16_t SolarToInt(uint16_t y, uint8_t m, uint8_t d) {
  * 公历转农历核心函数
  ******************************************************************************/
 
+#if !EPD_IS_LITE
+static uint16_t calendar_year(uint16_t year, uint16_t base)
+{
+    return year > base && year <= calendar_resources_year_max() ? year : base + 1U;
+}
+#endif
+
 /**
  * @brief 公历转农历
  * @param lunar 输出参数，存储转换后的农历日期
@@ -210,9 +217,7 @@ void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t s
     uint32_t solar_data, solar11, lunar_days;
 #if !EPD_IS_LITE
     uint16_t year_index;
-    uint32_t table_value;
-    /* 以下范围变量提前声明，避免 goto invalid 跳过初始化（ARMCC #546）。 */
-    uint16_t year_base, year_min, year_max, year_count;
+    uint16_t year_base;
 #endif
 
     /* 步骤1: 参数有效性检查 */
@@ -230,37 +235,20 @@ void LUNAR_SolarToLunar(struct Lunar_Date* lunar, uint16_t solar_year, uint8_t s
     solar_data = ((uint32_t)solar_year << 9) | ((uint32_t)solar_month << 5) | solar_date;
     if (!calendar_lite_lunar_data(solar_year, solar_data, &solar11, &lunar_days)) goto invalid;
 #else
-    /* 步骤2: 计算年份范围 */
-    if (!calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, 0U, &table_value)) goto invalid;
-    year_base = (uint16_t)table_value;
-    year_min = calendar_resources_year_min();
-    year_max = calendar_resources_year_max();
-    year_count = (uint16_t)(year_max - year_base + 1U);
-
-    /* 步骤3: 年份范围限制处理 */
-    calc_year = solar_year;
-    if (calc_year < year_min || calc_year > year_max) {
-        /* 只保留 2025~2027 的精确数据，其余年份按 2025 年的农历数据显示 */
-        calc_year = year_min;
-    }
-
-    /* 步骤4: 计算数据表索引 */
-    year_index = (uint16_t)(calc_year - year_base + 1);
-    if (year_index < 1U || year_index > year_count) {
-        year_index = 1U;
-    }
+    /* CAL1 validation checks both base-year words and the two table lengths.
+     * Entry 1 is the preceding year. Entry 2 starts the supported range. */
+    year_base = calendar_resources_year_min() - 1U;
+    calc_year = calendar_year(solar_year, year_base);
+    year_index = calc_year - year_base + 1U;
 
     /* 步骤5: 判断公历日期是否在当年春节之前 */
     /* 将公历日期编码为单一数值便于比较 */
     solar_data = ((uint32_t)calc_year << 9) | ((uint32_t)solar_month << 5) | ((uint32_t)solar_date);
-    if (!calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, year_index, &table_value)) goto invalid;
-    if (table_value > solar_data && year_index > 1) {
-        /* 如果公历日期在该年春节之前，则属于上一个农历年 */
-        year_index -= 1;
-    }
-
-    /* 步骤6: 获取春节日期并解码 */
     if (!calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, year_index, &solar11)) goto invalid;
+    if (solar11 > solar_data) {
+        --year_index;
+        if (!calendar_resource_u32(CAL_RES_SOLAR_NEW_YEAR, year_index, &solar11)) goto invalid;
+    }
     if (!calendar_resource_u32(CAL_RES_LUNAR_MONTH_DAYS, year_index, &lunar_days)) goto invalid;
     lunarY = (uint16_t)(year_base + year_index - 1);
 #endif
@@ -496,14 +484,7 @@ uint8_t GetJieQi(uint16_t myear, uint8_t mmonth, uint8_t mday, uint8_t* JQdate) 
 #if !EPD_IS_LITE
     /* 计算年份有效范围 */
     uint16_t year_base = (uint16_t)(calendar_resources_year_min() - 1U);
-    uint16_t year_min = calendar_resources_year_min();
-    uint16_t year_max = calendar_resources_year_max();
-
-    /* 年份范围限制 */
-    uint16_t calc_year = myear;
-    if (calc_year < year_min || calc_year > year_max) {
-        calc_year = year_min;
-    }
+    uint16_t calc_year = calendar_year(myear, year_base);
 #endif
 
     /* 计算节气序号 */
@@ -563,66 +544,28 @@ uint8_t GetJieQiStr(uint16_t myear, uint8_t mmonth, uint8_t mday, uint8_t* day) 
     if (GetJieQi(myear, mmonth, mday, &JQdate) == 0) return 0xFF;
 
     /* 计算节气序号 */
-    JQ = (mmonth - 1) * 2;  /* 获得节气顺序标号(0～23) */
-    if (mday >= 15) JQ++;   /* 判断是否是下半月 */
-
-    /* 情况1: 今天正好是节气日 */
-    if (mday == JQdate)
-    {
-        *day = 0;
-        return JQ;
-    }
-
-    /* 情况2: 今天不是节气日 */
-    /* 需要计算距离下一个节气的天数 */
-
-    if (mday < JQdate)  /* 如果今天日期小于本半月的节气日期 */
-    {
-        /* 下一个节气就在本半月内 */
-        mday = JQdate - mday;    /* 计算天数差 */
-    }
-    else  /* 如果今天日期大于本半月的节气日期（已过该节气） */
-    {
-        JQ++;    /* 指向下一个节气 */
-
-        if (mday < 15) {
-            /* 当前在上半月，下一个节气在下半月 */
-            GetJieQi(myear, mmonth, 15, &JQdate);    /* 获取下半月节气日期 */
-            mday = JQdate - mday;                    /* 计算天数差 */
-        }
-        else  /* 当前在下半月，下一个节气在下个月 - 需要翻月 */
-        {
-            uint8_t MaxDay;
-
-            MaxDay = MonthDayMax[mmonth - 1];    /* 获取当月最大天数 */
-
-            /* 处理闰年2月 */
-            if (mmonth == 2)
-            {
-                /* 闰年判断: 能被4整除且(不能被100整除或能被400整除) */
-                if ((myear % 4 == 0) && ((myear % 100 != 0) || (myear % 400 == 0))) MaxDay++;
-            }
-
-            /* 处理月份进位 */
+    JQ = (mmonth - 1U) * 2U + (mday >= 15);
+    if (mday == JQdate) return JQ;
+    /* Days until the term, carrying the length of the current month only
+     * when moving to the first term of the next month. */
+    int remaining = -mday;
+    if (mday > JQdate) {
+        ++JQ;
+        uint8_t next = 15;
+        if (mday >= 15) {
+            remaining += get_last_day(myear, mmonth - 1U);
+            next = 1;
             if (++mmonth == 13) {
-                mmonth = 1;    /* 12月之后是1月 */
+                mmonth = 1;
 #if EPD_IS_LITE
                 ++myear;
 #endif
             }
-
-            /* 获取下个月上半月的节气日期 */
-#if EPD_IS_LITE
-            if (!GetJieQi(myear, mmonth, 1, &JQdate)) return 0xFF;
-#else
-            GetJieQi(myear, mmonth, 1, &JQdate);
-#endif
-
-            /* 计算天数差: 本月剩余天数 + 下月节气日期 */
-            mday = MaxDay - mday + JQdate;
         }
+        uint8_t found = GetJieQi(myear, mmonth, next, &JQdate);
+        if (EPD_IS_LITE && !found && next == 1) return 0xff;
     }
-    *day = mday;    /* 输出距离天数 */
+    *day = remaining + JQdate;
     return JQ;      /* 返回节气索引 */
 }
 
@@ -717,6 +660,27 @@ void transformTime(uint32_t unix_time, struct devtm* result) {
     result->tm_min = seconds / 60U;
     result->tm_sec = seconds % 60U;
     result->tm_wday = (days + 4U) % 7U; /* 1970-01-01 was Thursday. */
+}
+
+uint8_t calendar_month_start(const tm_t *tm)
+{
+    /* Subtract day - 1 from the known weekday, adding five weeks to keep
+     * the dividend positive even on the 31st. Requires a dated frame. */
+    return (tm->tm_wday + 36U - tm->tm_mday) % 7U;
+}
+
+uint8_t calendar_iso_week(const tm_t *tm)
+{
+    int year = tm->tm_year + YEAR0;
+    /* ISO weeks belong to the year containing their Thursday. */
+    int thursday = tm->tm_mday + 3 - (tm->tm_wday + 6) % 7;
+    for (unsigned i = 0; i < tm->tm_mon; ++i)
+        thursday += get_last_day(year, i);
+    if (thursday < 1)
+        thursday += 365 + is_leap(year - 1);
+    else if (thursday > 365 + is_leap(year))
+        return 1;
+    return (thursday - 1) / 7 + 1;
 }
 
 /**

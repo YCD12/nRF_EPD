@@ -135,7 +135,10 @@ static void test_external_font_reloads_invalid_header_for_same_source(void) {
     memset(&ctx, 0, sizeof(ctx));
 
     u8g2_SetExternalFont(&ctx, &source);
+    /* A later byte can refill the cache, but cannot repair the missing first byte. */
+    assert(!ctx.font_info_valid && ctx.font_read_error && ctx.font_frame_io_error);
     u8g2_SetExternalFont(&ctx, &source);
+    assert(ctx.font_info_valid && !ctx.font_read_error && ctx.font_frame_io_error);
     assert(u8g2_IsGlyph(&ctx, 'A') == 1U);
     assert(mock.calls == 3U); /* failed initial header + successful reload */
 }

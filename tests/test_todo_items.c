@@ -473,6 +473,11 @@ static void test_custom_font_configuration(void)
         put32(payload + 12U, 0x12345678UL);
         memcpy(payload + payload_length, family, strlen(family)); payload_length += strlen(family);
         assert(todo_items_init() && todo_items_font_slot() == 3U);
+        /* The same otherwise valid custom font record is illegal in V1. */
+        payload[4] = TODO_ITEMS_VERSION;
+        assert_invalid();
+        payload[4] = TODO_ITEMS_CUSTOM_VERSION;
+        assert(todo_items_init());
         assert(todo_items_font_size() == size && todo_items_font_key() == 0x12345678UL);
         assert(!todo_items_extended_font() && todo_items_font_style() == 0U);
         assert(todo_items_lead_minutes() == 0U && todo_items_retain_minutes() == 0U);
@@ -484,6 +489,8 @@ static void test_custom_font_configuration(void)
     }
     make_payload(0U, 5U); payload[9] = 9U;
     assert(todo_items_init() && todo_items_font_slot() == 0U && todo_items_font_key() == 0U);
+    payload[4] = TODO_ITEMS_CUSTOM_VERSION;
+    assert_invalid(); /* V2 requires a custom font even with an empty list. */
 }
 
 static void make_typography_payload(uint8_t size, uint8_t style, const char *family)

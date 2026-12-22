@@ -140,28 +140,29 @@ bool calendar_resources_init(void)
         resource_store_open(RS_PART_CALENDAR_RESOURCES, &length) != RS_OK ||
         length < CAL_HEADER_SIZE + CAL_SECTIONS * CAL_ENTRY_SIZE ||
         resource_store_read(RS_PART_CALENDAR_RESOURCES, 0, header, sizeof(header)) != RS_OK ||
-        resource_get_u32(header) != CAL_MAGIC || resource_decode_u16(header + 4) != CAL_VERSION ||
-        resource_decode_u16(header + 6) != CAL_SECTIONS) return false;
+        resource_get_u32(header) != CAL_MAGIC || resource_decode_u32(header + 4) != (CAL_VERSION | (CAL_SECTIONS << 16))) return false;
     m_year_min = resource_decode_u16(header + 8);
     m_year_max = resource_decode_u16(header + 10);
-    m_holiday_year = resource_decode_u16(header + 12);
+    /* The high half is reserved and must be zero. */
+    uint32_t holiday = resource_decode_u32(header + 12);
     /* CAL1 encodes solar years in 12 bits and includes the preceding lunar year. */
     if (m_year_min < 1584U || m_year_max < m_year_min || m_year_max > 4095U ||
-        m_holiday_year < 1583U || m_holiday_year > 4095U ||
-        header[14] || header[15]) return false;
+        holiday < 1583U || holiday > 4095U) return false;
+    m_holiday_year = holiday;
     uint32_t end = CAL_HEADER_SIZE + CAL_SECTIONS * CAL_ENTRY_SIZE;
     for (unsigned i = 0; i < CAL_SECTIONS; ++i) {
         uint8_t raw[CAL_ENTRY_SIZE];
         if (resource_store_read(RS_PART_CALENDAR_RESOURCES,
                                 CAL_HEADER_SIZE + i * CAL_ENTRY_SIZE,
                                 raw, sizeof(raw)) != RS_OK ||
-            resource_decode_u16(raw) != i + 1U || resource_decode_u16(raw + 6) != 0U) return false;
+            resource_decode_u32(raw) != ((i + 1U) | ((uint32_t)sizes[i] << 16)) ||
+            resource_decode_u16(raw + 6) != 0U) return false;
         section_t *s = &m_sections[i];
-        s->item_size = resource_decode_u16(raw + 2);
+        s->item_size = sizes[i];
         s->count = resource_decode_u16(raw + 4);
         s->offset = resource_get_u32(raw + 8);
         uint32_t bytes = resource_get_u32(raw + 12);
-        if (s->item_size != sizes[i] || (counts[i] && s->count != counts[i]) ||
+        if ((counts[i] && s->count != counts[i]) ||
             bytes != (uint32_t)s->item_size * s->count ||
             s->offset < end || s->offset > length || bytes > length - s->offset) return false;
         end = s->offset + bytes;
@@ -215,14 +216,8 @@ bool calendar_resource_text(calendar_resource_section_t section, uint16_t index,
     if (!calendar_resources_init() || section < 1 || section >= CAL_RES_SECTION_COUNT ||
         !text || !capacity) return false;
     const section_t *s = &m_sections[section - 1U];
-    if (index >= s->count || s->item_size > capacity ||
-#if EPD_IS_LITE
-        !calendar_resource_read(section,index,text,s->item_size)) return false;
-#else
-        resource_store_read(RS_PART_CALENDAR_RESOURCES,
-                            s->offset + (uint32_t)index * s->item_size,
-                            text, s->item_size) != RS_OK) return false;
-#endif
+    if (s->item_size > capacity || !calendar_resource_read(section, index, text, s->item_size))
+        return false;
     text[capacity - 1U] = '\0';
     return resource_text_terminated(text, s->item_size);
 }

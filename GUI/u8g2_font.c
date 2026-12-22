@@ -45,10 +45,12 @@
 /* Internal Flash reads cannot have a transient SPI ownership/I/O failure. */
 #define U8G2_FONT_READ_RETRIES (U8G2_INTERNAL_FONTS_ONLY ? 1U : 3U)
 
-typedef char font_info_wire_layout[(offsetof(u8g2_font_info_t, descent_para) == 16U) ? 1 : -1];
+typedef char font_info_wire_layout[(offsetof(u8g2_font_info_t, max_char_width) == 9U &&
+                                    offsetof(u8g2_font_info_t, descent_para) == 16U &&
+                                    offsetof(u8g2_font_placeholder_t, advance) == 8U) ? 1 : -1];
 
 static void u8g2_font_cache_reset(u8g2_font_t* u8g2) {
-    uint8_t i;
+    unsigned i;
 
 #if !U8G2_INTERNAL_FONTS_ONLY
     u8g2->font_cache_valid = 0;
@@ -70,13 +72,16 @@ static void u8g2_font_cache_reset(u8g2_font_t* u8g2) {
  * Only offsets survive a switch; the byte cache always belongs to the active
  * source. Revision/length/reader changes evict the previous source's offsets. */
 #if !U8G2_INTERNAL_FONTS_ONLY
+static int same_font_source(const u8g2_font_source_t *a, const u8g2_font_source_t *b) {
+    return a->read == b->read && a->context == b->context && a->data == b->data &&
+           a->length == b->length && a->revision == b->revision;
+}
+
 static void u8g2_select_glyph_source(u8g2_font_t *u8g2, const u8g2_font_source_t *source)
 {
-    for (uint8_t i = 0; i < U8G2_GLYPH_SOURCE_CACHE_SIZE; ++i) {
+    for (unsigned i = 0; i < U8G2_GLYPH_SOURCE_CACHE_SIZE; ++i) {
         const u8g2_font_source_t *cached = &u8g2->glyph_sources[i];
-        if (cached->read == source->read && cached->context == source->context &&
-            cached->data == source->data && cached->length == source->length &&
-            cached->revision == source->revision) {
+        if (same_font_source(cached, source)) {
             u8g2->glyph_source = i;
             return;
         }
@@ -85,7 +90,7 @@ static void u8g2_select_glyph_source(u8g2_font_t *u8g2, const u8g2_font_source_t
     u8g2->glyph_source_next = (slot + 1U) % U8G2_GLYPH_SOURCE_CACHE_SIZE;
     u8g2->glyph_source = slot;
     u8g2->glyph_sources[slot] = *source;
-    for (uint8_t i = 0; i < U8G2_GLYPH_CACHE_SIZE; ++i)
+    for (unsigned i = 0; i < U8G2_GLYPH_CACHE_SIZE; ++i)
         if (u8g2->glyph_cache_source[i] == slot) u8g2->glyph_cache_valid[i] = 0;
 }
 
@@ -93,39 +98,38 @@ static void u8g2_select_glyph_source(u8g2_font_t *u8g2, const u8g2_font_source_t
 
 static void u8g2_apply_placeholder_metrics(u8g2_font_t* u8g2,
                                             const u8g2_font_placeholder_t* placeholder) {
-    u8g2->font_info.max_char_width = (uint8_t)placeholder->max_char_width;
-    u8g2->font_info.max_char_height = (uint8_t)placeholder->max_char_height;
-    u8g2->font_info.x_offset = placeholder->x_offset;
-    u8g2->font_info.y_offset = placeholder->y_offset;
-    u8g2->font_info.ascent_A = placeholder->ascent;
-    u8g2->font_info.descent_g = placeholder->descent;
-    u8g2->font_info.ascent_para = placeholder->ascent_para;
-    u8g2->font_info.descent_para = placeholder->descent_para;
+    /* Both structures use the eight consecutive signed metrics of the font header. */
+    memcpy((uint8_t *)&u8g2->font_info + offsetof(u8g2_font_info_t, max_char_width),
+           placeholder, offsetof(u8g2_font_placeholder_t, advance));
+}
+
+static void placeholder_line(u8g2_font_t *font, int x, int y, int len, uint8_t dir)
+{
+    font->draw_hv_line(font, x, y, len, dir, font->font_decode.fg_color);
 }
 
 static void u8g2_draw_placeholder(u8g2_font_t* u8g2, int16_t x, int16_t y) {
-    int16_t left = x + u8g2->placeholder.x_offset;
-    int16_t top = y - u8g2->placeholder.ascent;
-    int16_t width = u8g2->placeholder.max_char_width;
-    int16_t height = u8g2->placeholder.max_char_height;
+    int left = x + u8g2->placeholder.x_offset;
+    int top = y - u8g2->placeholder.ascent;
+    int width = u8g2->placeholder.max_char_width;
+    int height = u8g2->placeholder.max_char_height;
 
     if (width <= 0 || height <= 0 || u8g2->draw_hv_line == NULL) {
         return;
     }
-    u8g2->draw_hv_line(u8g2, left, top, width, 0U, u8g2->font_decode.fg_color);
+    placeholder_line(u8g2, left, top, width, 0U);
     if (height > 1) {
-        u8g2->draw_hv_line(u8g2, left, top + height - 1, width, 0U, u8g2->font_decode.fg_color);
-        u8g2->draw_hv_line(u8g2, left, top, height, 1U, u8g2->font_decode.fg_color);
-        u8g2->draw_hv_line(u8g2, left + width - 1, top, height, 1U, u8g2->font_decode.fg_color);
+        placeholder_line(u8g2, left, top + height - 1, width, 0U);
+        placeholder_line(u8g2, left, top, height, 1U);
+        placeholder_line(u8g2, left + width - 1, top, height, 1U);
         /* A diagonal cross makes the missing-glyph state visible without
          * introducing a second font resource. */
         {
-            int16_t i;
-            int16_t diagonal = (width < height) ? width : height;
+            int i;
+            int diagonal = (width < height) ? width : height;
             for (i = 1; i < diagonal - 1; i++) {
-                u8g2->draw_hv_line(u8g2, left + i, top + i, 1, 0U, u8g2->font_decode.fg_color);
-                u8g2->draw_hv_line(u8g2, left + width - 1 - i, top + i, 1, 0U,
-                                   u8g2->font_decode.fg_color);
+                placeholder_line(u8g2, left + i, top + i, 1, 0U);
+                placeholder_line(u8g2, left + width - 1 - i, top + i, 1, 0U);
             }
         }
     }
@@ -190,25 +194,6 @@ static uint8_t u8g2_font_read_byte(u8g2_font_t* u8g2, uint32_t offset) {
 #endif
 }
 
-static uint8_t u8g2_font_read_header_byte(u8g2_font_t* u8g2,
-                                          uint32_t offset,
-                                          uint8_t* read_error) {
-    uint8_t value = u8g2_font_read_byte(u8g2, offset);
-
-    if (u8g2->font_read_error) {
-        *read_error = 1U;
-    }
-    return value;
-}
-
-static uint16_t u8g2_font_read_header_word(u8g2_font_t* u8g2,
-                                           uint32_t offset,
-                                           uint8_t* read_error) {
-    uint16_t value = (uint16_t)u8g2_font_read_header_byte(u8g2, offset, read_error) << 8;
-    value |= u8g2_font_read_header_byte(u8g2, offset + 1U, read_error);
-    return value;
-}
-
 // 从字体数据中读取双字节（大端序）
 static uint16_t u8g2_font_get_word(u8g2_font_t* u8g2, uint32_t offset) U8X8_NOINLINE;
 static uint16_t u8g2_font_get_word(u8g2_font_t* u8g2, uint32_t offset) {
@@ -224,7 +209,6 @@ static uint16_t u8g2_font_get_word(u8g2_font_t* u8g2, uint32_t offset) {
 // 读取字体信息结构（从字体数据的头部读取元数据）
 static void u8g2_read_font_info(u8g2_font_t* u8g2) {
     u8g2_font_info_t* font_info = &u8g2->font_info;
-    uint8_t read_error = 0U;
 
     u8g2->font_info_valid = 0U;
     u8g2->font_read_error = 0U;
@@ -232,19 +216,19 @@ static void u8g2_read_font_info(u8g2_font_t* u8g2) {
     /* The initial 17 fields are all bytes in wire order; the aligned
      * uint16_t offsets below must still be decoded explicitly as big endian. */
     uint8_t* fields = (uint8_t*)font_info;
-    for (uint8_t i = 0U; i < 17U; i++) {
-        fields[i] = u8g2_font_read_header_byte(u8g2, i, &read_error);
+    for (unsigned i = 0U; i < 17U; i++) {
+        fields[i] = u8g2_font_read_byte(u8g2, i);
     }
 
     /* offset 17 */
-    font_info->start_pos_upper_A = u8g2_font_read_header_word(u8g2, 17, &read_error);
-    font_info->start_pos_lower_a = u8g2_font_read_header_word(u8g2, 19, &read_error);
+    font_info->start_pos_upper_A = u8g2_font_get_word(u8g2, 17);
+    font_info->start_pos_lower_a = u8g2_font_get_word(u8g2, 19);
 
     /* offset 21 */
-    font_info->start_pos_unicode = u8g2_font_read_header_word(u8g2, 21, &read_error);
+    font_info->start_pos_unicode = u8g2_font_get_word(u8g2, 21);
 
-    u8g2->font_read_error = read_error;
-    u8g2->font_info_valid = (read_error == 0U) ? 1U : 0U;
+    /* A successful byte read never clears an earlier failure in this header. */
+    u8g2->font_info_valid = u8g2->font_read_error == 0U;
 }
 
 // 获取字体边界框宽度
@@ -693,8 +677,8 @@ static uint32_t u8g2_font_get_glyph_data(u8g2_font_t* u8g2, uint16_t encoding) {
  * unchanged for valid-but-incomplete font files. */
 static uint32_t u8g2_font_find_glyph(u8g2_font_t* u8g2, uint16_t encoding) {
     uint32_t glyph_offset = U8G2_FONT_INVALID_OFFSET;
-    uint8_t attempt;
-    uint8_t i;
+    unsigned attempt;
+    unsigned i;
 
     u8g2->font_read_error = 0U;
 
@@ -901,11 +885,7 @@ void u8g2_SetExternalFont(u8g2_font_t* u8g2, const u8g2_font_source_t* source) {
      * block cache in that case; callers that changed the resource in-place
      * can explicitly use u8g2_InvalidateFontCache(). */
     if (u8g2->font == NULL &&
-        u8g2->font_source.data == source->data &&
-        u8g2->font_source.length == source->length &&
-        u8g2->font_source.read == source->read &&
-        u8g2->font_source.context == source->context &&
-        u8g2->font_source.revision == source->revision &&
+        same_font_source(&u8g2->font_source, source) &&
         u8g2->font_info_valid) {
         return;
     }

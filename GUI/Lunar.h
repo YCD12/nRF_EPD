@@ -115,6 +115,10 @@ uint8_t GetJieQi(uint16_t myear, uint8_t mmonth, uint8_t mday, uint8_t* JQdate);
  */
 void transformTime(uint32_t unix_time, struct devtm* result);
 
+/* Calendar labels for a dated result of transformTime (tm_year since 1900). */
+uint8_t calendar_month_start(const tm_t *tm); /* Sunday = 0 */
+uint8_t calendar_iso_week(const tm_t *tm);    /* 1..53 */
+
 /**
  * @brief 时间结构体转 Unix 时间戳
  * @param result 时间结构体

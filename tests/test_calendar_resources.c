@@ -8,6 +8,8 @@
 static uint8_t payload[1600];
 static uint32_t payload_length;
 static bool mount_ok = true;
+static unsigned reads;
+static unsigned fail_on_read;
 static void put16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
 static void put32(uint8_t *p, uint32_t v) { for (unsigned i=0;i<4;i++) p[i]=v>>(8*i); }
 
@@ -16,6 +18,7 @@ rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 { if (id != 5 || !length) return RS_NOT_FOUND; *length = payload_length; return RS_OK; }
 rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t length)
 {
+    if (++reads == fail_on_read) return RS_IO;
     if (id != 5 || !data || offset > payload_length || length > payload_length - offset)
         return RS_INVALID;
     memcpy(data, payload + offset, length);
@@ -63,14 +66,52 @@ static void make_package(void)
     memcpy(payload + special_offset + CAL_SPECIAL_QINGMING * 10, "清明节", 10);
 }
 
+static void test_directory_checks(void)
+{
+    /* Each field still has to match, including both halves of paired loads. */
+    static const unsigned offsets[] = {4, 6, 14, 15, 16, 18, 22, 23};
+    for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
+        make_package();
+        payload[offsets[i]] ^= 1U;
+        calendar_resources_host_reset();
+        assert(!calendar_resources_init());
+    }
+    for (unsigned section = CAL_RES_LUNAR_MONTH_DAYS; section <= CAL_RES_SOLAR_NEW_YEAR; ++section) {
+        make_package();
+        uint32_t start = resource_get_u32(payload + 16 * section + 8);
+        put32(payload + start, 2023);
+        calendar_resources_host_reset();
+        assert(!calendar_resources_init());
+    }
+}
+
+static void test_lunar_row_reads(void)
+{
+    struct Lunar_Date lunar;
+    reads = 0;
+    LUNAR_SolarToLunar(&lunar, 2026, 2, 17);
+    assert(lunar.Year == 2026 && lunar.Month == 1 && lunar.Date == 1 && reads == 2);
+    reads = 0;
+    LUNAR_SolarToLunar(&lunar, 2026, 2, 16);
+    assert(lunar.Year == 2025 && lunar.Month == 12 && reads == 3);
+    for (fail_on_read = 1; fail_on_read <= 3; ++fail_on_read) {
+        reads = 0;
+        LUNAR_SolarToLunar(&lunar, 2026, 2, 16);
+        assert(!lunar.Year && !lunar.Month && !lunar.Date);
+    }
+    fail_on_read = 0;
+}
+
 int main(void)
 {
+    test_directory_checks();
     make_package();
     calendar_resources_host_reset();
     assert(calendar_resources_init());
     assert(calendar_resources_year_min() == 2025);
     assert(calendar_resources_year_max() == 2027);
     assert(calendar_resources_holiday_year() == 2026);
+    test_lunar_row_reads();
     char text[10];
     assert(calendar_resource_text(CAL_RES_MONTH_NAMES, 3, text, sizeof(text)));
     assert(!strcmp(text, "三月"));

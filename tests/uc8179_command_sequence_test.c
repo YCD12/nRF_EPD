@@ -243,14 +243,14 @@ static void test_partial_command_contract(void)
     assert(count_command(UC81xx_POF) == 1U);
 }
 
-static void test_full_refresh_restores_full_mode(void)
+static void test_full_refresh_restores_full_mode(bool bwr)
 {
-    static const uint8_t expected_psr[] = {0x0F};
+    const uint8_t expected_psr[] = {bwr ? 0x0F : 0x1F};
     static const uint8_t expected_vdcs[] = {0x00};
-    static const uint8_t expected_cdi[] = {0x13, 0x07};
+    const uint8_t expected_cdi[] = {bwr ? 0x13 : 0x93, 0x07};
     epd_model_t model = {
         .id = EPD_UC8179_750_BWR,
-        .color = EPD_COLOR_BWR,
+        .color = bwr ? EPD_COLOR_BWR : EPD_COLOR_BW,
         .drv = NULL,
         .width = 800U,
         .height = 480U,
@@ -429,7 +429,8 @@ int main(void)
     assert(!epd_panel_busy_error(model));
     clear_events();
     test_partial_command_contract();
-    test_full_refresh_restores_full_mode();
+    test_full_refresh_restores_full_mode(true);
+    test_full_refresh_restores_full_mode(false);
     test_sleep_after_refresh_emits_single_power_off();
     test_power_on_failure_is_latched_and_powered_off();
     test_partial_model_vtable();

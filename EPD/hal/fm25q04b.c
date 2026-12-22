@@ -45,7 +45,7 @@ static const nrfx_spim_t m_fm25q04b_spi = NRFX_SPIM_INSTANCE(FM25Q04B_SPI_INSTAN
 static bool m_fm25q04b_initialized;
 static bool m_fm25q04b_sleeping;
 
-static ret_code_t fm25q04b_read_status(uint8_t* status);
+static ret_code_t fm25q04b_read_status(uint8_t cmd, uint8_t* status);
 static ret_code_t fm25q04b_wait_ready(uint32_t timeout_ms);
 static ret_code_t fm25q04b_release_powerdown(void);
 
@@ -103,7 +103,7 @@ static ret_code_t fm25q04b_write_enable(void) {
         return ret;
     }
 
-    ret = fm25q04b_read_status(&status);
+    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status);
     if (ret != NRF_SUCCESS) {
         return ret;
     }
@@ -116,51 +116,37 @@ static void fm25q04b_write_disable(void) {
     (void)fm25q04b_transfer(&cmd, sizeof(cmd), NULL, 0);
 }
 
-static ret_code_t fm25q04b_read_status2(uint8_t* status) {
-    uint8_t tx_data[2] = {FM25Q04B_CMD_READ_STATUS_2, 0xFF};
-    uint8_t rx_data[2] = {0};
-    ret_code_t ret;
-
-    if (status == NULL) {
-        return NRF_ERROR_NULL;
-    }
-
-    ret = fm25q04b_transfer(tx_data, sizeof(tx_data), rx_data, sizeof(rx_data));
+/* Keep WEL verification, failure cleanup and the operation-specific timeout
+ * identical across status writes, page programs and sector erases. */
+static ret_code_t fm25q04b_modify(const uint8_t* tx_data, size_t length, uint32_t timeout_ms) {
+    ret_code_t ret = fm25q04b_write_enable();
     if (ret != NRF_SUCCESS) {
         return ret;
     }
 
-    *status = rx_data[1];
-    return NRF_SUCCESS;
-}
-
-static ret_code_t fm25q04b_write_status(uint8_t cmd, uint8_t status) {
-    uint8_t tx_data[2] = {cmd, status};
-    ret_code_t ret;
-
-    ret = fm25q04b_write_enable();
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-
-    ret = fm25q04b_transfer(tx_data, sizeof(tx_data), NULL, 0);
+    ret = fm25q04b_transfer(tx_data, length, NULL, 0);
     if (ret != NRF_SUCCESS) {
         fm25q04b_write_disable();
         return ret;
     }
 
-    return fm25q04b_wait_ready(FM25Q04B_PROGRAM_TIMEOUT_MS);
+    return fm25q04b_wait_ready(timeout_ms);
+}
+
+static ret_code_t fm25q04b_write_status(uint8_t cmd, uint8_t status) {
+    uint8_t tx_data[2] = {cmd, status};
+    return fm25q04b_modify(tx_data, sizeof(tx_data), FM25Q04B_PROGRAM_TIMEOUT_MS);
 }
 
 static ret_code_t fm25q04b_clear_block_protection(void) {
     uint8_t status1 = 0;
     uint8_t status2 = 0;
-    ret_code_t ret = fm25q04b_read_status(&status1);
+    ret_code_t ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status1);
 
     if (ret != NRF_SUCCESS) {
         return ret;
     }
-    ret = fm25q04b_read_status2(&status2);
+    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_2, &status2);
     if (ret != NRF_SUCCESS) {
         return ret;
     }
@@ -180,11 +166,11 @@ static ret_code_t fm25q04b_clear_block_protection(void) {
         return ret;
     }
 
-    ret = fm25q04b_read_status(&status1);
+    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status1);
     if (ret != NRF_SUCCESS) {
         return ret;
     }
-    ret = fm25q04b_read_status2(&status2);
+    ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_2, &status2);
     if (ret != NRF_SUCCESS) {
         return ret;
     }
@@ -196,7 +182,6 @@ static ret_code_t fm25q04b_clear_block_protection(void) {
 
 static ret_code_t fm25q04b_page_program(uint32_t address, const uint8_t* data, size_t length) {
     uint8_t tx_data[4 + FM25Q04B_PAGE_SIZE];
-    ret_code_t ret;
 
     if (length == 0) {
         return NRF_SUCCESS;
@@ -211,18 +196,7 @@ static ret_code_t fm25q04b_page_program(uint32_t address, const uint8_t* data, s
     fm25q04b_encode_address(&tx_data[1], address);
     memcpy(&tx_data[4], data, length);
 
-    ret = fm25q04b_write_enable();
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-
-    ret = fm25q04b_transfer(tx_data, 4 + length, NULL, 0);
-    if (ret != NRF_SUCCESS) {
-        fm25q04b_write_disable();
-        return ret;
-    }
-
-    return fm25q04b_wait_ready(FM25Q04B_PROGRAM_TIMEOUT_MS);
+    return fm25q04b_modify(tx_data, 4 + length, FM25Q04B_PROGRAM_TIMEOUT_MS);
 }
 
 ret_code_t fm25q04b_init(void) {
@@ -377,8 +351,8 @@ ret_code_t fm25q04b_read_jedec_id(fm25q04b_jedec_id_t* id) {
     return NRF_SUCCESS;
 }
 
-static ret_code_t fm25q04b_read_status(uint8_t* status) {
-    uint8_t tx_data[2] = {FM25Q04B_CMD_READ_STATUS_1, 0xFF};
+static ret_code_t fm25q04b_read_status(uint8_t cmd, uint8_t* status) {
+    uint8_t tx_data[2] = {cmd, 0xFF};
     uint8_t rx_data[2] = {0};
     ret_code_t ret;
 
@@ -402,7 +376,7 @@ static ret_code_t fm25q04b_wait_ready(uint32_t timeout_ms) {
     uint32_t delay_us = 50U, feed_us = 0U;
 
     while (remaining_us > 0) {
-        ret = fm25q04b_read_status(&status);
+        ret = fm25q04b_read_status(FM25Q04B_CMD_READ_STATUS_1, &status);
         if (ret != NRF_SUCCESS) {
             return ret;
         }
@@ -527,7 +501,6 @@ ret_code_t fm25q04b_write(uint32_t address, const void* data, size_t length) {
 
 ret_code_t fm25q04b_erase_sector(uint32_t address) {
     uint8_t tx_data[4];
-    ret_code_t ret;
 
     address &= ~(FM25Q04B_SECTOR_SIZE - 1UL);
     if (!fm25q04b_range_is_valid(address, FM25Q04B_SECTOR_SIZE)) {
@@ -537,18 +510,7 @@ ret_code_t fm25q04b_erase_sector(uint32_t address) {
     tx_data[0] = FM25Q04B_CMD_SECTOR_ERASE_4K;
     fm25q04b_encode_address(&tx_data[1], address);
 
-    ret = fm25q04b_write_enable();
-    if (ret != NRF_SUCCESS) {
-        return ret;
-    }
-
-    ret = fm25q04b_transfer(tx_data, sizeof(tx_data), NULL, 0);
-    if (ret != NRF_SUCCESS) {
-        fm25q04b_write_disable();
-        return ret;
-    }
-
-    return fm25q04b_wait_ready(FM25Q04B_ERASE_TIMEOUT_MS);
+    return fm25q04b_modify(tx_data, sizeof(tx_data), FM25Q04B_ERASE_TIMEOUT_MS);
 }
 
 ret_code_t fm25q04b_erase_range(uint32_t address, size_t length) {
