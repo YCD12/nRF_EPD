@@ -1520,7 +1520,10 @@
     } finally {
       setBusy(false);
       if (!pendingManualSession && verificationDevice) document.getElementById('dfuVerifyButton').focus?.();
-      if (started) window.SiteStats?.transfer(transferConfirmed ? session.originalName : null, transferConfirmed);
+      if (started) {
+        const verifiedName = transferConfirmed && session.matchedApplication ? session.originalName : null;
+        window.SiteStats?.transfer(verifiedName, transferConfirmed);
+      }
     }
   }
 

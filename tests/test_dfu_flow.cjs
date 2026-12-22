@@ -240,6 +240,9 @@ test('recovery rejects an application with the DFU service but without bootloade
 
 test('compatible switching only sends ENTER and offers the recovery chooser', async () => {
   const f = await fixture({ confirm: true });
+  const outcomes = [];
+  f.app.name = 'NRF_EPD_1234';
+  f.window.SiteStats = { identity() {}, transfer(name, success) { outcomes.push([name, success]); } };
   f.boot.name = 'DfuTarg';
   f.picks.push(f.app, f.boot);
   await f.click('dfuCompatSwitchButton');
@@ -251,6 +254,7 @@ test('compatible switching only sends ENTER and offers the recovery chooser', as
   assert.deepEqual(f.transfers, ['init', 'firmware']);
   assert.equal(f.window.getDfuPageState().canVerify, false);
   assert.match(f.status(), /连接实际升级的设备/);
+  assert.deepEqual(outcomes, [[null, true]], 'generic bootloader success has no verified application identity');
 });
 
 test('a confirmed temporary name cannot be replaced by a generic DfuTarg', async () => {
