@@ -14,8 +14,7 @@
  * deployment mismatch cannot disable offline support for the whole app.
  *
  * The resource/todo/calendar workspaces lazy-load their scripts on first use;
- * they are intentionally NOT precached. The network-first fetch strategy caches
- * them at runtime, so they are available offline after one online visit.
+ * full offline downloads additionally include those scripts and font files.
  *
  * Updates intentionally wait: install no longer calls skipWaiting(), so a new
  * worker stays in `registration.waiting` until the page shows an update banner
@@ -23,11 +22,11 @@
  */
 'use strict';
 
-const ASSET_VERSION = '20261222g';
+const ASSET_VERSION = '20261222h';
 const asset = path => path + '?v=' + ASSET_VERSION;
 
 const CACHE_PREFIX = 'epd-console-';
-const CACHE_VERSION = '20261222-7';
+const CACHE_VERSION = '20261222-8';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 // Mandatory shell: if any of these is missing the install must fail so the
@@ -76,6 +75,91 @@ const OPTIONAL_PRECACHE = [
 
 const PRECACHE = CORE_PRECACHE.concat(OPTIONAL_PRECACHE);
 
+// Fixed same-origin list. The page can request a check or repair, never
+// specify arbitrary URLs. Keep lazy scripts aligned with lazyScriptManifest.
+const OFFLINE_FILES = PRECACHE.concat([
+  'resource_archive', 'ui_tools/ui_preview', 'ui_tools/resource_defaults',
+  'ui_tools/default_fonts', 'ui_tools/font_store_tool', 'ui_tools/resource_pack',
+  'font_builder', 'lite_todo_font', 'ui_tools/font_sources', 'ui_tools/resource_project',
+  'ui_tools/resource_draft', 'font_sync', 'china_holiday_sync', 'resource_installer', 'resource_editor',
+].map(name => asset('./js/' + name + '.js')), [
+  './resources/fonts/u8g2_font_wqy9_t_lunar.bin',
+  './resources/fonts/u8g2_font_wqy12_t_lunar.bin',
+  './resources/fonts/u8g2_font_helvB18_tn.bin',
+  './resources/default-project.json',
+  './legacy/index.html', './legacy/dfu.html', './legacy/favicon.png',
+  './legacy/css/main.css?v=20260310b', './legacy/js/dithering.js?v=20260310c',
+  './legacy/js/paint.js?v=20260310c', './legacy/js/crop.js?v=20260310c',
+  './legacy/js/ble_transfer.js?v=20261026a', './legacy/js/main.js?v=20261026b',
+]);
+const FULL_MARKER = './.offline-enabled';
+
+// The matching test verifies these lengths against the shipped font files.
+const FONT_BYTES = {
+  'u8g2_font_wqy9_t_lunar.bin': 4315,
+  'u8g2_font_wqy12_t_lunar.bin': 4830,
+  'u8g2_font_helvB18_tn.bin': 389,
+};
+
+function validAssetType(path, response) {
+  const type = response.headers.get('content-type') || '';
+  if (path.endsWith('.js')) return /javascript|ecmascript/i.test(type);
+  if (path.endsWith('.css')) return /text\/css/i.test(type);
+  return !/text\/html/i.test(type);
+}
+
+async function validSize(url, response) {
+  if (!response?.ok || response.redirected) return 0;
+  const body = await response.arrayBuffer();
+  if (!body.byteLength) return 0;
+  const path = url.split('?')[0];
+  if (path.endsWith('.html')) {
+    const text = new TextDecoder().decode(body);
+    if (!text.includes('</html>')) return 0;
+    if (!path.includes('/legacy/')) {
+      if (!text.includes('css/main.css?v=' + ASSET_VERSION + '"')) return 0;
+      if (path === './index.html' && !text.includes('id="deviceConnection"')) return 0;
+      if (path === './dfu.html' && !text.includes('id="dfuStatus"')) return 0;
+      if (path === './404.html' && !text.includes('EPD CONTROL / 404')) return 0;
+    }
+  } else {
+    if (!validAssetType(path, response) || /^\s*</.test(new TextDecoder().decode(body.slice(0, 64)))) return 0;
+    if (path.endsWith('.bin') && body.byteLength !== FONT_BYTES[path.split('/').pop()]) return 0;
+    if (path.endsWith('.json') || path.endsWith('.webmanifest')) {
+      try { JSON.parse(new TextDecoder().decode(body)); } catch (_) { return 0; }
+    }
+  }
+  return body.byteLength;
+}
+
+async function checkOffline(cache, repair, report = () => {}) {
+  const missing = [];
+  let bytes = 0, checked = 0;
+  async function inspect(url) {
+    try {
+      let size = await validSize(url, await cache.match(url));
+      if (!size && repair) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+          const response = await fetch(url, { cache: 'reload', signal: controller.signal });
+          if (await validSize(url, response.clone())) {
+            await cache.put(url, response);
+            size = await validSize(url, await cache.match(url));
+          }
+        } finally { clearTimeout(timer); }
+      }
+      if (size) bytes += size;
+      else missing.push(url);
+    } catch (_) { missing.push(url); }
+    report({ checked: ++checked, total: OFFLINE_FILES.length });
+  }
+  for (let i = 0; i < OFFLINE_FILES.length; i += 5)
+    await Promise.all(OFFLINE_FILES.slice(i, i + 5).map(inspect));
+  if (repair && !missing.length) await cache.put(FULL_MARKER, new Response('1'));
+  return { version: ASSET_VERSION, bytes, total: OFFLINE_FILES.length, missing, saved: !!await cache.match(FULL_MARKER) };
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
@@ -88,6 +172,16 @@ self.addEventListener('install', event => {
       if (result.status === 'rejected')
         console.warn('[sw] precache failed', OPTIONAL_PRECACHE[index], result.reason);
     });
+    // Carry forward an explicit offline download when installing an update.
+    // Never replace a working offline package with an incomplete update.
+    const previous = (await caches.keys()).filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME);
+    for (const key of previous) {
+      if (await (await caches.open(key)).match(FULL_MARKER)) {
+        const result = await checkOffline(cache, true);
+        if (result.missing.length) throw new Error('离线包更新不完整，保留原版本');
+        break;
+      }
+    }
     // Do NOT call skipWaiting() here: the page owns the update prompt. A new
     // worker stays in `registration.waiting` and is activated after the page
     // posts {type:'SKIP_WAITING'} (handled below).
@@ -106,13 +200,35 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data?.type !== 'OFFLINE_PACKAGE' || !event.ports[0]) return;
+  const reply = data => event.ports[0].postMessage(data);
+  event.waitUntil((async () => {
+    if (event.data.version !== ASSET_VERSION) return reply({ error: '页面与离线版本不同，请先更新并刷新页面。' });
+    try {
+      const result = await checkOffline(await caches.open(CACHE_NAME), event.data.repair === true, reply);
+      reply(result);
+    } catch (_) { reply({ error: '无法读写缓存，请检查浏览器存储权限和可用空间。' }); }
+  })());
 });
 
 // Cache writes are attached to event.waitUntil so the browser keeps the worker
 // alive until the write finishes, while the network response is returned
 // immediately (the write is not awaited on the response path).
 function cachePut(event, cache, request, response) {
-  event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+  const copy = response.clone();
+  event.waitUntil((async () => {
+    // A new page may arrive before its worker activates. Keep the installed
+    // offline entry points paired with their cached scripts during that gap.
+    const url = new URL(request.url);
+    const scope = new URL(self.registration.scope).pathname;
+    const path = url.pathname.slice(scope.length);
+    if (request.mode === 'navigate' && url.pathname.startsWith(scope) &&
+        ['', 'index.html', 'dfu.html'].includes(path)) {
+      if (!await validSize('./' + (path || 'index.html'), copy.clone())) return;
+    } else if (url.pathname.startsWith(scope) && OFFLINE_FILES.includes('./' + path + url.search) &&
+        !await validSize('./' + path, copy.clone())) return;
+    await cache.put(request, copy);
+  })().catch(() => {}));
 }
 
 async function matchCached(cache, path) {
@@ -168,6 +284,17 @@ async function networkFirst(event, request) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request);
+    const url = new URL(request.url);
+    const scope = new URL(self.registration.scope).pathname;
+    const entry = './' + url.pathname.slice(scope.length) + url.search;
+    // Some hosts serve a 200 HTML fallback instead of the missing script.
+    // Only substitute the exact version from this worker's own package.
+    if (request.mode !== 'navigate' && url.pathname.startsWith(scope) && OFFLINE_FILES.includes(entry) &&
+        (!response.ok || response.redirected || !validAssetType(url.pathname, response))) {
+      const saved = await cache.match(request);
+      if (saved && await validSize(entry, saved.clone())) return saved;
+      return response;
+    }
     if (response && response.ok) cachePut(event, cache, request, response);
     return response;
   } catch (error) {

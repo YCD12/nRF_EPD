@@ -1407,6 +1407,11 @@ html.guiding { scroll-behavior: auto; scroll-padding-bottom: var(--guide-height)
 .nav-short { display: none; }
 .connect-actions { order: -1; width: 100%; }
 .local-devices { margin: 12px 0; }
+#offlineNetwork { margin-left: 8px; font-weight: 400; }
+#offlinePanel .flex-group { margin: 10px 0; }
+#offlineStatus { font-size: 13px; color: var(--accent-text); overflow-wrap: anywhere; }
+#offlineProgress { width: 100%; accent-color: var(--primary-color); }
+#offlineFiles { font-size: 12px; overflow-wrap: anywhere; padding-left: 20px; max-height: 160px; overflow: auto; }
 .device-fields {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

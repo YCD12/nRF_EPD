@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261222g">
+	<link rel="stylesheet" href="css/main.css?v=20261222h">
 </head>
 
 <body class="workspace-shell">
@@ -203,6 +203,21 @@
 					<button id="reviewHolidays" type="button" class="secondary" hidden>查看休班安排</button>
 				</div>
 			</div>
+			<details id="offlinePanel" class="help-details">
+				<summary>离线使用 <span id="offlineNetwork" class="field-hint"></span></summary>
+				<p class="field-hint">联网时保存网页工具和基础字模。断网后用同一浏览器打开此页，即可编辑图片、管理待办和日历、生成资源或通过蓝牙连接设备。</p>
+				<div class="flex-group">
+					<button id="offlineDownload" type="button" class="primary" disabled>下载离线包</button>
+					<button id="offlineCheck" type="button" class="secondary" disabled>检查完整性</button>
+				</div>
+				<progress id="offlineProgress" aria-label="离线资源检查进度" hidden></progress>
+				<p id="offlineStatus" role="status">正在检查浏览器支持…</p>
+				<details id="offlineMissing" hidden>
+					<summary>查看缺失文件</summary>
+					<ul id="offlineFiles"></ul>
+				</details>
+				<p class="field-hint">离线升级需提前保存对应的 OTA ZIP 文件。下载新固件和在线更新节假日仍需联网。浏览器清理站点数据后需重新下载。</p>
+			</details>
 			<details class="help-details connection-log"><summary>连接日志与诊断</summary><div class="log-toolbar"><span class="dfu-hint">保留最近 200 条记录</span><div class="flex-group"><button id="exportDiagnostics" type="button" class="secondary">导出诊断</button><button id="exportLogButton" type="button" class="secondary">导出日志</button><button type="button" class="secondary" onclick="clearLog()">清空</button></div></div><div class="log-container" id="log" aria-label="蓝牙连接日志"></div></details>
 		</section>
 		<section id="deviceControls" class="section" aria-labelledby="controlsHeading">
@@ -912,26 +927,26 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261222g"></script>
-	<script defer src="js/china_holidays.js?v=20261222g"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261222g"></script>
-	<script defer src="js/calendar_sync.js?v=20261222g"></script>
-	<script defer id="ditherScript" src="js/dithering.js?v=20261222g"></script>
-	<script defer src="js/paint.js?v=20261222g"></script>
-	<script defer src="js/paint_schedule.js?v=20261222g"></script>
-	<script defer src="js/crop.js?v=20261222g"></script>
-	<script defer src="js/rle.js?v=20261222g"></script>
-	<script defer src="js/ble_transfer.js?v=20261222g"></script>
-	<script defer src="js/calendar_annotations.js?v=20261222g"></script>
-	<script defer src="js/resource_store.js?v=20261222g"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261222g"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261222g"></script>
-	<script defer src="js/resource_builder.js?v=20261222g"></script>
-	<script defer src="js/todo_sync.js?v=20261222g"></script>
-	<script defer src="js/todo_calendar.js?v=20261222g"></script>
-	<script defer src="js/console_ui.js?v=20261222g"></script>
-	<script defer src="js/first_use.js?v=20261222g"></script>
-	<script defer src="js/site_statistics.js?v=20261222g"></script>
+	<script defer src="js/main.js?v=20261222h"></script>
+	<script defer src="js/china_holidays.js?v=20261222h"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261222h"></script>
+	<script defer src="js/calendar_sync.js?v=20261222h"></script>
+	<script defer id="ditherScript" src="js/dithering.js?v=20261222h"></script>
+	<script defer src="js/paint.js?v=20261222h"></script>
+	<script defer src="js/paint_schedule.js?v=20261222h"></script>
+	<script defer src="js/crop.js?v=20261222h"></script>
+	<script defer src="js/rle.js?v=20261222h"></script>
+	<script defer src="js/ble_transfer.js?v=20261222h"></script>
+	<script defer src="js/calendar_annotations.js?v=20261222h"></script>
+	<script defer src="js/resource_store.js?v=20261222h"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261222h"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261222h"></script>
+	<script defer src="js/resource_builder.js?v=20261222h"></script>
+	<script defer src="js/todo_sync.js?v=20261222h"></script>
+	<script defer src="js/todo_calendar.js?v=20261222h"></script>
+	<script defer src="js/console_ui.js?v=20261222h"></script>
+	<script defer src="js/first_use.js?v=20261222h"></script>
+	<script defer src="js/site_statistics.js?v=20261222h"></script>
 </body>
 
 </html>

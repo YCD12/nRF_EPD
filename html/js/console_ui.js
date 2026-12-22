@@ -304,6 +304,7 @@
   let lazyManifest = null;
   let lazyBundlePromise = null;
   let lazyBundleReady = false;
+  const loadedScripts = new Set();
 
   function readLazyManifest() {
     if (lazyManifest) return lazyManifest;
@@ -324,13 +325,16 @@
   }
 
   function loadScriptAsync(path) {
+    // A failed fetch midway through the list must not reinitialize earlier
+    // tools when the user repairs the offline package and reopens the panel.
+    if (loadedScripts.has(path)) return Promise.resolve();
     const doc = getDocument();
     return new Promise((resolve, reject) => {
       const script = doc.createElement('script');
       const version = currentAssetVersion();
       script.src = version ? path + '?v=' + version : path;
       script.async = false; // keep the manifest order for classic scripts
-      script.onload = () => resolve();
+      script.onload = () => { loadedScripts.add(path); resolve(); };
       script.onerror = () => reject(new Error('无法加载 ' + path));
       (doc.head || doc.body).appendChild(script);
     });
@@ -398,7 +402,7 @@
       })
       .catch(error => {
         setWorkspaceBusy(workspacePanelFor(id), false);
-        notify('工作区工具加载失败，请检查网络后重试：' + error.message, true);
+        notify('工作区工具加载失败，请联网重试或在「设备连接 → 离线使用」补齐资源。' + error.message, true);
       });
   }
 
@@ -1069,6 +1073,86 @@
     notify('图片调整已恢复默认值。');
   }
 
+  function initOfflinePackage() {
+    const panel = byId('offlinePanel'), download = byId('offlineDownload'), check = byId('offlineCheck');
+    if (!panel?.addEventListener || !download || !check || !currentAssetVersion()) return;
+    const progress = byId('offlineProgress'), missing = byId('offlineMissing'), files = byId('offlineFiles');
+    const status = text => setText('offlineStatus', text);
+    const sw = global.navigator?.serviceWorker;
+    if (!sw || !global.MessageChannel || global.location?.protocol === 'file:') {
+      status('离线包需要支持 Service Worker 的浏览器，请通过 HTTPS 或本机地址访问。');
+      return;
+    }
+    let running = false, complete = false;
+    const network = () => {
+      const offline = global.navigator.onLine === false;
+      setText('offlineNetwork', offline ? '当前离线' : '当前在线');
+      check.disabled = running || !sw.controller;
+      download.disabled = check.disabled || offline || complete;
+    };
+    function run(repair) {
+      if (running || !sw.controller) return;
+      running = true;
+      network();
+      missing.hidden = true;
+      progress.hidden = true;
+      status(repair ? '正在检查并补齐离线资源…' : '正在检查本地缓存…');
+      const channel = new global.MessageChannel();
+      let timer;
+      const finish = message => {
+        global.clearTimeout(timer);
+        channel.port1.close();
+        running = false;
+        progress.hidden = true;
+        status(message);
+        network();
+      };
+      const resetTimer = () => {
+        global.clearTimeout(timer);
+        timer = global.setTimeout(() => finish('离线服务未响应，请更新页面后重试。'), 22000);
+      };
+      channel.port1.onmessage = ({ data }) => {
+        if (data.error) return finish(data.error);
+        if (data.checked) {
+          progress.max = data.total;
+          progress.value = data.checked;
+          progress.hidden = false;
+          resetTimer();
+          return;
+        }
+        const count = data.missing.length;
+        const ready = count ? '缺少 ' + count + ' 项，联网后可补齐' : '离线资源已齐备';
+        files.replaceChildren();
+        for (const path of data.missing) {
+          const li = getDocument().createElement('li');
+          li.textContent = path.split('?')[0].slice(2);
+          files.appendChild(li);
+        }
+        missing.hidden = !count;
+        complete = !count && data.saved;
+        download.textContent = complete ? '离线包已保存' : count ? '下载并补齐离线包' : '保存离线包';
+        finish(ready + ' · ' + (data.total - count) + '/' + data.total +
+          ' · 文件共 ' + (data.bytes / 1048576).toFixed(2) + ' MiB · 版本 ' + data.version);
+      };
+      resetTimer();
+      try {
+        sw.controller.postMessage({ type: 'OFFLINE_PACKAGE', version: currentAssetVersion(), repair }, [channel.port2]);
+      } catch (_) { finish('暂时无法访问离线服务，请刷新页面后重试。'); }
+    }
+    const refresh = () => {
+      network();
+      if (!sw.controller) status('离线服务尚未就绪，请联网后刷新页面。');
+      else if (panel.open) run(false);
+    };
+    panel.addEventListener('toggle', refresh);
+    download.addEventListener('click', () => run(true));
+    check.addEventListener('click', () => run(false));
+    sw.addEventListener('controllerchange', refresh);
+    global.addEventListener('online', network);
+    global.addEventListener('offline', network);
+    refresh();
+  }
+
   let serviceWorkerInitialized = false;
 
   // Register the offline shell ourselves (the page no longer carries an inline
@@ -1130,6 +1214,7 @@
         global.addEventListener('online', checkForUpdate);
         global.setInterval(checkForUpdate, 60 * 60 * 1000);
       }).catch(error => {
+        if (!nav.serviceWorker.controller) setText('offlineStatus', '离线服务注册失败，请检查网络和浏览器权限后刷新。');
         if (global.console && console.warn) console.warn('[sw] registration failed', error);
       });
     };
@@ -1147,6 +1232,7 @@
     initCanvasView();
     initBackToTop();
     initServiceWorker();
+    initOfflinePackage();
     getDocument()?.addEventListener?.('visibilitychange', () => {
       updateScreenLock();
       scheduleIdleNotice();

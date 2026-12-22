@@ -54,7 +54,7 @@ function loadServiceWorker() {
     clearTimeout,
   };
   vm.createContext(ctx);
-  const probe = `${SW}\n;globalThis.__swProbe = { CACHE_PREFIX, CACHE_VERSION, CACHE_NAME, ASSET_VERSION, CORE_PRECACHE, OPTIONAL_PRECACHE, PRECACHE };`;
+  const probe = `${SW}\n;globalThis.__swProbe = { CACHE_PREFIX, CACHE_VERSION, CACHE_NAME, ASSET_VERSION, CORE_PRECACHE, OPTIONAL_PRECACHE, PRECACHE, OFFLINE_FILES, FONT_BYTES };`;
   vm.runInContext(probe, ctx, { filename: 'sw.js' });
   return ctx.__swProbe;
 }
@@ -139,6 +139,23 @@ test('precache is the offline shell plus eager scripts, never the lazy bundle', 
     }
   }
   assert.ok(sw.PRECACHE.includes('./404.html'), 'offline 404 page must be precached');
+});
+
+test('optional offline package covers all eager, lazy, legacy and font files exactly once', () => {
+  const sw = loadServiceWorker();
+  const files = new Set(sw.OFFLINE_FILES);
+  assert.equal(files.size, sw.OFFLINE_FILES.length);
+  for (const url of sw.PRECACHE) assert(files.has(url), url);
+  for (const url of lazyManifest().scripts) assert(files.has('./' + url + '?v=' + sw.ASSET_VERSION), url);
+  for (const url of pageAssets(read('html/legacy/index.html'))) assert(files.has('./legacy/' + url), url);
+  for (const file of fs.readdirSync(path.join(ROOT, 'html/resources/fonts'))) {
+    assert(files.has('./resources/fonts/' + file), file);
+    assert.equal(sw.FONT_BYTES[file], fs.statSync(path.join(ROOT, 'html/resources/fonts', file)).size, file);
+  }
+  for (const url of files) {
+    assert(url.startsWith('./') && !url.includes('..'), url);
+    assert(fs.statSync(path.join(ROOT, 'html', assetPath(url))).size > 0, url);
+  }
 });
 
 test('install no longer auto-skipWaiting so the page can offer an update prompt', () => {
