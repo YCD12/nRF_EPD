@@ -13,6 +13,14 @@
 
 #include <stdint.h>
 
+/* Keep hot fields near the base of each object instead of a distant LTO
+ * section anchor. The nRF52 linker collects .bss.* into zero-initialized RAM. */
+#if defined(__arm__) && defined(__GNUC__) && !defined(__ARMCC_VERSION)
+#define EPD_BSS_SECTION(name) __attribute__((section(".bss." #name)))
+#else
+#define EPD_BSS_SECTION(name)
+#endif
+
 #if defined(EPD_PROFILE_FULL) && defined(EPD_PROFILE_LITE)
 #error "EPD_PROFILE_FULL and EPD_PROFILE_LITE are mutually exclusive"
 #endif
@@ -38,7 +46,6 @@
 #define EPD_FEATURE_LITE_PERSONAL 0
 #endif
 #define EPD_FEATURE_LITE_TODO EPD_IS_LITE
-#define EPD_FEATURE_LITE_TODO_16PX EPD_FEATURE_LITE_PERSONAL
 #define EPD_FEATURE_LITE_ANNOTATIONS EPD_IS_LITE
 
 #if EPD_IS_LITE

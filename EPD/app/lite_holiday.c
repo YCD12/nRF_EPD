@@ -126,9 +126,6 @@ uint8_t lite_holiday_command(const uint8_t *q,uint16_t n,uint32_t now,uint8_t *r
             put16(r+17,(uint16_t)rev);
             r[19] = (stage != NULL) | EPD_HOLIDAY_STATUS_CALENDAR_SYNC | EPD_HOLIDAY_STATUS_IDLE_TIMEOUT;
             if (EPD_FEATURE_LITE_TODO) r[19] |= EPD_HOLIDAY_STATUS_TIMED_TODO | EPD_HOLIDAY_STATUS_TODO_COUNTS;
-            if (EPD_FEATURE_LITE_TODO_16PX)
-                r[19] |= EPD_HOLIDAY_STATUS_TODO_16PX | EPD_HOLIDAY_STATUS_TODO_CALENDAR_FONT |
-                         EPD_HOLIDAY_STATUS_TODO_FONT_UPLOAD;
             return 20;
         }
         uint16_t offset=u16(q+5);

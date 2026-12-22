@@ -46,7 +46,7 @@ void ble_epd_evt_handler(ble_evt_t const* p_ble_evt, void* p_context);
  * @hideinitializer
  */
 #define BLE_EPD_DEF(_name)  \
-    static ble_epd_t _name; \
+    static ble_epd_t _name EPD_BSS_SECTION(epd_state); \
     NRF_SDH_BLE_OBSERVER(_name##_obs, BLE_EPD_BLE_OBSERVER_PRIO, ble_epd_evt_handler, &_name)
 
 #define APP_VERSION 0x21  // 调试阶段使用统一版本号，功能由设备能力报告

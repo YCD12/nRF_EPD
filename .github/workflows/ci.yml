@@ -37,6 +37,29 @@ jobs:
         run: bash build_lite_420.sh nrf52811_xxaa
       - name: Compile 4.2 inch Lite monochrome
         run: bash build_lite_420_bw.sh nrf52811_xxaa
+      - name: Compare application Flash with the fixed 12px Lite baseline
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+
+          # Application BIN bytes with ARM GCC 9.3.1. A positive delta means growth.
+          baseline = [
+              ("7.5 Full", "_build", 52996),
+              ("7.5 Lite", "_build_lite", 51688),
+              ("4.2 Lite BWR", "_build_lite_420", 47888),
+              ("4.2 Lite BW", "_build_lite_420_bw", 47872),
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
+              print("### Application Flash (bytes)", file=report)
+              print("| Profile | 12px baseline | Current | Change | Free |", file=report)
+              print("|---|---:|---:|---:|---:|", file=report)
+              for name, directory, reference in baseline:
+                  size = (Path(directory) / "nrf52811_xxaa.bin").stat().st_size
+                  free = 56 * 1024 - size
+                  print(f"| {name} | {reference} | {size} | {size-reference:+d} | {free} |", file=report)
+                  if free < 4096:
+                      print(f"::warning::{name} has only {free} bytes of application Flash left")
 
   pages:
     needs: checks

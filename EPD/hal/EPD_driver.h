@@ -34,7 +34,8 @@
 void pinMode(uint32_t pin, uint32_t mode);
 #define digitalWrite(pin, value) nrf_gpio_pin_write(pin, value)
 #define digitalRead(pin) nrf_gpio_pin_read(pin)
-#define delay(ms) nrf_delay_ms(ms)
+void EPD_DelayMs(uint32_t ms);
+#define delay(ms) EPD_DelayMs(ms)
 
 // GPIO
 void EPD_GPIO_Load(epd_config_t* cfg);  // 从配置加载引脚
@@ -52,6 +53,12 @@ void EPD_WriteData(uint8_t* value, uint8_t len); /* DC=1 */
 void EPD_ReadData(uint8_t* value, uint8_t len);
 void EPD_WriteByte(uint8_t value);    /* 单字节数据 */
 uint8_t EPD_ReadByte(void);           /* 单字节数据 */
+static inline void EPD_WriteRegister(uint8_t command, uint8_t value)
+{
+    EPD_WriteCmd(command);
+    EPD_WriteData(&value, 1U);
+}
+
 // 一次写入命令及若干数据字节
 #define EPD_Write(cmd, ...)                  \
     do {                                     \

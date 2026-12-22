@@ -188,7 +188,7 @@ test('updated 4.2 previews enlarged glyphs, wraps long rows and shows an ellipsi
   assert.ok(painted(48, 32) && painted(63, 47) && !painted(64, 47));
 });
 
-for (const compact of [true, false]) test(`${compact ? '4.2' : '7.5'} Lite previews unfinished and saved totals independently of visible rows`, async () => {
+for (const [compact, large] of [[true, false], [true, true], [false, false]]) test(`${compact ? '4.2' : '7.5'} Lite ${large ? 16 : 12}px previews unfinished and saved totals independently of visible rows`, async () => {
   const { api, context, element } = fixture({ dom: true });
   const canvas = element('todoCalendarResourceCanvas'), rectangles = [];
   canvas.getContext = () => ({ fillStyle: '', fillRect(...bounds) { rectangles.push([this.fillStyle, ...bounds]); } });
@@ -197,12 +197,13 @@ for (const compact of [true, false]) test(`${compact ? '4.2' : '7.5'} Lite previ
   context.litePersonalGlyphs = () => new Map();
   context.deviceUsesLitePersonal = bit => bit === 3;
   context.deviceSupportsLiteTimedTodo = () => true;
-  context.deviceIsLite420 = context.deviceUsesLiteTodo16px = () => compact;
+  context.deviceIsLite420 = () => compact;
+  context.deviceUsesLiteTodo16px = () => large;
   api.limit = 1;
   api.items = [item(1, { resident: true }), item(2, { start: start + 600 }),
     item(3, { start: start - 1200, end: start - 600 }), item(4, { resident: true, completed: true })];
   assert.equal(api.visibleItems(start).length, 1);
-  const headerPixels = () => rectangles.filter(([color, x, y, w, h]) => color === '#fff' && x >= (compact ? 60 : 49) && y + h < 26);
+  const headerPixels = () => rectangles.filter(([color, x, y, w, h]) => color === '#fff' && x >= (large ? 60 : 49) && y + h < 26);
   await api.renderResourcePreview(start);
   assert.equal(canvas.getAttribute('aria-label'), '按当前显示资源绘制的设备预览');
   assert.equal(headerPixels().length, 0);

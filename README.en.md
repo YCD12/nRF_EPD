@@ -10,7 +10,7 @@ Turn a compatible Hema or Alibaba nRF52811 shelf label into an e-paper photo fra
 | --- | --- | --- | --- |
 | 7.5″ UC8179, 800 × 480, black/white/red | `0x07` | Full | Images, calendar, clock with partial refresh, tasks and split views. Requires external flash for resources. |
 | 7.5″ UC8179, 800 × 480, black/white/red | `0x07` | Lite | Images, calendar and full-screen tasks with built-in layouts. |
-| 4.2″ SSD1619, 400 × 300, black/white/red | `0x02` | Lite | Same Lite modes, plus custom task glyph uploads. |
+| 4.2″ SSD1619, 400 × 300, black/white/red | `0x02` | Lite | Same Lite modes and fixed 12×12 task glyphs. Back up tasks with custom fonts before upgrading and save them again afterwards. |
 | 4.2″ SSD1619, 400 × 300, black/white | `0x04` | Lite | Same 4.2″ features in monochrome. |
 
 Full stores up to 32 tasks and Lite stores up to 8. Both support scheduled tasks, date annotations, Chinese lunar dates, holidays and adjusted workdays.

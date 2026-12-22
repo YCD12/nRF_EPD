@@ -163,12 +163,6 @@ static void UC8179_SetPartialRamArea(uint16_t x, uint16_t y, uint16_t w, uint16_
  * - 使用芯片OTP(一次性可编程存储器)中的默认LUT
  */
 
-static void UC8179_WriteRegister(uint8_t command, uint8_t value)
-{
-    EPD_WriteCmd(command);
-    EPD_WriteData(&value, 1U);
-}
-
 static void UC8179_ConfigurePanel(const epd_model_t *epd, uint8_t psr, uint8_t vcom, uint8_t cdi)
 {
     /* UC8179c C0.6 的 PWR 有 5 个参数。第 2 字节 bit4 固定为 1。 */
@@ -176,10 +170,10 @@ static void UC8179_ConfigurePanel(const epd_model_t *epd, uint8_t psr, uint8_t v
     EPD_Write(UC81xx_TRES,
               epd->width >> 8, epd->width & 0xFF,
               epd->height >> 8, epd->height & 0xFF);
-    UC8179_WriteRegister(UC81xx_DUSPI, 0x00);
-    UC8179_WriteRegister(UC81xx_TCON, 0x22);
-    UC8179_WriteRegister(UC81xx_PSR, psr);
-    UC8179_WriteRegister(UC81xx_VDCS, vcom);
+    EPD_WriteRegister(UC81xx_DUSPI, 0x00);
+    EPD_WriteRegister(UC81xx_TCON, 0x22);
+    EPD_WriteRegister(UC81xx_PSR, psr);
+    EPD_WriteRegister(UC81xx_VDCS, vcom);
     EPD_Write(UC81xx_CDI, cdi, UC8179_CDI_INTERVAL);
 }
 
@@ -437,7 +431,7 @@ void UC8179_Write_Ram(const epd_model_t * epd, uint8_t cfg, uint8_t* data, uint8
 void UC8179_Sleep(const epd_model_t * epd) {
     (void)epd;
     delay(100);  // 与 POF 后的放电间隔一致,等待电源完全关闭
-    UC8179_WriteRegister(UC81xx_DSLP, 0xA5);  // 进入深度睡眠,0xA5是确认码
+    EPD_WriteRegister(UC81xx_DSLP, 0xA5);  // 进入深度睡眠,0xA5是确认码
 }
 
 /*

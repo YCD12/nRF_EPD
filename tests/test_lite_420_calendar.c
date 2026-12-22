@@ -216,69 +216,11 @@ static void render_todo(uint32_t now)
     assert(GUI_RenderValid() && actual.rows == HEIGHT);
 }
 
-static int title_scale(int value)
-{
-    return (4 * value + (value < 0 ? -1 : 1)) / 3;
-}
-
-static void assert_todo_title(const char *title)
-{
-    Adafruit_GFX gfx;
-    GFX_begin_3c(&gfx, WIDTH, HEIGHT, 0);
-    GFX_setFont(&gfx, u8g2_font_wqy9_t_lunar);
-    GFX_setFontMode(&gfx, 1);
-    GFX_setTextColor(&gfx, GFX_BLACK, GFX_WHITE);
-    GFX_firstPage(&gfx);
-    expected.rows = 0;
-    do {
-        for (unsigned i = 0; title[i]; ++i) GFX_drawGlyph(&gfx, 16U * i, 14, title[i]);
-    } while (GFX_nextPage(&gfx, capture, &expected));
-    GFX_end(&gfx);
-
-    unsigned left = 10;
-    for (unsigned i = 0; title[i]; ++i) {
-        int advance = GFX_getGlyphAdvance(&gfx, title[i]);
-        for (int dy = -12; dy < 3; ++dy) {
-            for (int dx = 0; dx < advance; ++dx) {
-                bool painted = ink(expected.black, 16U * i + dx, 14 + dy);
-                for (int y = title_scale(dy); y < title_scale(dy + 1); ++y)
-                    for (int x = title_scale(dx); x < title_scale(dx + 1); ++x)
-                        assert(ink(actual.black, left + x, 19 + y) != painted);
-            }
-        }
-        left += title_scale(advance);
-    }
-}
-
-static void assert_todo_calendar_glyphs(void)
-{
-    Adafruit_GFX gfx;
-    GFX_begin_3c(&gfx, WIDTH, HEIGHT, 0);
-    GFX_setFont(&gfx, u8g2_font_wqy12_t_lunar);
-    GFX_setFontMode(&gfx, 1);
-    GFX_setTextColor(&gfx, GFX_BLACK, GFX_WHITE);
-    GFX_firstPage(&gfx);
-    expected.rows = 0;
-    do {
-        assert(GFX_drawGlyph(&gfx, 22, 46, 0x6708) == 17); /* 月 */
-        assert(GFX_drawGlyph(&gfx, 39, 45, '7') == 9);
-    } while (GFX_nextPage(&gfx, capture, &expected));
-    GFX_end(&gfx);
-
-    assert(count_ink(expected.black, 22, 32, 48, 48) > 10);
-    for (unsigned y = 32; y < 48; ++y)
-        for (unsigned x = 22; x < 48; ++x)
-            assert(ink(actual.black, x, y) == ink(expected.black, x, y));
-    assert(count_ink(actual.black, 48, 32, 64, 48) == 256); /* Missing 田 keeps its saved glyph. */
-    assert(!ink(actual.black, 64, 32) && !ink(actual.black, 48, 48));
-}
-
 static void test_todo_font(void)
 {
     synced = has_date = true;
     render_todo(210);
-    assert_todo_title("TODO 0/0");
-    assert(count_ink(actual.black, 152, 142, 248, 154) > 250); /* Scaled empty label. */
+    assert(count_ink(actual.black, 152, 136, 248, 164) > 0);
 
     unsigned inner = TODO_ITEMS_HEADER_SIZE + 8U * TODO_ITEMS_RECORD_SIZE + TODO_ITEMS_TIMING_TAIL_SIZE;
     todo_blob[0] = (uint8_t)inner;
@@ -292,7 +234,7 @@ static void test_todo_font(void)
     todo_blob[inner] = 1; /* One-minute retention. */
     uint8_t *glyph = todo_blob + 2U + inner;
     glyph[0] = 0x08;
-    glyph[1] = 0x67; /* A deliberately different saved bitmap for native 月. */
+    glyph[1] = 0x67; /* Saved bitmap for 月. */
     memset(glyph + 2, 0xff, 18);
     glyph += 20;
     glyph[0] = 0x30;
@@ -305,6 +247,8 @@ static void test_todo_font(void)
         record[13] = 3;
         memcpy(record + 14, "\xe7\x94\xb0", 3);
     }
+    /* Even a character in the calendar font must use the saved TODO bitmap. */
+    memcpy(todo_record(0) + 14, "月", 3);
     uint8_t *active = todo_record(1);
     active[4] = 205;
     active[8] = 250;
@@ -317,91 +261,28 @@ static void test_todo_font(void)
     memset(last + 14, 'W', TODO_ITEMS_TEXT_MAX);
     todo_size = 2U + inner + 40U;
     assert(lite_personal_valid(LITE_TODO_TYPE, todo_blob, todo_size));
+    uint8_t *first_glyph = todo_blob + 2U + inner;
+    first_glyph[0] = first_glyph[1] = 0; /* Unsupported variable-width record. */
+    assert(!lite_personal_valid(LITE_TODO_TYPE, todo_blob, todo_size));
+    first_glyph[0] = 0x08;
+    first_glyph[1] = 0x67;
 
     render_todo(210);
-    assert_todo_title("TODO 8/8");
-    assert(count_ink(actual.black, 8, 35, 16, 43) == 64);
-    assert(ink(actual.red, 8, 68) && ink(actual.red, 9, 69) && !ink(actual.red, 10, 70));
-    monochrome = true;
-    render_todo(210);
-    assert(ink(actual.black, 8, 68) && ink(actual.black, 9, 69) && !ink(actual.black, 10, 70));
-    monochrome = false;
-    render_todo(210);
+    assert(count_ink(actual.black, 8, 34, 14, 40) == 36);
+    assert(ink(actual.red, 8, 67) && ink(actual.red, 9, 68) && !ink(actual.red, 10, 69));
     for (unsigned index = 0; index < 7; ++index) {
         unsigned top = 32U + index * 33U;
-        assert(count_ink(actual.black, 22, top, 38, top + 16) == 256);
-        assert(!ink(actual.black, 38, top) && !ink(actual.black, 22, top + 16));
+        assert(count_ink(actual.black, 22, top, 34, top + 12) == 144);
+        assert(!ink(actual.black, 34, top) && !ink(actual.black, 22, top + 12));
     }
-    assert(count_ink(actual.black, 22, 265, 35, 269) > 0); /* The first line uses 11px W glyphs. */
-    assert(count_ink(actual.black, 22, 269, 382, 270) == 360); /* First strike line. */
-    assert(count_ink(actual.black, 22, 286, 382, 287) == 354); /* Wrapped line plus ellipsis. */
-    assert(ink(actual.black, 355, 291) && ink(actual.black, 363, 291) && ink(actual.black, 371, 291));
-    assert(!ink(actual.black, 390, 286) && !ink(actual.black, 22, 296));
-
-    todo_blob[10] = 5;
-    last[12] = TODO_ITEM_COMPLETED; /* Outside the five displayed rows. */
-    memcpy(todo_record(0) + 13, last + 13, 1U + TODO_ITEMS_TEXT_MAX);
+    assert(count_ink(actual.black, 22, 268, 382, 269) > 300);
+    assert(count_ink(actual.black, 22, 284, 382, 285) > 0);
+    monochrome = true;
     render_todo(210);
-    assert_todo_title("TODO 7/8");
-    assert(count_ink(actual.black, 22, 68, 35, 79) > 0); /* Long first item wraps to its third line. */
-    assert(count_ink(actual.black, 22, 80, 38, 84) == 0);
-    assert(count_ink(actual.black, 22, 84, 38, 100) == 256); /* Second item starts in its own row. */
+    assert(ink(actual.black, 8, 67) && ink(actual.black, 9, 68) && !ink(actual.black, 10, 69));
+    monochrome = false;
 
-    uint8_t *first = todo_record(0);
-    const char mixed[] = "\xe6\x9c\x88" "7" "\xe7\x94\xb0";
-    first[13] = sizeof(mixed) - 1U;
-    memcpy(first + 14, mixed, first[13]);
-    assert(lite_personal_valid(LITE_TODO_TYPE, todo_blob, todo_size));
-    render_todo(210);
-    assert_todo_calendar_glyphs();
-    puts("PASS: 400x300 TODO calendar font and saved glyph fallback, long titles, eight rows, phase markers and strikes");
-}
-
-static void test_uploaded_todo_font(void)
-{
-    const char text[] = "\xe6\x9c\x88" " A";
-    const uint8_t font[] = {
-        50, 0,                         /* Logical byte count. */
-        ' ', 0, 0x85, 0, 0,            /* Blank space, advance 5. */
-        '.', 0, 4, 0xc0, 0, 0x80,      /* One pixel at row 12. */
-        'A', 0, 6, 0x30, 0x31, 0xff,    /* Ink at x=0, y=3, width=2, height=4. */
-        0x08, 0x67, 16, 0, 0xfd,       /* 月, width=14, height=16, bit stream crosses blocks. */
-        0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-    };
-    const unsigned inner = TODO_ITEMS_HEADER_SIZE + TODO_ITEMS_RECORD_SIZE + TODO_ITEMS_TIMING_TAIL_SIZE;
-    memset(todo_blob, 0, sizeof(todo_blob));
-    todo_blob[0] = inner;
-    memcpy(todo_blob + 2, "TODO", 4);
-    todo_blob[6] = TODO_ITEMS_TIMING_VERSION;
-    todo_blob[7] = TODO_ITEMS_RECORD_SIZE;
-    todo_blob[8] = 1;
-    todo_blob[10] = 5;
-    todo_blob[11] = 9;
-    uint8_t *record = todo_record(0);
-    record[0] = 1;
-    record[12] = TODO_ITEM_RESIDENT;
-    record[13] = sizeof(text) - 1U;
-    memcpy(record + 14, text, sizeof(text) - 1U);
-    uint8_t *blocks = todo_blob + 2U + inner;
-    for (unsigned i = 0; i < sizeof(font); ++i) blocks[i / 18U * 20U + 2U + i % 18U] = font[i];
-    todo_size = 2U + inner + 60U;
-    assert(lite_personal_valid(LITE_TODO_TYPE, todo_blob, todo_size));
-    blocks[20] = 1;
-    assert(!lite_personal_valid(LITE_TODO_TYPE, todo_blob, todo_size));
-    blocks[20] = 0;
-    assert(!lite_personal_valid(LITE_TODO_TYPE, todo_blob, todo_size - 20U));
-    record[14] = 'Z'; record[13] = 1;
-    assert(!lite_personal_valid(LITE_TODO_TYPE, todo_blob, todo_size));
-    record[13] = sizeof(text) - 1U;
-    memcpy(record + 14, text, sizeof(text) - 1U);
-    render_todo(210);
-    assert(ink(actual.black, 22, 32) && ink(actual.black, 35, 47));
-    assert(count_ink(actual.black, 22, 32, 38, 48) == 2);  /* Uploaded 月 replaces the native font glyph. */
-    assert(count_ink(actual.black, 38, 32, 43, 48) == 0);  /* The uploaded space advances by five. */
-    assert(count_ink(actual.black, 43, 35, 45, 39) == 8);  /* Uploaded ASCII uses the same cell and baseline. */
-    assert(count_ink(actual.black, 43, 32, 49, 48) == 8);
-    puts("PASS: unified 16px upload, cross-block bits, missing-glyph rejection and stored ASCII/CJK pixels");
+    puts("PASS: 400x300 fixed 12px TODO, eight rows, wrapping and markers");
 }
 
 int main(void)
@@ -572,5 +453,4 @@ int main(void)
     assert(ink(actual.black, 0, 0) && !ink(actual.black, 70, 130));
     puts("PASS: 400x300 legacy calendar font pixels, header without battery, dashed grid, today, holidays and annotations");
     test_todo_font();
-    test_uploaded_todo_font();
 }

@@ -154,8 +154,7 @@ const uint8_t u8g2_font_wqy9_t_lunar[4315] U8G2_FONT_SECTION("u8g2_font_wqy9_t_l
 
 #endif
 
-/* Older 4.2-inch TODO records still use the full WQY12 glyph set. */
-#if !defined(EPD_PROFILE_LITE) || defined(EPD_PROFILE_SSD1619_420)
+#if !defined(EPD_PROFILE_LITE)
 /*
   Fontname: -wenquanyi-wenquanyi bitmap song-bold-r-normal--16-160-75-75-P-80-iso10646-1
   字体名称: 文泉驿点阵宋体-粗体-正常--16-160-75-75-P-80-iso10646-1

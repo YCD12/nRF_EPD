@@ -441,9 +441,8 @@ int main(void) {
     request(0,20);send(5);lite_holiday_transfer_process(now,20);
     assert(reply()==20 && response[3]==20 && response[4]==RS_OK);
     assert(response[19] & EPD_HOLIDAY_STATUS_IDLE_TIMEOUT);
-    assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_16PX) == EPD_FEATURE_LITE_TODO_16PX);
-    assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_CALENDAR_FONT) == EPD_FEATURE_LITE_TODO_16PX);
-    assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_FONT_UPLOAD) == EPD_FEATURE_LITE_TODO_16PX);
+    assert(!(response[19] & (EPD_HOLIDAY_STATUS_TODO_16PX | EPD_HOLIDAY_STATUS_TODO_CALENDAR_FONT |
+                             EPD_HOLIDAY_STATUS_TODO_FONT_UPLOAD)));
     assert(!!(response[19] & EPD_HOLIDAY_STATUS_TODO_COUNTS) == EPD_FEATURE_LITE_TODO);
 #if EPD_FEATURE_LITE_TODO
     assert(response[19] & EPD_HOLIDAY_STATUS_TIMED_TODO);

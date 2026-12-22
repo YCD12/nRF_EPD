@@ -20,6 +20,12 @@
 
 #define BUFFER_SIZE 128  // 缓冲区大小(用于填充显存)
 
+/* Share the SDK delay loop across reset, power sequencing and LED pulses. */
+void EPD_DelayMs(uint32_t ms)
+{
+    nrf_delay_ms(ms);
+}
+
 /* The first seven entries follow the signal order in epd_config_t. EN is
  * kept separate when releasing signals because it must hold panel power off. */
 enum {

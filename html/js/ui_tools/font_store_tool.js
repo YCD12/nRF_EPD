@@ -15,7 +15,17 @@
   const word = (bytes, at) => bytes[at] * 256 + bytes[at + 1];
   const signed = value => value > 127 ? value - 256 : value;
   const cached = new WeakMap();
-  let bundledCache = null;
+  const bundledCache = [];
+  function bundledFont(slot) {
+    const file = files[slot];
+    if (!bundledCache[slot]) {
+      if (typeof bundled?.[file] !== 'string') throw new Error('网页随附字模缺失，请更新完整网页目录');
+      const bytes = Uint8Array.from(root.atob(bundled[file]), char => char.charCodeAt(0));
+      checkSlot(slot, bytes);
+      bundledCache[slot] = bytes;
+    }
+    return bundledCache[slot].slice();
+  }
   function inspect(bytes, slot) {
     const glyphs = builder.validateFont(bytes, slot);
     const header = {
@@ -45,12 +55,7 @@
   async function loadDefault(fetcher = root.fetch) {
     // Classic scripts load from file://; fetch() cannot read the sibling BINs.
     if (root.location?.protocol === 'file:' || typeof fetcher !== 'function') {
-      if (!bundledCache) bundledCache = files.map((file, slot) => {
-        if (typeof bundled?.[file] !== 'string') throw new Error('网页随附字模缺失，请更新完整网页目录');
-        const bytes = Uint8Array.from(root.atob(bundled[file]), char => char.charCodeAt(0));
-        checkSlot(slot, bytes); return bytes;
-      });
-      return bundledCache.map(bytes => bytes.slice());
+      return files.map((_, slot) => bundledFont(slot));
     }
     if (!cached.has(fetcher)) {
       const loading = Promise.all(files.map(async (file, slot) => {
@@ -103,7 +108,7 @@
     }
     return result;
   }
-  const api = { inspect, checkSlot, pack, loadDefault, requests };
+  const api = { inspect, checkSlot, pack, loadDefault, bundledFont, requests };
   if (node) module.exports = api;
   else root.EPDFontStoreTool = api;
 })(globalThis);

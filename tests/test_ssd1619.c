@@ -7,6 +7,8 @@
 static uint8_t last_command, display_control;
 static uint32_t black_bytes, red_bytes;
 
+void EPD_DelayMs(uint32_t ms) { nrf_delay_ms(ms); }
+
 void EPD_WriteCmd(uint8_t cmd) { last_command = cmd; }
 void EPD_WriteData(uint8_t *data, uint8_t len)
 {

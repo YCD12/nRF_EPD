@@ -28,6 +28,11 @@ for name in ('750', '420'):
     assert current.items() < reference.items(), name
     for key in reference:
         font, code = key
-        if code <= 255 or font == 2 or (name == '420' and font == 1):
+        if code <= 255 or font == 2:
             assert current.get(key) == reference[key], (name, key)
-print('PASS: Lite glyph subsets match the reference, including ASCII and the 4.2-inch TODO fallback')
+# The small panel draws weekday and calendar captions in WQY9 even offline.
+for slot, text in enumerate(('日立春清明端午中秋国庆节班休', '年月')):
+    for char in text:
+        key = (slot, ord(char))
+        assert results['420'][key] == reference[key], (slot, char)
+print('PASS: Lite glyph subsets match the reference, including ASCII and the 4.2-inch calendar header')

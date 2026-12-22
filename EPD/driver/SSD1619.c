@@ -28,13 +28,13 @@ static bool wait_ready(uint16_t timeout)
 
 static void activate(uint8_t sequence)
 {
-    EPD_Write(SSD_UPDATE_CTRL, sequence);
+    EPD_WriteRegister(SSD_UPDATE_CTRL, sequence);
     EPD_WriteCmd(SSD_ACTIVATE);
 }
 
 static void set_cursor(uint16_t x, uint16_t y)
 {
-    EPD_Write(SSD_CURSOR_X, x / 8U);
+    EPD_WriteRegister(SSD_CURSOR_X, x / 8U);
     EPD_Write(SSD_CURSOR_Y, y & 0xffU, y >> 8);
 }
 
@@ -52,9 +52,9 @@ static void init(const epd_model_t *epd)
     if (!wait_ready(200U)) return;
     EPD_WriteCmd(SSD_RESET);
     if (!wait_ready(200U)) return;
-    EPD_Write(SSD_BORDER, 0x01);
-    EPD_Write(SSD_TEMP_SELECT, 0x80);
-    EPD_Write(SSD_ENTRY, 0x03);
+    EPD_WriteRegister(SSD_BORDER, 0x01);
+    EPD_WriteRegister(SSD_TEMP_SELECT, 0x80);
+    EPD_WriteRegister(SSD_ENTRY, 0x03);
     set_window(0, 0, epd->width, epd->height);
 }
 
@@ -123,7 +123,7 @@ static void write_ram(const epd_model_t *epd, uint8_t cfg, uint8_t *data, uint8_
 static void sleep(const epd_model_t *epd)
 {
     (void)epd;
-    EPD_Write(SSD_SLEEP, 0x01);
+    EPD_WriteRegister(SSD_SLEEP, 0x01);
     delay(100);
 }
 

@@ -70,6 +70,8 @@ void EPD_PanelBusyErrorSet(void) { hal_panel_busy_error = true; }
 void EPD_PanelBusyErrorClear(void) { hal_panel_busy_error = false; }
 bool EPD_PanelBusyError(void) { return hal_panel_busy_error; }
 
+void EPD_DelayMs(uint32_t ms) { nrf_delay_ms(ms); }
+
 void EPD_WriteCmd(uint8_t command)
 {
     assert(event_count < ARRAY_SIZE(events));

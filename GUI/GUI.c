@@ -40,7 +40,7 @@
  * Share its context too: the font caches must not consume both the full-frame
  * worker's stack frame and a nested clock-only refresh frame. GFX_begin resets
  * this context before every render, including external-font revision state. */
-static Adafruit_GFX m_gui_gfx;
+static Adafruit_GFX m_gui_gfx EPD_BSS_SECTION(gui);
 static bool s_render_valid;
 static uint16_t ui_color(uint8_t color);
 

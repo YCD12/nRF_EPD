@@ -602,19 +602,36 @@ function litePersonalCodepoints(texts) {
     .filter(code => code > 126))].sort((first, second) => first - second);
 }
 
-function litePersonalGlyphs(codes) {
+let liteWqy9;
+function litePersonalGlyphs(codes, useWqy9 = true) {
   const glyphs = new Map();
   if (!codes.length) return glyphs;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 12;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  if (!context) throw new Error('浏览器无法生成中文字模');
-  context.font = '12px sans-serif';
-  context.textBaseline = 'alphabetic';
+  if (useWqy9) liteWqy9 ??= window.EPDWebFonts.glyphs(window.EPDFontStoreTool.bundledFont(0), 0);
+  let context;
   for (const code of codes) {
     const char = String.fromCodePoint(code);
     if (code > 0xfffd || /[\p{C}]/u.test(char)) throw new Error('仅支持基本多文种平面内的可显示文字');
     const bitmap = new Uint8Array(18);
+    const shape = useWqy9 && liteWqy9.get(code);
+    if (shape) {
+      // Fixed Lite cells have a 10px ascent and 2px descent, like WQY9.
+      const top = 10 - shape.y - shape.height;
+      for (let y = 0; y < shape.height; ++y) for (let x = 0; x < shape.width; ++x) {
+        if (!shape.pixels[y * shape.width + x]) continue;
+        const pixel = (top + y) * 12 + shape.x + x;
+        bitmap[pixel >> 3] |= 128 >> (pixel & 7);
+      }
+      glyphs.set(code, bitmap);
+      continue;
+    }
+    if (!context) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 12;
+      context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('浏览器无法生成中文字模');
+      context.font = '12px sans-serif';
+      context.textBaseline = 'alphabetic';
+    }
     context.clearRect(0, 0, 12, 12);
     context.fillText(char, 0, 10, 12);
     const { data: pixels } = context.getImageData(0, 0, 12, 12);
@@ -649,7 +666,7 @@ function litePersonalPack(record, data, texts, capacity, uploadedGlyphs = null) 
   if (uploaded) bytes.set(uploaded, 2 + data.length);
   else {
     let offset = 2 + data.length;
-    for (const [code, bitmap] of litePersonalGlyphs(codes)) {
+    for (const [code, bitmap] of litePersonalGlyphs(codes, record === LITE_TODO_RECORD)) {
       view.setUint16(offset, code, true);
       bytes.set(bitmap, offset + 2);
       offset += 20;

@@ -420,6 +420,32 @@ test('Lite negotiates timed TODO without changing either panel identity', async 
   }
 });
 
+test('Lite TODO preview and wire share WQY9 pixels and only rasterize missing characters', () => {
+  const f = fixture();
+  const fonts = require('../html/js/ui_tools/font_store_tool.js');
+  const codec = require('../html/js/font_builder.js');
+  Object.assign(f.context.window, { EPDFontStoreTool: fonts, EPDWebFonts: codec });
+  const drawn = [];
+  f.context.document.createElement = () => ({getContext: () => ({
+    clearRect() {}, fillText(char) { drawn.push(char); },
+    getImageData() { return {data: Uint8Array.of(0, 0, 0, 255)}; },
+  })});
+  const code = '月'.codePointAt(0);
+  const shape = codec.glyph(fonts.bundledFont(0), code, 0);
+  const preview = f.run('litePersonalGlyphs([0x6708]).get(0x6708)');
+  for (let i = 0; i < 144; i++) {
+    const x = i % 12 - shape.x, y = Math.floor(i / 12) - 10 + shape.y + shape.height;
+    const ink = x >= 0 && x < shape.width && y >= 0 && y < shape.height && shape.pixels[y * shape.width + x];
+    assert.equal((preview[i >> 3] >> (7 - (i & 7))) & 1, Number(ink));
+  }
+  const wire = f.run('litePersonalPack(5, new Uint8Array(16), ["月月新A"], 58)');
+  assert.deepEqual(drawn, ['新']);
+  assert.equal(wire.length, 58);
+  const offset = code < '新'.codePointAt(0) ? 18 : 38;
+  assert.equal(new DataView(wire.buffer).getUint16(offset, true), code);
+  assert.deepEqual(wire.slice(offset + 2, offset + 20), preview);
+});
+
 test('an oversized Lite TODO payload is reported before a write begins', async () => {
   const f = fixture();
   f.identity([0x21, 1, 0x1b, 0x7f]);
