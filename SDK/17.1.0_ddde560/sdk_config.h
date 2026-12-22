@@ -2986,6 +2986,9 @@
 
 // <e> NRFX_SPIM_ENABLED - nrfx_spim - SPIM peripheral driver
 //==========================================================
+/* Application synchronous SPIM only. At 64 MHz even one cycle per
+ * poll covers the longest 260-byte transfer at 4 or 8 MHz. */
+#define EPD_SPIM_POLL_LIMIT 65536U
 #ifndef NRFX_SPIM_ENABLED
 #define NRFX_SPIM_ENABLED 0
 #endif

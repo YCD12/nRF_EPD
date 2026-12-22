@@ -46,7 +46,7 @@ typedef struct {
     uint8_t session_id;
     uint16_t total_blocks, received_blocks, remaining;
     uint8_t continuation, incomplete_planes;
-    bool prepared;
+    bool prepared, expired;
 } image_transfer_ctx_t;
 typedef struct {
     unsigned conn_handle, connection_generation, max_data_len;
@@ -78,7 +78,7 @@ typedef struct { struct { struct { unsigned conn_handle; } gap_evt; } evt; } ble
 static unsigned refs, init_calls, driver_init_calls, ram_writes, sleeps, requests, now,
                 ack_error, ack_calls, gpio_calls;
 static bool busy_timeout, interrupt_init, busy_abort, picture_entry_init_expected;
-static bool init_busy_timeout;
+static bool init_busy_timeout, fail_ram_write;
 /* S-1 入口的阻塞 init 在主机测试里用一次性标志制造中断：
  * abort = RESET_TRANSFER 打断 BUSY 并置 BUSY 错误；disconnect = 断连。 */
 static bool entry_init_abort, entry_init_disconnect;
@@ -110,6 +110,7 @@ static void panel_write_ram(const epd_model_t *p, uint8_t cfg, uint8_t *data, ui
     last_ram_len = len;
     memcpy(last_ram, data, len);
     ram_writes++;
+    if (fail_ram_write) busy_timeout = true;
 }
 static const driver_t driver = {
     .sleep = panel_sleep, .init = panel_init, .write_ram = panel_write_ram,
@@ -529,6 +530,18 @@ int main(void) {
     assert(init_calls == init_before + 1U);            /* epd_ensure_display -> epd_init */
     assert(driver_init_calls == drv_init_before); /* Cold init already selected full mode. */
     assert(current->epd == &panel && current->config.display_mode == MODE_CLOCK);
+
+    fail_ram_write = true;
+    cmd_write_block(current, block0, sizeof(block0));
+    fail_ram_write = false;
+    assert(last_ack[3] == EPD_BLOCK_STATUS_RESTART && !current->epd);
+    assert(current->transfer_ctx.expired && !current->transfer_ctx.received_blocks);
+    cmd_write_block(current, block0, sizeof(block0));
+    assert(current->picture_entry_pending);
+    picture_entry_init_expected = true;
+    epd_picture_entry_process(current);
+    picture_entry_init_expected = false;
+    assert(current->epd == &panel);
 
     /* 网页从块 0 重传：ACK，且面板 write_ram 收到数据。 */
     unsigned ram_before_ok = ram_writes;

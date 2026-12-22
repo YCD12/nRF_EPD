@@ -152,6 +152,7 @@ void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 
 
     status = EPD_BLOCK_STATUS_INVALID;
     if (id == 0U) {
+        if (rx->expired && cfg != 0x0FU) goto reply;
         if (cfg != 0x0FU && (cfg != 0U || EPD_FEATURE_MONO_PANEL)) goto reply;
         rx->transfer_active = true;
         rx->received_blocks = 0;
@@ -180,6 +181,14 @@ void cmd_write_block(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* CRC 
     /* Never acknowledge a short last block as a complete plane. */
     if (bytes > rx->remaining || (id + 1U == total && bytes != rx->remaining)) goto reply;
     p_epd->epd->drv->write_ram(p_epd->epd, cfg, pixels, (uint8_t)bytes);
+    if (epd_service_busy_error(p_epd)) {
+        /* Never ACK or continue a plane after a failed DMA transfer. */
+        rx->expired = true;
+        p_epd->epd = NULL;
+        status = EPD_BLOCK_STATUS_RESTART;
+        goto reply;
+    }
+    rx->expired = false;
     rx->remaining -= bytes;
     rx->received_blocks++;
     /* Bit 0 tracks red and bit 1 tracks black, regardless of the current session. */

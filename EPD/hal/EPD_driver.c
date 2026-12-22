@@ -302,16 +302,30 @@ static void epd_spi_select_direction(nrf_gpio_pin_dir_t direction)
                      write ? NRF_SPI_PIN_NOT_CONNECTED : pin);
 }
 
+/* Do not send the rest of a partial command or refresh a damaged frame.
+ * The next panel operation clears the latch before reinitializing. */
+static volatile bool m_panel_spi_failed;
+
+static void panel_spi_transfer(uint8_t *tx, uint8_t tx_len, uint8_t *rx, uint8_t rx_len)
+{
+    if (m_panel_spi_failed) return;
+    if (nrf_drv_spi_transfer(&spi, tx, tx_len, rx, rx_len) != NRF_SUCCESS) {
+        m_panel_spi_failed = true;
+        EPD_PanelBusyErrorSet();
+        EPD_RequestBusyAbort();
+    }
+}
+
 void EPD_SPI_Write(uint8_t *value, uint8_t len)
 {
     epd_spi_select_direction(NRF_GPIO_PIN_DIR_OUTPUT);
-    APP_ERROR_CHECK(nrf_drv_spi_transfer(&spi, value, len, NULL, 0));
+    panel_spi_transfer(value, len, NULL, 0);
 }
 
 void EPD_SPI_Read(uint8_t *value, uint8_t len)
 {
     epd_spi_select_direction(NRF_GPIO_PIN_DIR_INPUT);
-    APP_ERROR_CHECK(nrf_drv_spi_transfer(&spi, NULL, 0, value, len));
+    panel_spi_transfer(NULL, 0, value, len);
 }
 
 // EPD基础操作函数
@@ -366,7 +380,7 @@ void EPD_WriteByte(uint8_t value) {
  * @return 读取到的字节
  */
 uint8_t EPD_ReadByte(void) {
-    uint8_t value;
+    uint8_t value = 0;
     EPD_ReadData(&value, 1);
     return value;
 }
@@ -451,6 +465,7 @@ void EPD_PanelBusyErrorSet(void)
 
 void EPD_PanelBusyErrorClear(void)
 {
+    m_panel_spi_failed = false;
     m_panel_busy_error = false;
 }
 

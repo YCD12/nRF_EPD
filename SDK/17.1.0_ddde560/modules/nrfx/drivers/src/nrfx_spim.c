@@ -459,6 +459,27 @@ __STATIC_INLINE void spim_list_enable_handle(NRF_SPIM_Type * p_spim, uint32_t fl
     }
 }
 
+#ifdef EPD_SPIM_POLL_LIMIT
+/* Blocking EasyDMA may own a caller's stack buffer until STOPPED. */
+static nrfx_err_t epd_spim_wait(NRF_SPIM_Type * p_spim)
+{
+    uint32_t polls = EPD_SPIM_POLL_LIMIT;
+    do {
+        if (nrf_spim_event_check(p_spim, NRF_SPIM_EVENT_END)) return NRFX_SUCCESS;
+    } while (--polls);
+
+    nrf_spim_event_clear(p_spim, NRF_SPIM_EVENT_STOPPED);
+    nrf_spim_task_trigger(p_spim, NRF_SPIM_TASK_STOP);
+    polls = EPD_SPIM_POLL_LIMIT;
+    while (!nrf_spim_event_check(p_spim, NRF_SPIM_EVENT_STOPPED)) {
+        if (!--polls) NVIC_SystemReset();
+    }
+    nrf_spim_disable(p_spim);
+    nrf_spim_enable(p_spim);
+    return NRFX_ERROR_TIMEOUT;
+}
+#endif
+
 static nrfx_err_t spim_xfer(NRF_SPIM_Type               * p_spim,
                             spim_control_block_t        * p_cb,
                             nrfx_spim_xfer_desc_t const * p_xfer_desc,
@@ -513,9 +534,14 @@ static nrfx_err_t spim_xfer(NRF_SPIM_Type               * p_spim,
     }
 #endif
 
+    err_code = NRFX_SUCCESS;
     if (!p_cb->handler)
     {
+#ifdef EPD_SPIM_POLL_LIMIT
+        err_code = epd_spim_wait(p_spim);
+#else
         while (!nrf_spim_event_check(p_spim, NRF_SPIM_EVENT_END)){}
+#endif
 
 #if NRFX_CHECK(NRFX_SPIM3_NRF52840_ANOMALY_198_WORKAROUND_ENABLED)
         if (p_spim == NRF_SPIM3)
@@ -544,7 +570,6 @@ static nrfx_err_t spim_xfer(NRF_SPIM_Type               * p_spim,
     {
         spim_int_enable(p_spim, !(flags & NRFX_SPIM_FLAG_NO_XFER_EVT_HANDLER));
     }
-    err_code = NRFX_SUCCESS;
     NRFX_LOG_INFO("Function: %s, error code: %s.", __func__, NRFX_LOG_ERROR_STRING_GET(err_code));
     return err_code;
 }

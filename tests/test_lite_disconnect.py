@@ -42,7 +42,7 @@ typedef struct {
     panel_t *epd;
     bool disconnect_pending, gpio_connection_ref, picture_entry_pending;
     bool bulk_reply_pending, force_full_refresh, is_refreshing;
-    struct { bool transfer_active; } transfer_ctx;
+    struct { bool transfer_active, expired, prepared; } transfer_ctx;
     struct { unsigned display_mode; } config;
     struct { bool pending; } display_queue;
     uint16_t conn_handle;
@@ -89,6 +89,7 @@ int main(void) {
     e.disconnect_pending=true; e.transfer_ctx.transfer_active=true;
     before=requests; epd_connection_process(&e);
     assert(requests==before+1 && !e.transfer_ctx.transfer_active);
+    assert(!e.transfer_ctx.expired);
     /* Preserve the physical picture on disconnect and timeout. */
     e.config.display_mode=MODE_PICTURE; e.disconnect_pending=true;
     e.transfer_ctx.transfer_active=true; before=requests;
@@ -96,6 +97,7 @@ int main(void) {
     e.transfer_ctx.transfer_active=true; uptime=30;
     epd_connection_process(&e);
     assert(requests==before && !e.transfer_ctx.transfer_active);
+    assert(e.transfer_ctx.expired);
     e.config.display_mode=1; e.transfer_ctx.transfer_active=true;
     epd_connection_process(&e); assert(requests==before+1);
 #if EPD_IS_LITE
@@ -107,6 +109,9 @@ int main(void) {
     uptime+=30; epd_connection_process(&e);
     assert(!refs && !e.epd && requests==before); /* Bare INIT expires quietly. */
 #endif
+    e.disconnect_pending=true;
+    epd_connection_process(&e);
+    assert(!e.transfer_ctx.expired);
     puts("PASS: disconnect preserves queued/retry work without redundant lite refresh");
 }
 '''

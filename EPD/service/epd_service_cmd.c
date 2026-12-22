@@ -178,9 +178,10 @@ static void cmd_display(ble_epd_t *p_epd, uint8_t *data, uint16_t length)
     bool clear = data[0] == EPD_CMD_CLEAR;
     bool visible = !clear || length == 1U || data[1];
     image_transfer_ctx_t *rx = &p_epd->transfer_ctx;
-    if (!clear && rx->transfer_active &&
+    bool incomplete = rx->transfer_active &&
         (!epd_transfer_status_complete(rx->received_blocks, rx->total_blocks) ||
-         rx->incomplete_planes || !p_epd->epd)) {
+         rx->incomplete_planes || !p_epd->epd);
+    if (!clear && (rx->expired || incomplete)) {
         epd_command_ack(p_epd, data, length, RS_INVALID);
         return;
     }
@@ -208,6 +209,7 @@ static void cmd_display(ble_epd_t *p_epd, uint8_t *data, uint16_t length)
         }
         p_epd->picture_entry_pending = false;
         rx->transfer_active = false;
+        rx->expired = result != RS_OK;
         rx->incomplete_planes = 0U;
         rx->prepared = result == RS_OK && !visible;
         epd_command_ack(p_epd, data, length, result);
@@ -235,7 +237,10 @@ static void cmd_sleep(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 面
 #endif
     if (p_epd->transfer_ctx.transfer_active && p_epd->config.display_mode != MODE_PICTURE)
         epd_display_request(p_epd);
+    bool expired = p_epd->transfer_ctx.expired || p_epd->transfer_ctx.transfer_active ||
+                   p_epd->transfer_ctx.prepared;
     memset(&p_epd->transfer_ctx, 0, sizeof(p_epd->transfer_ctx));
+    p_epd->transfer_ctx.expired = expired;
     p_epd->picture_entry_pending = false;
     p_epd->force_full_refresh = true;
     epd_clock_refresh_invalidate();

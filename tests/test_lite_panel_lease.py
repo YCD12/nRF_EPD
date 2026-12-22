@@ -45,7 +45,8 @@ fixture = fixture.replace('void (*sleep)(const epd_model_t *);', '''void (*sleep
     void (*clear)(const epd_model_t *, bool);
     void (*refresh)(const epd_model_t *);''')
 fixture = fixture.replace('static const driver_t driver = {', '''static unsigned refreshes, clears;
-static void panel_refresh(const epd_model_t *p) { assert(p && refs); ++refreshes; }
+static bool fail_refresh;
+static void panel_refresh(const epd_model_t *p) { assert(p && refs); ++refreshes; if (fail_refresh) busy_timeout=true; }
 static void panel_clear(const epd_model_t *p, bool refresh) {
     assert(p && refs); ++clears; if (refresh) panel_refresh(p);
 }
@@ -157,6 +158,34 @@ int main(void) {
     uint8_t clear[]={EPD_CMD_CLEAR,0,9};
     cmd_display(current,clear,sizeof(clear)); assert(refs==1 && clears==1);
     clear[1]=1; cmd_display(current,clear,sizeof(clear)); assert(!refs && refreshes==2);
+    for (unsigned sleep = 0; sleep < 2; ++sleep) {
+        reset(); enter_picture();
+        clear[1]=0;
+        cmd_display(current,clear,sizeof(clear));
+        assert(current->transfer_ctx.prepared && !current->transfer_ctx.transfer_active);
+        if (sleep) cmd_sleep(current,NULL,0);
+        else { now=31; epd_connection_process(current); }
+        assert(!refs && !current->epd && current->transfer_ctx.expired);
+        cmd_display(current,refresh,sizeof(refresh));
+        assert(result_ack==RS_INVALID && !refreshes && !refs);
+        enter_picture(); block(0,1,0x0F,true);
+        fail_refresh=true;
+        cmd_display(current,refresh,sizeof(refresh));
+        fail_refresh=false;
+        assert(result_ack==RS_IO && current->transfer_ctx.expired);
+        cmd_display(current,refresh,sizeof(refresh));
+        assert(result_ack==RS_INVALID && refreshes==1);
+        enter_picture(); block(0,1,0x0F,true);
+        cmd_display(current,refresh,sizeof(refresh));
+        assert(result_ack==RS_OK && refreshes==2);
+    }
+    reset(); enter_picture();
+    fail_ram_write=true;
+    block(0,1,0x0F,true);
+    fail_ram_write=false;
+    assert(last_ack[3]==EPD_BLOCK_STATUS_RESTART && !current->epd && current->transfer_ctx.expired);
+    cmd_display(current,refresh,sizeof(refresh));
+    assert(result_ack==RS_INVALID && !refreshes);
     reset(); uint8_t init[]={EPD_CMD_INIT,7,41};
     cmd_init(current,init,sizeof(init)); assert(!refs && !init_calls);
     ack_error=NRF_ERROR_BUSY; epd_init_process(current);
@@ -177,6 +206,18 @@ int main(void) {
     assert(current->config.display_mode==MODE_CALENDAR); /* Failed init cannot change mode. */
     enter_picture(); block(0,1,0x0F,true); now=30;
     epd_connection_process(current); assert(!refs && !current->epd && requests==1);
+    inits=init_calls;
+    for (unsigned retry=0; retry<2; ++retry) {
+        cmd_display(current,refresh,sizeof(refresh));
+        assert(result_ack==RS_INVALID && !refreshes && init_calls==inits);
+        assert(!refs && current->config.display_mode==MODE_CALENDAR);
+        cmd_sleep(current,NULL,0);
+    }
+    block(0,1,0x00,true);
+    assert(last_ack[3]==EPD_BLOCK_STATUS_INVALID && !refs);
+    enter_picture(); block(0,1,0x0F,true);
+    cmd_display(current,refresh,sizeof(refresh));
+    assert(result_ack==RS_OK && refreshes==1 && current->config.display_mode==MODE_PICTURE);
     reset(); enter_picture(); block(0,1,0x0F,true);
     on_disconnect(current,NULL); assert(refs==1); /* No hardware work in the IRQ. */
     epd_connection_process(current); assert(!refs && !current->epd && requests==1);

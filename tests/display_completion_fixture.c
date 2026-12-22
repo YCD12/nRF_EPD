@@ -5,7 +5,7 @@
 #include "epd_cmd_policy.h"
 #define MODE_PICTURE 0
 #define epd_model_t model_t
-typedef struct { bool transfer_active,prepared; unsigned received_blocks,total_blocks,incomplete_planes; } image_transfer_ctx_t;
+typedef struct { bool transfer_active,prepared; unsigned received_blocks,total_blocks,incomplete_planes; bool expired; } image_transfer_ctx_t;
 #include "resource_protocol.h"
 #define CRITICAL_REGION_ENTER() do {} while (0)
 #define CRITICAL_REGION_EXIT() do {} while (0)
@@ -49,7 +49,7 @@ int main(void) {
     uint8_t refresh[] = {EPD_CMD_REFRESH, 0, 42};
     service.config.display_mode = 1;
     service.epd = &panel;
-    service.transfer_ctx = (image_transfer_ctx_t){true, true, 2, 2, 1};
+    service.transfer_ctx = (image_transfer_ctx_t){true, true, 2, 2, 1, false};
     cmd_display(&service, refresh, sizeof(refresh));
     assert(!calls && service.mode_ack[2] == RS_INVALID && service.config.display_mode == 1);
     service.mode_ack_pending = false;
@@ -64,11 +64,15 @@ int main(void) {
     cmd_display(&service, refresh, sizeof(refresh));
     assert(service.mode_ack_pending && service.mode_ack[2] == RS_IO);
     assert(service.config.display_mode == 1 && service.force_full_refresh);
-    service.mode_ack_pending = false; fail_refresh = false; init_failed = true;
+    service.mode_ack_pending = false; fail_refresh = false;
     cmd_display(&service, refresh, sizeof(refresh));
+    assert(calls == 2 && service.mode_ack_pending && service.mode_ack[2] == RS_INVALID);
+    assert(service.transfer_ctx.expired);
+    service.mode_ack_pending = false; init_failed = true;
+    uint8_t clear[] = {EPD_CMD_CLEAR, 1, 43};
+    cmd_display(&service, clear, sizeof(clear));
     assert(calls == 2 && service.mode_ack_pending && service.mode_ack[2] == RS_IO);
     service.mode_ack_pending = false; init_failed = false; replace_connection = true;
-    uint8_t clear[] = {EPD_CMD_CLEAR, 1, 43};
     unsigned before_disconnect = requests;
     cmd_display(&service, clear, sizeof(clear));
     assert(calls == 3 && !service.mode_ack_pending && requests == before_disconnect + 1);
@@ -77,7 +81,7 @@ int main(void) {
     clear[1] = 0;
     cmd_display(&service, clear, 2); /* legacy refresh=false flag remains unchanged */
     assert(calls == 4 && !clear_full && !service.mode_ack_pending);
-    assert(service.transfer_ctx.prepared && service.config.display_mode == 1);
+    assert(service.transfer_ctx.prepared && !service.transfer_ctx.expired && service.config.display_mode == 1);
     cmd_display(&service, clear, 1);
     assert(calls == 5 && clear_full && !service.mode_ack_pending);
     cmd_display(&service, clear, 3);

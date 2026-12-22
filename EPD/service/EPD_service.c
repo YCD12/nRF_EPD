@@ -451,7 +451,10 @@ static void epd_connection_process(ble_epd_t *p_epd)
     refresh = transfer || (!disconnect && preparing);
     if (retire) {
         p_epd->is_refreshing = true; /* Block new image writes until RAM is retired. */
+        /* A late REFRESH must not commit panel RAM lost during sleep. */
+        bool expired = !disconnect && (transfer || preparing || p_epd->transfer_ctx.prepared || p_epd->transfer_ctx.expired);
         memset(&p_epd->transfer_ctx, 0, sizeof(p_epd->transfer_ctx));
+        p_epd->transfer_ctx.expired = expired;
         p_epd->picture_entry_pending = false;
         if (disconnect) p_epd->bulk_reply_pending = false;
     }

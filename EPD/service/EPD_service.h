@@ -100,64 +100,70 @@ typedef struct {
     uint8_t incomplete_planes; /**< 已写入 RAM 且尚未完成的黑层或红层 */
     volatile bool prepared;        /**< 保留全刷模式，跨同一图片的图层 RESET */
     volatile bool transfer_active; /**< 是否有进行中的传输 */
+    bool expired; /**< 传图超时后，须重新写入黑层或清屏才能刷新 */
 } image_transfer_ctx_t;
 
 /**@brief EPD 服务状态 */
 typedef struct {
-    // BLE 句柄
-    uint16_t service_handle; /**< EPD 服务句柄（S112 SoftDevice） */
-    ble_gatts_char_handles_t char_handles;     /**< EPD 特性句柄 */
-    ble_gatts_char_handles_t app_ver_handles;  /**< APP 版本特性句柄 */
-
-    // BLE 连接
-    volatile uint16_t conn_handle; /**< 当前连接句柄；未连接为 BLE_CONN_HANDLE_INVALID */
-    volatile uint16_t max_data_len;        /**< 可发给对端的最大数据长度（字节） */
+    /* Keep frequently accessed byte flags together for short Thumb loads/stores.
+     * This is live RAM state only. Wire records have separate layouts. */
+    // BLE 通知
     bool is_notification_enabled; /**< 对端是否已开启 RX 特性通知 */
     volatile uint8_t initial_notify; /**< EPD_NOTIFY_* pending bits, retried from main. */
     volatile bool mode_ack_pending;
-    uint8_t mode_ack[4]; /* Shared MODE / CLEAR / REFRESH completion slot. */
-    /* 0xA0/0xA1 单槽重发：HVX 满时由中断存入最新副本，主循环补发（latest wins）。 */
-    uint8_t bulk_reply[7];
-    uint8_t bulk_reply_len;
-    volatile bool bulk_reply_pending;
-    epd_offline_t offline;
-
-    // EPD 硬件与配置
-    const epd_model_t * epd;    /**< 当前 EPD 型号 */
-    epd_config_t config; /**< EPD 配置 */
 
     // 刷新控制
     bool force_full_refresh;        /**< 下次 GUI 更新强制全刷（模式切换，避免残影） */
-    uint32_t last_full_clear;       /**< 上次全屏清除/刷新时间戳（秒）。0 表示从未全刷 */
     volatile bool is_refreshing;    /**< 面板操作进行中；中断不得重入 */
     volatile bool low_battery_screen_active; /**< 低电量保持：暂停周期刷新，仍显示月历/时钟 */
     volatile bool battery_poll_pending; /**< Timer requests; main owns ADC/GPIO. */
     volatile bool battery_blink_pending;
     volatile bool gpio_connection_ref; /**< full: connection; lite: main-owned panel operation lease */
     volatile bool disconnect_pending;
-    volatile uint32_t connection_generation;
     volatile bool init_pending;
     volatile bool init_running;
     volatile bool init_ack_pending;
     volatile uint8_t init_model;
     volatile uint8_t init_token;
     uint8_t init_pin_count;
-    uint8_t init_pins[EPD_INIT_PINS_MAX];
     volatile uint8_t init_prior_commands; /**< INIT 前已排队的命令必须先完成 */
     uint8_t init_ack_token;
     uint8_t init_status;
-    volatile uint32_t image_last_activity;
     /* 首块 WRITE_BLOCK 已在中断登记，主循环准备面板，刷新成功后才切换模式。 */
     volatile bool picture_entry_pending;
 
-    epd_display_queue_t display_queue;
-    calendar_annotations_tx_t annotations_tx;
-    volatile uint32_t annotations_rx_last_activity;
     volatile bool annotations_rx_abort_requested;
     bool record_ack_pending;
-    uint8_t record_ack[12];
     volatile bool config_read_pending;
     uint8_t config_read_token;
+    epd_display_queue_t display_queue;
+    uint8_t bulk_reply_len;
+    volatile bool bulk_reply_pending;
+
+    // BLE 连接与句柄
+    volatile uint16_t conn_handle; /**< 当前连接句柄；未连接为 BLE_CONN_HANDLE_INVALID */
+    volatile uint16_t max_data_len;        /**< 可发给对端的最大数据长度（字节） */
+    uint16_t service_handle; /**< EPD 服务句柄（S112 SoftDevice） */
+    ble_gatts_char_handles_t char_handles;     /**< EPD 特性句柄 */
+    ble_gatts_char_handles_t app_ver_handles;  /**< APP 版本特性句柄 */
+
+    uint32_t last_full_clear;       /**< 上次全屏清除/刷新时间戳（秒）。0 表示从未全刷 */
+    volatile uint32_t connection_generation;
+    volatile uint32_t image_last_activity;
+
+    uint8_t init_pins[EPD_INIT_PINS_MAX];
+    uint8_t mode_ack[4]; /* Shared MODE / CLEAR / REFRESH completion slot. */
+    /* 0xA0/0xA1 单槽重发：HVX 满时由中断存入最新副本，主循环补发（latest wins）。 */
+    uint8_t bulk_reply[7];
+    epd_offline_t offline;
+
+    // EPD 硬件与配置
+    const epd_model_t * epd;    /**< 当前 EPD 型号 */
+    epd_config_t config; /**< EPD 配置 */
+
+    calendar_annotations_tx_t annotations_tx;
+    volatile uint32_t annotations_rx_last_activity;
+    uint8_t record_ack[12];
 #if EPD_FEATURE_IDLE_DISCONNECT
     volatile uint32_t connection_last_activity;
     bool idle_disconnect_requested;
