@@ -108,8 +108,9 @@
     return packages;
   }
   class ResourceClient {
-    constructor(write, timeout = 5000, dataLength = () => 20) {
+    constructor(write, timeout = 5000, dataLength = () => 20, onWriteTimeout = null) {
       this.write = write; this.timeout = timeout; this.token = 0;
+      this.onWriteTimeout = onWriteTimeout;
       this.pending = null; this.busy = false; this.closed = false;
       this.dataLength = dataLength; this.capabilities = null;
       this.refreshUntil = 0;
@@ -121,13 +122,47 @@
     receive(bytes) {
       const p = this.pending;
       if (p && bytes.length >= 4 && bytes[0] === 0xa7 && bytes[1] === p.op && bytes[2] === p.token) {
-        this.pending = null; p.resolve(Uint8Array.from(bytes));
+        p.receive(Uint8Array.from(bytes));
       }
     }
     disconnect() {
       this.closed = true;
-      if (this.pending) this.pending.reject(new Error('蓝牙已断开；重新连接后重新上传'));
-      this.pending = null;
+      this.pending?.cancel(new Error('蓝牙已断开；重新连接后重新上传'));
+    }
+    exchange(packet, timeout, action) {
+      const [, op, token] = packet;
+      return new Promise((resolve, reject) => {
+        let acknowledged, written = false;
+        const finish = error => {
+          if (this.pending !== attempt) return;
+          this.pending = null;
+          clearTimeout(timer);
+          // RUN_OFFLINE can close GATT as soon as the device confirms success.
+          if (error && !(op === 8 && acknowledged?.[3] === 0)) reject(error);
+          else resolve(acknowledged);
+        };
+        const attempt = this.pending = {
+          op, token, cancel: finish,
+          receive(reply) {
+            if (!acknowledged) acknowledged = reply;
+            if (written) finish();
+          }
+        };
+        const timer = setTimeout(() => {
+          if (written) return finish(new Error(`资源请求超时（${action}）`));
+          // Web Bluetooth cannot cancel a pending write. Never enqueue a retry
+          // on top of it, even when a notification has already arrived.
+          this.closed = true;
+          finish(new Error(`资源请求超时（${action}），蓝牙写入未完成，请重新连接`));
+          this.onWriteTimeout?.();
+        }, timeout);
+        Promise.resolve().then(() => {
+          if (this.pending === attempt) return this.write(packet);
+        }).then(() => {
+          written = true;
+          if (acknowledged) finish();
+        }, error => finish(error || new Error('蓝牙写入未完成')));
+      });
     }
     async request(op, body = new Uint8Array(), allowStatus = false) {
       if (this.closed || this.busy || body.length > this.packetLimit() - 3) throw new Error('连接不可用或请求正在执行');
@@ -140,24 +175,14 @@
         : op === 0 ? '读取资源状态' : `子命令 ${op}`;
       try {
         for (let attempt = 0; attempt < 3; ++attempt) {
-          let timer, acknowledged;
           try {
-            const answer = new Promise((resolve, reject) => {
-              this.pending = { op, token: packet[2], resolve: reply => { acknowledged = reply; resolve(reply); }, reject };
-              timer = setTimeout(() => reject(new Error(`资源请求超时（${action}）`)), timeout);
-            });
-            const written = Promise.resolve().then(() => this.write(packet)).catch(error => {
-              // RUN_OFFLINE may disconnect GATT after its successful application ACK.
-              if (op !== 8 || !acknowledged || acknowledged[3] !== 0) throw error;
-            });
-            const result = await Promise.all([answer, written]);
-            const reply = result[0];
+            const reply = await this.exchange(packet, timeout, action);
             if (activation && reply[3] === 0) this.refreshUntil = Date.now() + REFRESH_WINDOW_MS;
             if (reply[3] !== 0 && !allowStatus) throw Object.assign(new Error(`设备返回：${statusName(reply[3])}`), { device: true, code: reply[3] });
             return reply;
           } catch (error) {
             if (this.closed || error.device || attempt === 2) throw error;
-          } finally { clearTimeout(timer); this.pending = null; }
+          }
         }
       } finally { this.busy = false; }
     }

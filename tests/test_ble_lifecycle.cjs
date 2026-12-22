@@ -31,6 +31,97 @@ function setup() {
   return { context, elements, logs, run: code => vm.runInContext(code, context) };
 }
 
+for (const withResponse of [true, false]) {
+  test('hung ordinary GATT write retires link, queue and owner, response=' + withResponse, async () => {
+    const { run, context } = setup();
+    const timers = new Map();
+    context.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+    context.clearTimeout = fn => timers.delete(fn);
+    context.confirm = () => true;
+    run(`appVersion = 0x21; bleDevice = {gatt:gattServer};
+      let writes = 0, drops = 0, release;
+      gattServer.disconnect = () => { ++drops; };
+      epdCharacteristic.writeValueWithResponse = epdCharacteristic.writeValueWithoutResponse =
+        () => { ++writes; return new Promise(resolve => {release = resolve;}); };`);
+    const task = run(withResponse ? 'clearScreen()' :
+      'runDeviceOperation("control", owner => write(EpdCmd.CLEAR, null, false, false, true, owner))');
+    await new Promise(setImmediate);
+    const queued = run('write(EpdCmd.REFRESH, null, true, false, true, DeviceOperations.current)');
+    assert.equal(run('writes'), 1);
+    assert.deepEqual([...timers.values()], [15000]);
+    // A notification does not release the underlying GATT write.
+    run('displayWaiter.resolve(true)');
+    const expire = timers.keys().next().value;
+    expire();
+    assert.equal(await task, false);
+    assert.equal(await queued, false);
+    assert.equal(run('drops === 1 && writes === 1 && !displayWaiter && !DeviceOperations.current'), true);
+    assert.equal(timers.size, 0);
+    run('gattServer = {connected:true, disconnect(){++drops}}; epdCharacteristic = {writeValueWithResponse: async()=>++writes}; release()');
+    expire();
+    assert.equal(await run('write(1)'), true);
+    assert.equal(run('writes === 2 && drops === 1'), true);
+  });
+}
+
+test('external disconnect cancels a pending write without waiting for its timer', async () => {
+  const { run } = setup();
+  const task = run('epdCharacteristic.writeValueWithResponse = () => new Promise(()=>{}); write(1)');
+  await new Promise(setImmediate);
+  run('disconnect()');
+  assert.equal(await task, false);
+  assert.equal(run('pendingGattWrites.size'), 0);
+});
+
+test('resource write timeout disconnects only its own GATT generation without waiting on the queue', () => {
+  const { run } = setup();
+  run(`let drops = 0;
+    gattServer.disconnect = () => { ++drops; };
+    const stalled = gattWriteTail = new Promise(() => {});
+    DeviceOperations.begin("resource");
+    const oldTimeout = resourceWriteTimeoutHandler();
+    connectionGeneration++;
+    oldTimeout();`);
+  assert.equal(run('drops'), 0);
+  run('resourceWriteTimeoutHandler()()');
+  assert.equal(run('drops'), 1);
+  assert.equal(run('gattServer === null && !DeviceOperations.current && gattWriteTail !== stalled'), true);
+});
+
+test('calendar ACK with hung write retires the link and reconnect gets a fresh queue', async () => {
+  const { run, context } = setup();
+  run(fs.readFileSync(path.join(__dirname, '../html/js/resource_store.js'), 'utf8'));
+  let expire;
+  context.setTimeout = (fn, ms) => { if (ms === 3000) expire = fn; else assert.equal(ms, 15000); return 1; };
+  run(`window.EPDResourceStore = EPDResourceStore;
+    appVersion = 0x21;
+    deviceCapabilities = 1 << 5;
+    deviceCapabilitiesKnown = true;
+    let writes = 0, drops = 0;
+    gattServer.disconnect = () => { ++drops; resetVariables(); };
+    epdCharacteristic.writeValueWithResponse = packet => {
+      ++writes;
+      calendarReader.receive(Uint8Array.of(0xa7, packet[1], packet[2], 0));
+      return new Promise(() => {});
+    };`);
+  const work = run('readCalendarInventory(DeviceOperations.begin("calendar"))');
+  await new Promise(setImmediate);
+  assert.equal(run('writes'), 1);
+  expire();
+  await assert.rejects(work, /超时/);
+  assert.equal(run('drops'), 1);
+  assert.equal(run('calendarReader'), null);
+  assert.equal(run('DeviceOperations.current'), null);
+  const next = run(`gattServer = {connected: true};
+    epdCharacteristic = {writeValueWithResponse: async () => { ++writes; }};
+    appVersion = 0x21;
+    deviceCapabilities = 1 << 5;
+    deviceCapabilitiesKnown = true;
+    write(0x26, [0, 1], true, false)`);
+  assert.equal(await next, true);
+  assert.equal(run('writes'), 2);
+});
+
 function setupTimedImageSend(version = 0x39) {
   const state = setup();
   const { context, elements, run } = state;
@@ -555,7 +646,7 @@ test('failed refresh preserves the completed transfer duration and releases the 
   run(`handleNotify(new DataView(Uint8Array.of(0xab, ${writes[0][2]}, 2, 3).buffer))`);
   await work;
   assert.ok(logs.includes('传图完成！传图耗时: 3.750s，等待屏幕刷新…'));
-  assert.ok(logs.some(message => message.includes('刷新指令发送失败')));
+  assert.ok(logs.some(message => message.includes('刷新指令发送失败') && message.includes('重新发送完整图片')));
   assert.equal(logs.some(message => message.includes('图片刷新完成')), false);
   assert.equal(run('DeviceOperations.current'), null);
 });

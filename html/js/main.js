@@ -44,6 +44,25 @@ if (typeof window !== 'undefined') {
   window.refreshCanvasSelectionOverlay = refreshCanvasSelectionOverlay;
 }
 
+// A hung write also blocks the shared GATT queue, including the usual
+// sync-before-disconnect command. Only retire the link that owns this client.
+function retireTimedOutLink(generation, server) {
+  if (!server || generation !== connectionGeneration || server !== gattServer) return;
+  try { if (server.connected) server.disconnect(); } catch (error) { console.error(error); }
+  // Some browsers delay or omit the disconnect event.
+  if (generation === connectionGeneration && server === gattServer) disconnect();
+}
+
+function resourceWriteTimeoutHandler() {
+  const generation = connectionGeneration;
+  const server = gattServer;
+  return () => {
+    if (!server || generation !== connectionGeneration || server !== gattServer) return;
+    addLog('资源写入超时，已请求断开蓝牙，请重新连接设备。');
+    retireTimedOutLink(generation, server);
+  };
+}
+
 // Resource workspace scripts are loaded lazily; reconnect the currently open
 // device once ExternalResourceInstaller becomes available (or after a reload of
 // that module). The device connection path reuses this same function.
@@ -53,7 +72,7 @@ function rebindResourceInstaller() {
   if (!EpdFirmwarePolicy.isNewFirmware(appVersion)) return false;
   if (!deviceSupports(5)) return false;
   try {
-    window.ExternalResourceInstaller.bind(epdCharacteristic);
+    window.ExternalResourceInstaller.bind(epdCharacteristic, resourceWriteTimeoutHandler());
     return true;
   } catch (error) {
     console.error('资源安装器绑定失败', error);
@@ -112,6 +131,36 @@ function applyWebBluetoothSupport() {
 }
 if (typeof window !== 'undefined') window.webBluetoothSupported = webBluetoothSupported;
 let gattWriteTail = Promise.resolve();
+const pendingGattWrites = new Set();
+const GATT_WRITE_TIMEOUT_MS = 15000;
+
+// Start the deadline only when this write reaches the head of its queue.
+// Browser writes cannot be cancelled. Discard the whole link on timeout.
+function boundedGattWrite(characteristic, bytes, withResponse) {
+  const generation = connectionGeneration;
+  const server = gattServer;
+  let timer, cancel;
+  const deadline = new Promise((_, reject) => {
+    cancel = () => reject(new Error('蓝牙连接已变化'));
+    pendingGattWrites.add(cancel);
+    timer = setTimeout(() => {
+      if (!pendingGattWrites.has(cancel)) return;
+      reject(new Error('蓝牙写入超时，请重新连接设备'));
+      if (characteristic === epdCharacteristic) retireTimedOutLink(generation, server);
+    }, GATT_WRITE_TIMEOUT_MS);
+  });
+  const send = withResponse ? 'writeValueWithResponse' : 'writeValueWithoutResponse';
+  try {
+    return Promise.race([characteristic[send](bytes), deadline]).finally(cleanup);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  function cleanup() {
+    pendingGattWrites.delete(cancel);
+    clearTimeout(timer);
+  }
+}
 let connectionGeneration = 0;
 let initWaiter = null;
 let initToken = 0;
@@ -179,7 +228,7 @@ async function readCalendarInventory(owner, holiday, calendar) {
     DeviceOperations.assert(owner);
     if (!await write(bytes[0], bytes.subarray(1), true, false, true, owner))
       throw new Error('未能发送日历读取请求');
-  }, 3000, currentMtuValue);
+  }, 3000, currentMtuValue, resourceWriteTimeoutHandler());
   calendarReader = reader;
   try {
     await reader.status();
@@ -1159,6 +1208,8 @@ async function withTimeout(promise, timeoutMs, timeoutMessage) {
 }
 
 function resetVariables() {
+  for (const cancel of pendingGattWrites) cancel();
+  pendingGattWrites.clear();
   DeviceOperations.current = null;
   if (typeof BleTransfer !== 'undefined') BleTransfer.cancel();
   if (window.ExternalResourceInstaller) window.ExternalResourceInstaller.disconnect();
@@ -1352,10 +1403,7 @@ async function write(cmd, data, withResponse = true, logPayload = true, serializ
         (cmd === EpdCmd.SET_TIME && payload.length > 6 && payload[6] !== lastDeviceConfig[11])))
       legacyConfigDirty = true;
     try {
-      if (withResponse)
-        await characteristic.writeValueWithResponse(Uint8Array.from(payload));
-      else
-        await characteristic.writeValueWithoutResponse(Uint8Array.from(payload));
+      await boundedGattWrite(characteristic, Uint8Array.from(payload), withResponse);
       if (waiter && !await withTimeout(waiter.promise, 30000, "屏幕初始化确认超时")) return false;
       if (modeReply && !await withTimeout(modeReply.promise, 45000, "模式应用确认超时")) return false;
       if (modeReply && generation === connectionGeneration) modeTimeConfirmed = true;
@@ -1841,7 +1889,7 @@ async function sendImageOperation(owner) {
       addLog(disconnectedTip);
       showToast(disconnectedTip);
     } else {
-      addLog('刷新指令发送失败，请重试。');
+      addLog('刷新指令发送失败，图片数据可能已过期，请重新发送完整图片。');
     }
     hideStatusBar();
     return;

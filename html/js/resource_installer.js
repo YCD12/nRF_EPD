@@ -328,7 +328,7 @@
     } else await connection.writeValueWithResponse(bytes);
   }
 
-  function bind(nextCharacteristic) {
+  function bind(nextCharacteristic, onWriteTimeout) {
     if (client) client.disconnect();
     characteristic = nextCharacteristic;
     running = false;
@@ -340,7 +340,7 @@
       if (token !== binding || characteristic !== nextCharacteristic)
         throw new Error('蓝牙连接已变化');
       return deviceWrite(session, nextCharacteristic, bytes);
-    }, 5000, () => typeof root.currentMtuValue === 'function' ? root.currentMtuValue() : 20);
+    }, 5000, () => typeof root.currentMtuValue === 'function' ? root.currentMtuValue() : 20, onWriteTimeout);
     client = session;
     deviceSnapshot = null; readbackData = null;
     renderUsage(); renderVersions();

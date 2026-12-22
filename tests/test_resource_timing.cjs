@@ -28,6 +28,84 @@ function fixture() {
   return {client,packets,timers,advance,settle,reply};
 }
 
+function stalledWrite() {
+  const f = fixture();
+  const pending = new Promise((resolve, reject) => { f.finish = resolve; f.fail = reject; });
+  f.client.write = packet => { f.packets.push(packet); return pending; };
+  f.stalls = 0;
+  f.client.onWriteTimeout = () => { ++f.stalls; };
+  return f;
+}
+
+test('an early ACK waits for the write, then cancels the deadline and allows reuse', async () => {
+  const f = stalledWrite();
+  const work = f.client.request(1);
+  await f.settle();
+  f.reply();
+  await f.advance(4999);
+  assert.equal(f.client.busy, true);
+  f.finish();
+  assert.equal((await work)[3], 0);
+  await f.advance(5000);
+  assert.equal(f.stalls, 0);
+  const next = f.client.request(1);
+  await f.settle();
+  f.reply();
+  assert.equal((await next)[3], 0);
+  assert.equal(f.timers.size, 0);
+});
+
+test('offline success survives a write timeout without replaying the activation', async () => {
+  const f = stalledWrite();
+  const work = f.client.runOffline();
+  await f.settle();
+  f.reply();
+  await f.advance(30000);
+  assert.equal((await work)[3], 0);
+  assert.equal(f.packets.length, 1);
+  assert.equal(f.stalls, 1);
+  assert.equal(f.client.busy, false);
+});
+
+test('a stalled GATT write expires once, even after ACK, without overlapping retries', async () => {
+  for (const ack of [true, false]) {
+    const f = stalledWrite();
+    const work = f.client.request(1);
+    const rejected = assert.rejects(work, /超时.*重新连接/);
+    await f.settle();
+    if (ack) f.reply();
+    await f.advance(5000);
+    assert.equal(f.client.busy, false);
+    await rejected;
+    assert.equal(f.stalls, 1);
+    assert.equal(f.packets.length, 1);
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.client.pending, null);
+    await assert.rejects(f.client.request(1), /连接不可用/);
+    f.reply();
+    if (ack) f.fail(new Error('late rejection')); else f.finish();
+    await f.advance(60000);
+    assert.equal(f.packets.length, 1);
+  }
+});
+
+test('disconnect ends a hung write after ACK and only offline success survives', async () => {
+  for (const [op, status] of [[1, 0], [8, 0], [8, 2]]) {
+    const f = stalledWrite();
+    const work = f.client.request(op);
+    await f.settle();
+    f.reply(status);
+    f.client.disconnect();
+    await f.settle();
+    assert.equal(f.client.busy, false);
+    if (op === 8 && !status) assert.equal((await work)[3], 0);
+    else await assert.rejects(work, /断开/);
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.stalls, 0);
+    f.fail(new Error('late disconnect'));
+  }
+});
+
 test('activation accepts a valid acknowledgement after the old 15-second retry budget',async()=>{
   const f=fixture();let completed=false;
   const work=f.client.leave().finally(()=>{completed=true;});work.catch(()=>{});
