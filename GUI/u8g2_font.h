@@ -199,7 +199,7 @@ typedef struct _u8g2_font_t {
 #if !U8G2_INTERNAL_FONTS_ONLY
     uint32_t font_cache_base;
     uint16_t font_cache_length;
-    uint8_t font_cache_valid;
+    uint8_t glyph_source, glyph_source_next;
 #endif
     uint8_t font_read_error;
     /* Sticky across glyph retries, font switches and pages; a new GFX frame
@@ -208,20 +208,8 @@ typedef struct _u8g2_font_t {
     uint8_t font_stop_after_io; /* TODO frames stop further reads after the first I/O fault. */
     uint8_t font_info_valid;
     uint8_t placeholder_enabled;
-    u8g2_font_placeholder_t placeholder;
-#if !U8G2_INTERNAL_FONTS_ONLY
-    uint8_t font_cache[U8G2_FONT_CACHE_SIZE];
-#endif
-    uint16_t glyph_cache_encoding[U8G2_GLYPH_CACHE_SIZE];
-    uint32_t glyph_cache_offset[U8G2_GLYPH_CACHE_SIZE];
-    uint8_t glyph_cache_valid[U8G2_GLYPH_CACHE_SIZE];
     uint8_t glyph_cache_next;
-#if !U8G2_INTERNAL_FONTS_ONLY
-    uint8_t glyph_cache_source[U8G2_GLYPH_CACHE_SIZE];
-    u8g2_font_source_t glyph_sources[U8G2_GLYPH_SOURCE_CACHE_SIZE];
-    uint8_t glyph_source, glyph_source_next;
-#endif
-    uint32_t glyph_cache_end[U8G2_GLYPH_CACHE_SIZE];
+    u8g2_font_placeholder_t placeholder;
     uint32_t glyph_end_offset;
 
     u8g2_font_decode_t font_decode; /* new font decode structure */
@@ -235,6 +223,19 @@ typedef struct _u8g2_font_t {
 
     void (*draw_hv_line)(struct _u8g2_font_t* u8g2, int16_t x, int16_t y, int16_t len, uint8_t dir, uint16_t color);
     // 绘制水平/垂直线的回调函数
+
+    /* Keep the large caches after the frequently accessed decoder fields. */
+#if !U8G2_INTERNAL_FONTS_ONLY
+    uint8_t font_cache[U8G2_FONT_CACHE_SIZE];
+#endif
+    uint16_t glyph_cache_encoding[U8G2_GLYPH_CACHE_SIZE];
+    uint32_t glyph_cache_offset[U8G2_GLYPH_CACHE_SIZE];
+    /* Zero is invalid. External fonts store the source slot plus one. */
+    uint8_t glyph_cache_valid[U8G2_GLYPH_CACHE_SIZE];
+#if !U8G2_INTERNAL_FONTS_ONLY
+    u8g2_font_source_t glyph_sources[U8G2_GLYPH_SOURCE_CACHE_SIZE];
+#endif
+    uint32_t glyph_cache_end[U8G2_GLYPH_CACHE_SIZE];
 } u8g2_font_t;
 
 // 检查指定编码的字形是否存在

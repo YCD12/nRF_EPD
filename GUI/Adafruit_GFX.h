@@ -66,8 +66,6 @@ typedef struct {
     GFX_Rotate rotation;  // Display rotation (0 thru 3)
                           // 显示旋转角度（0到3）
 
-    // U8G2字体渲染引擎 | U8G2 font rendering engine
-    u8g2_font_t u8g2;
     int16_t tx, ty;     // current position for the print command
                         // print命令的当前位置（文本光标位置）
     uint16_t encoding;  // the unicode, detected by the utf-8 decoder
@@ -85,6 +83,9 @@ typedef struct {
     int16_t clip_left, clip_top, clip_right, clip_bottom;
     int16_t current_page;     // index of the current drawing page 当前绘制页的索引
     int16_t total_pages;      // total number of pages to be drawn 需要绘制的总页数
+
+    // U8G2字体渲染引擎 | U8G2 font rendering engine
+    u8g2_font_t u8g2;
 } Adafruit_GFX;
 
 // =============================================================================

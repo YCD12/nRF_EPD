@@ -82,7 +82,13 @@ int main(void)
     for (unsigned i = 0U; i < sizeof(bytes); i++) assert(bytes[i] == (uint8_t)(0x12F8U + i));
     assert(fm25q04b_read(FM25Q04B_SIZE_BYTES - 2U, bytes, 3U) == NRF_ERROR_INVALID_ADDR);
     assert(fm25q04b_read(FM25Q04B_SIZE_BYTES, NULL, 0U) == NRF_SUCCESS);
+    fm25q04b_region_t region = {FM25Q04B_SIZE_BYTES - 2U, UINT32_MAX};
+    assert(fm25q04b_read_region(&region, 1U, bytes, 2U) == NRF_ERROR_INVALID_ADDR);
+    assert(fm25q04b_read_region(&region, UINT32_MAX - 1U, bytes, 1U) == NRF_ERROR_INVALID_ADDR);
+    assert(fm25q04b_read_region(&region, 2U, NULL, 0U) == NRF_SUCCESS);
     assert(reads == 3U);
+    assert(fm25q04b_read_region(&region, 1U, bytes, 1U) == NRF_SUCCESS);
+    assert(reads == 4U && bytes[0] == 0xFFU);
     waited = 0;
     assert(fm25q04b_write(0, bytes, 256) == NRF_SUCCESS);
     assert(programs == 1 && !memcmp(programmed, bytes, 256));

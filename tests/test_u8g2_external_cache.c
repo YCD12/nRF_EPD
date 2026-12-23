@@ -172,6 +172,28 @@ static void test_source_switch_and_revision(void) {
     assert(!u8g2_IsGlyph(&ctx, 'A') && u8g2_IsGlyph(&ctx, 'B'));
 }
 
+static void test_retry_on_second_source_keeps_cached_glyph(void) {
+    uint8_t a[64], b[512];
+    make_font(a, sizeof(a), 0);
+    make_font(b, sizeof(b), 237);
+    b[260] = 'B';
+    mock_font_t ma = {a, sizeof(a), 0, 0, 0}, mb = {b, sizeof(b), 0, 0, 0};
+    u8g2_font_source_t sa = {NULL, sizeof(a), mock_read, &ma, 1};
+    u8g2_font_source_t sb = {NULL, sizeof(b), mock_read, &mb, 1};
+    u8g2_font_t ctx = {0};
+    u8g2_SetExternalFont(&ctx, &sa);
+    assert(!u8g2_IsGlyph(&ctx, 'B'));
+    u8g2_SetExternalFont(&ctx, &sb);
+    mb.fail_reads = 1U;
+    assert(u8g2_IsGlyph(&ctx, 'B') && ctx.font_frame_io_error);
+    /* A lookup in the first block evicts the bytes, but not the glyph offset. */
+    assert(!u8g2_IsGlyph(&ctx, '0'));
+    unsigned calls = mb.calls;
+    assert(u8g2_IsGlyph(&ctx, 'B') && mb.calls == calls);
+    u8g2_SetExternalFont(&ctx, &sa);
+    assert(!u8g2_IsGlyph(&ctx, 'B'));
+}
+
 static void test_frame_io_error_survives_glyph_and_source_recovery(void) {
     uint8_t a[512], b[64];
     make_font(a, sizeof(a), 237);
@@ -225,6 +247,7 @@ int main(void) {
     test_external_font_retries_multiple_transient_errors();
     test_external_font_reloads_invalid_header_for_same_source();
     test_source_switch_and_revision();
+    test_retry_on_second_source_keeps_cached_glyph();
     test_frame_io_error_survives_glyph_and_source_recovery();
     test_stop_after_io_is_scoped_to_one_frame();
     puts("PASS: u8g2 external font block cache and retry");

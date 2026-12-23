@@ -53,7 +53,6 @@ static void u8g2_font_cache_reset(u8g2_font_t* u8g2) {
     unsigned i;
 
 #if !U8G2_INTERNAL_FONTS_ONLY
-    u8g2->font_cache_valid = 0;
     u8g2->font_cache_base = 0;
     u8g2->font_cache_length = 0;
 #endif
@@ -91,7 +90,7 @@ static void u8g2_select_glyph_source(u8g2_font_t *u8g2, const u8g2_font_source_t
     u8g2->glyph_source = slot;
     u8g2->glyph_sources[slot] = *source;
     for (unsigned i = 0; i < U8G2_GLYPH_CACHE_SIZE; ++i)
-        if (u8g2->glyph_cache_source[i] == slot) u8g2->glyph_cache_valid[i] = 0;
+        if (u8g2->glyph_cache_valid[i] == slot + 1U) u8g2->glyph_cache_valid[i] = 0;
 }
 
 #endif
@@ -163,9 +162,8 @@ static uint8_t u8g2_font_read_byte(u8g2_font_t* u8g2, uint32_t offset) {
         return 0;
     }
 
-    if (!u8g2->font_cache_valid ||
-        offset < u8g2->font_cache_base ||
-        offset >= u8g2->font_cache_base + u8g2->font_cache_length) {
+    /* An empty block has length zero, including immediately after a switch. */
+    if (offset - u8g2->font_cache_base >= u8g2->font_cache_length) {
         /* The cache size follows the SPI payload limit and is not required
          * to be a power of two.  Use arithmetic block alignment instead of
          * a bit mask so a cache miss maps to one FM25Q04B read. */
@@ -187,7 +185,6 @@ static uint8_t u8g2_font_read_byte(u8g2_font_t* u8g2, uint32_t offset) {
 
         u8g2->font_cache_base = base;
         u8g2->font_cache_length = (uint16_t)length;
-        u8g2->font_cache_valid = 1;
     }
 
     return u8g2->font_cache[offset - u8g2->font_cache_base];
@@ -603,6 +600,8 @@ static uint32_t u8g2_font_get_glyph_data(u8g2_font_t* u8g2, uint16_t encoding) {
         /* 支持新的 Unicode 查找表 */
 
         font += u8g2->font_info.start_pos_unicode;
+        /* The table starts at 23 + a 16-bit offset and its span is 16-bit,
+         * so the four-byte entry end cannot wrap a uint32_t. */
         unicode_lookup_table = font;
 
         /* u8g2 issue 596: search for the glyph start in the unicode lookup table */
@@ -616,8 +615,7 @@ static uint32_t u8g2_font_get_glyph_data(u8g2_font_t* u8g2, uint16_t encoding) {
                 table_end = unicode_lookup_table + delta;
             }
             if (e <= previous || delta == 0U || font >= limit ||
-                delta >= limit - font || unicode_lookup_table > table_end ||
-                table_end - unicode_lookup_table < 4U) {
+                delta >= limit - font || unicode_lookup_table + 4U > table_end) {
                 u8g2->font_read_error = 1U;
                 return U8G2_FONT_INVALID_OFFSET;
             }
@@ -655,6 +653,16 @@ static uint32_t u8g2_font_get_glyph_data(u8g2_font_t* u8g2, uint16_t encoding) {
     return U8G2_FONT_INVALID_OFFSET;
 }
 
+/* A read retry may reset the active slot, so get the tag again on insertion. */
+static uint8_t glyph_source_tag(const u8g2_font_t *u8g2) {
+#if U8G2_INTERNAL_FONTS_ONLY
+    (void)u8g2;
+    return 1U;
+#else
+    return u8g2->glyph_source + 1U;
+#endif
+}
+
 /* An external-font read can fail transiently while another SPI client is
  * finishing a transaction.  A genuine missing glyph leaves font_read_error
  * clear; only retry I/O failures so the fixed-width placeholder semantics are
@@ -679,10 +687,7 @@ static uint32_t u8g2_font_find_glyph(u8g2_font_t* u8g2, uint16_t encoding) {
     }
 
     for (i = 0U; i < U8G2_GLYPH_CACHE_SIZE; i++) {
-        if (u8g2->glyph_cache_valid[i] &&
-#if !U8G2_INTERNAL_FONTS_ONLY
-            u8g2->glyph_cache_source[i] == u8g2->glyph_source &&
-#endif
+        if (u8g2->glyph_cache_valid[i] == glyph_source_tag(u8g2) &&
             u8g2->glyph_cache_encoding[i] == encoding) {
             u8g2->glyph_end_offset = u8g2->glyph_cache_end[i];
             return u8g2->glyph_cache_offset[i];
@@ -698,10 +703,7 @@ static uint32_t u8g2_font_find_glyph(u8g2_font_t* u8g2, uint16_t encoding) {
                 u8g2->glyph_cache_encoding[cache_slot] = encoding;
                 u8g2->glyph_cache_offset[cache_slot] = glyph_offset;
                 u8g2->glyph_cache_end[cache_slot] = u8g2->glyph_end_offset;
-                u8g2->glyph_cache_valid[cache_slot] = 1U;
-#if !U8G2_INTERNAL_FONTS_ONLY
-                u8g2->glyph_cache_source[cache_slot] = u8g2->glyph_source;
-#endif
+                u8g2->glyph_cache_valid[cache_slot] = glyph_source_tag(u8g2);
                 u8g2->glyph_cache_next =
                     (uint8_t)((cache_slot + 1U) % U8G2_GLYPH_CACHE_SIZE);
             }
@@ -880,7 +882,7 @@ void u8g2_SetExternalFont(u8g2_font_t* u8g2, const u8g2_font_source_t* source) {
     u8g2->placeholder_enabled = 0;
     u8g2->font_info_valid = 0U;
     u8g2->font_info = (u8g2_font_info_t){0};
-    u8g2->font_cache_valid = 0;
+    u8g2->font_cache_length = 0;
     u8g2->font_read_error = 0;
     u8g2_select_glyph_source(u8g2, source);
     u8g2_read_font_info(u8g2);

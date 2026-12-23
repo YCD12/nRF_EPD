@@ -166,9 +166,7 @@ static ret_code_t fm25q04b_page_program(uint32_t address, const uint8_t* data, s
     if (length == 0) {
         return NRF_SUCCESS;
     }
-    if (length > FM25Q04B_SPI_PAYLOAD_MAX ||
-        length > FM25Q04B_PAGE_SIZE ||
-        (address % FM25Q04B_PAGE_SIZE) + length > FM25Q04B_PAGE_SIZE) {
+    if (length > FM25Q04B_PAGE_SIZE - address % FM25Q04B_PAGE_SIZE) {
         return NRF_ERROR_INVALID_LENGTH;
     }
 
@@ -414,16 +412,10 @@ int fm25q04b_read_region(const void* context, uint32_t offset, uint8_t* data, si
     if (offset > region->length || length > (size_t)(region->length - offset)) {
         return (int)NRF_ERROR_INVALID_ADDR;
     }
-    if (length > 0) {
-        size_t flash_remaining;
-
-        if (region->base_address >= FM25Q04B_SIZE_BYTES) {
-            return (int)NRF_ERROR_INVALID_ADDR;
-        }
-        flash_remaining = (size_t)(FM25Q04B_SIZE_BYTES - region->base_address);
-        if (offset > flash_remaining || length > flash_remaining - offset) {
-            return (int)NRF_ERROR_INVALID_ADDR;
-        }
+    /* Guard the addition before delegating the physical length check to read(). */
+    if (length && (region->base_address >= FM25Q04B_SIZE_BYTES ||
+                   offset >= FM25Q04B_SIZE_BYTES - region->base_address)) {
+        return (int)NRF_ERROR_INVALID_ADDR;
     }
 
     ret = fm25q04b_read(region->base_address + offset, data, length);
