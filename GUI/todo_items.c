@@ -27,6 +27,7 @@ enum { TODO_UNAVAILABLE, TODO_READY, TODO_RETRY };
 static volatile uint8_t m_state;
 static volatile bool m_snapshot_valid;
 static todo_selection_t m_snapshot;
+volatile uint32_t todo_next_check;
 
 static bool bytes_zero(const uint8_t *bytes, size_t length)
 {
@@ -101,6 +102,7 @@ void todo_items_invalidate(void) { m_snapshot_valid = false; }
 
 void todo_items_reset(void)
 {
+    todo_next_check = 0U;
     /* Hide the list before clearing any metadata visible to the timer. */
     m_state = TODO_UNAVAILABLE;
     todo_items_invalidate();
@@ -261,7 +263,7 @@ todo_phase_t todo_items_phase(uint8_t index, uint32_t now)
 {
     if (!todo_items_ready() || index >= m_count) return TODO_PHASE_HIDDEN;
     return todo_phase_at(m_flags[index], m_items[index].start, m_items[index].end, now,
-                         m_lead_seconds, m_retain_seconds);
+                         m_lead_seconds, m_retain_seconds, NULL);
 }
 
 uint8_t todo_items_daily_count(uint32_t now)
@@ -291,10 +293,12 @@ bool todo_items_select(uint32_t now, bool time_valid, todo_selection_t *selectio
     if (selection == NULL) return false;
     memset(selection, 0, sizeof(*selection));
     if (!todo_items_ready()) return false;
+    uint32_t next = now + 60U;
     for (uint8_t i = 0U; i < m_count; i++) {
         uint8_t index = m_order[i];
         if (!time_valid && !(m_flags[index] & TODO_ITEM_PERMANENT)) break;
-        todo_phase_t phase = todo_items_phase(index, now);
+        todo_phase_t phase = todo_phase_at(m_flags[index], m_items[index].start, m_items[index].end,
+                                           now, m_lead_seconds, m_retain_seconds, &next);
         if (phase == TODO_PHASE_HIDDEN) continue;
         selection->active_count++;
         if (selection->count >= m_limit) continue;
@@ -303,6 +307,7 @@ bool todo_items_select(uint32_t now, bool time_valid, todo_selection_t *selectio
         selection->id[row] = m_items[index].id;
         selection->phase[row] = (uint8_t)phase;
     }
+    todo_next_check = next;
     selection->queued_count = (uint8_t)(selection->active_count - selection->count);
     selection->daily_count = time_valid ? todo_items_daily_count(now) : selection->active_count;
     return true;

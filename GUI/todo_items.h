@@ -59,14 +59,34 @@ typedef enum {
 } todo_phase_t;
 
 /* Remaining-time comparisons also handle windows at the uint32_t limits. */
+/* Earliest transition found by the last selection pass. The scheduler
+ * also bounds sleep by the next local minute and watchdog deadline. */
+extern volatile uint32_t todo_next_check;
+
 static inline todo_phase_t todo_phase_at(uint8_t flags, uint32_t start, uint32_t end,
-                                         uint32_t now, uint32_t lead_s, uint32_t retain_s)
+                                         uint32_t now, uint32_t lead_s, uint32_t retain_s, uint32_t *next)
 {
     if (flags & TODO_ITEM_COMPLETED) return TODO_PHASE_HIDDEN;
     if (flags & TODO_ITEM_PERMANENT) return TODO_PHASE_RESIDENT;
-    if (now >= end) return now - end < retain_s ? TODO_PHASE_EXPIRED : TODO_PHASE_HIDDEN;
-    if (now >= start) return TODO_PHASE_ACTIVE;
-    return start - now <= lead_s ? TODO_PHASE_UPCOMING : TODO_PHASE_HIDDEN;
+    uint32_t change;
+    todo_phase_t phase;
+    if (now >= end) {
+        if (now - end >= retain_s) return TODO_PHASE_HIDDEN;
+        phase = TODO_PHASE_EXPIRED;
+        change = end + retain_s;
+    } else if (now >= start) {
+        phase = TODO_PHASE_ACTIVE;
+        change = end;
+    } else if (start - now <= lead_s) {
+        phase = TODO_PHASE_UPCOMING;
+        change = start;
+    } else {
+        phase = TODO_PHASE_HIDDEN;
+        change = start - lead_s;
+    }
+    /* Compare distances so retention across UINT32_MAX cannot wrap early. */
+    if (next && change - now < *next - now) *next = change;
+    return phase;
 }
 
 typedef struct {

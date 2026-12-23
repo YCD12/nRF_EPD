@@ -14,6 +14,7 @@
 #define BLE_CONN_HANDLE_INVALID 65535U
 #define EPD_DRIVER_IC_UC8179 1U
 #define EPD_ANNOTATIONS_RX_TIMEOUT_S 10U
+static uint32_t last_poll;
 #define LOW_BATTERY_POLL_INTERVAL_S 10U
 #define NRF_LOG_INFO(...) ((void)0)
 #define NRF_LOG_ERROR(...) ((void)0)

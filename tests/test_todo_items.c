@@ -640,6 +640,11 @@ static void test_phases_and_refresh_boundaries(void)
     assert(todo_items_phase(2U, 2000U) == TODO_PHASE_HIDDEN);
     assert(todo_items_phase(3U, 2000U) == TODO_PHASE_HIDDEN);
     assert(todo_items_phase(4U, 2000U) == TODO_PHASE_HIDDEN);
+    for (uint32_t t = 1939U; t < 2260U; ++t) {
+        select_at(t);
+        uint32_t edge = t < 1940U ? 1940U : t < 2000U ? 2000U : t < 2200U ? 2200U : 2260U;
+        assert(todo_next_check == (edge - t < 60U ? edge : t + 60U));
+    }
     todo_selection_t s = select_at(1940U);
     assert(s.count == 2U && s.active_count == 2U && s.daily_count == 2U);
     assert(s.id[0] == 2U && s.phase[0] == TODO_PHASE_RESIDENT);

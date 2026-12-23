@@ -193,7 +193,7 @@ subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) +
 subprocess.run([str(exe.resolve())], check=True)
 
 radio_source = (ROOT / 'main.c').read_text(encoding='utf-8')
-radio_handlers = function(source, 'ble_epd_minute_idle') + '\n'.join(function(radio_source, name) for name in (
+radio_handlers = function(source, 'ble_epd_idle_seconds') + '\n'.join(function(radio_source, name) for name in (
     'advertising_start', 'clock_set_period', 'advertising_process', 'gpiote_disable_wakeup', 'GPIOTE_IRQHandler',
     'setup_wakeup_pin', 'disconnect_for_run', 'on_adv_evt', 'boot_discovery_write'))
 # Exercise the actual GAP transitions and GATT write dispatch. Substituting

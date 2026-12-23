@@ -2328,6 +2328,14 @@ function updateButtonStatus(forceDisabled = false) {
     busy: !!(forceDisabled || DeviceOperations.current), generation: connectionGeneration, deviceId: bleDevice?.id || '',
     lite: !!(deviceCapabilities & (1 << 9)),
     liteCapacity: liteCalendarCapacity,
+    name: bleDevice?.name, profile: deviceProfileLabel(),
+    resolution: deviceIsLite420() ? '400 × 300' : deviceCapabilitiesKnown && (deviceCapabilities >>> 14) < 2 ? '800 × 480' : '',
+    mode: confirmedDisplayMode == null ? '' : displayModeName(confirmedDisplayMode),
+    timeState: () => deviceTimeStatus?.needsSync ? '需要校时' :
+      modeTimeConfirmed || deviceTimeStatus ? '设备时间已确认' : '',
+    broadcastMs: savedBroadcastInterval == null ? null : savedBroadcastInterval * 0.625,
+    idleSeconds: liteIdleTimeout, modern: EpdFirmwarePolicy.isNewFirmware(appVersion),
+    tasks: deviceSupports(3), labels: deviceSupports(4),
     syncClock: owner => syncBeforeDisconnect(owner),
     readInventory: async owner => {
       if (!(deviceCapabilities & (1 << 9))) return readCalendarInventory(owner);

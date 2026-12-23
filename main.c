@@ -1055,6 +1055,9 @@ static void clock_set_period(uint32_t ticks)
 }
 
 /* Evaluate only while disconnected. The SoftDevice owns the active link. */
+#if defined(__GNUC__) && !EPD_IS_LITE
+__attribute__((noinline))
+#endif
 static void advertising_process(void)
 {
     if (m_conn_handle != BLE_CONN_HANDLE_INVALID || m_dfu_pending) {
@@ -1093,11 +1096,11 @@ static void advertising_process(void)
     /* The SoftDevice sends advertisements independently. Boot discovery
      * expires by uptime, so keep its original cadence until it ends. */
     uint32_t ticks = CLOCK_TIMER_INTERVAL;
-    if (!discovering && m_conn_handle == BLE_CONN_HANDLE_INVALID &&
-        ble_epd_minute_idle(&m_epd, now)) {
+    uint32_t seconds = (!discovering && m_conn_handle == BLE_CONN_HANDLE_INVALID)
+                           ? ble_epd_idle_seconds(&m_epd, now) : 0U;
+    if (seconds) {
         /* Stay within half the watchdog period. Every advertising edge and
          * midnight rollover falls on a local minute boundary. */
-        uint32_t seconds = 60U - now % 60U;
         uint32_t limit = WDT_CONFIG_RELOAD_VALUE / 2000U;
         ticks = (seconds < limit ? seconds : limit) * TIMER_TICKS(1000U);
     }

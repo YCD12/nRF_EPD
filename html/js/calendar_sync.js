@@ -184,7 +184,129 @@
     return source && Number.isInteger(min) && Number.isInteger(max) && min <= max && covers(source, min) && covers(source, max)
       ? { min, max, count: max - min + 1 } : null;
   }
+  function syncControls() {
+    const button = $('syncSelected');
+    if (!button) return;
+    const c = connection;
+    const online = c.ready && c.modern;
+    const locked = !online || c.busy || running;
+    const summary = $('syncOverview');
+    summary.textContent = !c.ready ? '连接后查看设备状态。' : [
+      c.name, c.profile, c.resolution, $('firmwareVersion')?.innerText, $('batteryVoltage')?.innerText,
+      c.mode && '最近确认模式 ' + c.mode, c.timeState?.(),
+      c.tasks && root.TodoCalendar?.items && '本地待办 ' + root.TodoCalendar.items.length + ' 条',
+      c.labels && root.CalendarAnnotations?.annotations && '本地标注 ' + root.CalendarAnnotations.annotations.length + ' 条',
+      c.broadcastMs != null && '已存广播间隔 ' + c.broadcastMs + ' ms',
+      c.idleSeconds != null && (c.idleSeconds ? '空闲 ' + c.idleSeconds + ' 秒断开' : '一直连接'),
+      !online && '此固件不支持批量同步'
+    ].filter(Boolean).join(' · ');
+    for (const [id, enabled] of [['syncAnnual', c.lite || c.full], ['syncTasks', c.tasks], ['syncLabels', c.labels]]) {
+      const input = $(id);
+      input.disabled = locked || !enabled;
+      if (!enabled) input.checked = false;
+    }
+    $('syncClockOnly').disabled = locked || $('syncAnnual').checked;
+    button.disabled = locked || !['syncClockOnly', 'syncAnnual', 'syncTasks', 'syncLabels'].some(id => $(id).checked);
+  }
+
+  function sameBytes(a, b) {
+    return b != null && a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+
+  async function syncSelected() {
+    if ($('syncSelected').disabled || running || connection.busy || !connection.ready) return;
+    const c = connection, todo = root.TodoCalendar, labels = root.CalendarAnnotations;
+    const tasks = $('syncTasks').checked, annotations = $('syncLabels').checked;
+    const annual = $('syncAnnual').checked, clock = $('syncClockOnly').checked;
+    const output = $('syncResult'), completed = [];
+    const same = () => connection.ready && c.generation === connection.generation && c.deviceId === connection.deviceId;
+    const report = message => {
+      if (same()) output.textContent = [...completed, message].filter(Boolean).join(' · ');
+    };
+    let owner;
+    const check = () => {
+      if (!same()) throw new Error('连接已变化');
+      root.DeviceOperations.assert(owner);
+    };
+    const plans = [];
+    const verify = () => {
+      check();
+      for (const plan of plans) {
+        if (!sameBytes(plan.bytes, plan.pack())) throw new Error(plan.title + '已修改，请重新比较');
+      }
+    };
+    try {
+      running = true;
+      owner = root.DeviceOperations.begin('calendar-sync');
+      syncControls();
+      if (tasks) {
+        const pack = () => { todo.assertEditorApplied(); return todo.packForDevice(); };
+        if (!todo.items.length) throw new Error('本地待办为空，请取消勾选或单独清除');
+        plans.push({ title: '待办', pack, bytes: pack(), count: todo.items.length,
+          read: () => todo.usesInternalStorage() ? root.litePersonalRead(5, owner) : root.ExternalResourceInstaller.readTodo(owner),
+          write: () => todo.save(owner) });
+      }
+      if (annotations) {
+        const pack = () => {
+          if (labels.draftState().editing) throw new Error('请先应用或取消正在编辑的标注');
+          return labels.pack();
+        };
+        if (!labels.annotations.length) throw new Error('本地标注为空，请取消勾选或单独清除');
+        plans.push({ title: '标注', pack, bytes: pack(), count: labels.annotations.length,
+          read: async () => {
+            const items = await labels.readDeviceAnnotations(owner);
+            return items === false ? false : labels.pack(items, { preserveLegacyCorners: true });
+          },
+          write: () => labels.saveOperation(owner) });
+      }
+      const changes = [];
+      for (const plan of plans) {
+        report('正在核对' + plan.title);
+        const saved = await plan.read();
+        verify();
+        if (saved !== null && !(saved instanceof Uint8Array)) throw new Error(plan.title + '回读失败');
+        if (sameBytes(plan.bytes, saved)) completed.push(plan.title + '一致，已跳过');
+        else changes.push(plan);
+      }
+      const summary = changes.map(p => p.title + ' ' + p.count + ' 条（替换设备清单）');
+      if (annual) summary.unshift('校时并联网核对今年日历，按需补齐历法和替换休班表');
+      else if (clock) summary.unshift('校准时间');
+      if (summary.length && !root.confirm('同步至 ' + (c.name || '当前设备') + '？\n' + summary.join('\n'))) {
+        report('已取消'); return;
+      }
+      verify();
+      if (annual) {
+        if (!await quickSync(owner)) throw new Error('日历未全部完成，请查看日历同步提示');
+        completed.push('日历已核对');
+      } else if (clock) {
+        report('正在校时');
+        if (!await c.syncClock(owner)) throw new Error('时间未确认');
+        completed.push('时间已确认');
+      }
+      verify();
+      for (const plan of changes) {
+        report('正在写入' + plan.title);
+        if (await plan.write() !== true) throw new Error(plan.title + '未确认，请查看对应页面');
+        check();
+        completed.push(plan.title + '已保存');
+        verify();
+      }
+      report('核对完成');
+    } catch (error) {
+      report('已停止，' + error.message);
+    } finally {
+      if (owner) root.DeviceOperations.end(owner);
+      running = false;
+      controls();
+    }
+  }
+
+  $('syncCenter')?.addEventListener('change', syncControls);
+  $('syncCenter')?.addEventListener('toggle', syncControls);
+  $('syncSelected')?.addEventListener('click', syncSelected);
+
   function controls() {
+    syncControls();
     const quick = $('calendarQuickSync');
     if (quick) quick.disabled = !connection.ready || connection.busy || running ||
       !(connection.full || connection.lite);
@@ -205,6 +327,10 @@
   }
   function updateConnection(next) {
     if (connection.generation !== next.generation || connection.deviceId !== next.deviceId) {
+      if ($('syncResult')) {
+        $('syncResult').textContent = running ? '连接已变化，请重新核对已写入的内容。' : '';
+        for (const id of ['syncTasks', 'syncLabels', 'syncAnnual']) $(id).checked = false;
+      }
       const summary = $('calendarQuickStatus');
       if (summary) summary.textContent = next.connected ? '同步今年的时间、农历节气和休班安排。' : '连接后可同步今年的日历数据。';
     }
@@ -242,11 +368,11 @@
     }
   }
   // Keep this shortcut independent of the manual file, range and holiday year.
-  async function quickSync() {
-    if (running || !connection.ready || connection.busy || !(connection.full || connection.lite)) return;
+  async function quickSync(parent = null) {
+    if ((!parent && (running || connection.busy)) || !connection.ready || !(connection.full || connection.lite)) return;
     const year = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date()));
     const status = $('calendarQuickStatus'), current = connection;
-    if (!root.confirm('校准时间并核对 ' + year + ' 年农历、节气和中国休班安排？将联网查询，按需补齐缺失历法并替换旧年度表。不会修改待办或日期标注。')) return;
+    if (!parent && !root.confirm('校准时间并核对 ' + year + ' 年农历、节气和中国休班安排？将联网查询，按需补齐缺失历法并替换旧年度表。不会修改待办或日期标注。')) return;
     const same = () => connection.ready && current.generation === connection.generation &&
       current.deviceId === connection.deviceId;
     const completed = [];
@@ -260,7 +386,7 @@
     };
     running = true;
     try {
-      owner = root.DeviceOperations.begin('calendar-sync');
+      owner = parent || root.DeviceOperations.begin('calendar-sync');
       report('正在校时');
       if (!await current.syncClock(owner)) throw new Error('时间未确认，请重试');
       check();
@@ -294,7 +420,7 @@
       } else completed.push('农历节气已核对');
       if (inventory.holidayYear > year) {
         report('已保留 ' + inventory.holidayYear + ' 年休班安排');
-        return;
+        return true;
       }
       report('正在获取 ' + year + ' 年休班安排');
       const result = await root.ChinaHolidays.fetchYear(year);
@@ -312,11 +438,12 @@
         if (saved !== true && typeof saved?.changed !== 'boolean') throw new Error('年度表写入未确认');
       }
       report(year + ' 年休班安排已核对');
+      return true;
     } catch (error) {
       report('未全部完成：' + error.message);
     } finally {
-      if (owner) root.DeviceOperations.end(owner);
-      running = false;
+      if (!parent && owner) root.DeviceOperations.end(owner);
+      if (!parent) running = false;
       controls();
     }
   }
@@ -357,7 +484,7 @@
 
   for (const field of yearFields()) field?.addEventListener('input', controls);
   $('calendarDataFile')?.addEventListener('change', loadSource);
-  $('calendarQuickSync')?.addEventListener('click', quickSync);
+  $('calendarQuickSync')?.addEventListener('click', () => quickSync());
   $('syncCalendarData')?.addEventListener('click', synchronize);
   $('calendarDataBackup')?.addEventListener('click', () => {
     if (!backup) return;

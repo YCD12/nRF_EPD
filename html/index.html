@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261222k">
+	<link rel="stylesheet" href="css/main.css?v=20261222l">
 </head>
 
 <body class="workspace-shell">
@@ -178,6 +178,21 @@
 				<button type="button" id="calendarQuickSync" class="secondary" disabled>同步今年日历</button>
 				<span id="calendarQuickStatus" class="field-hint" role="status">连接后可校时、核对农历节气和休班安排。</span>
 			</div>
+			<details class="help-details local-devices" id="syncCenter">
+				<summary>设备总览与同步</summary>
+				<p id="syncOverview" class="section-note">连接后查看设备状态。</p>
+				<div class="checkbox-options">
+					<label><input type="checkbox" id="syncClockOnly" checked>校准时间</label>
+					<label><input type="checkbox" id="syncAnnual">今年日历和休班（联网，含校时）</label>
+					<label><input type="checkbox" id="syncTasks">待办清单</label>
+					<label><input type="checkbox" id="syncLabels">日期标注</label>
+				</div>
+				<p class="field-hint">待办和标注以本地清单为准。先读取设备比较，确认后只写入不同的清单并按需补字。空清单请在对应页面单独清除。布局和完整字库请在设备资源页管理。</p>
+				<div class="flex-group">
+					<button type="button" id="syncSelected" class="secondary" disabled>同步所选内容</button>
+					<span id="syncResult" class="field-hint" role="status"></span>
+				</div>
+			</details>
 			<details class="help-details local-devices" id="localDevices">
 				<summary>我的设备与本地方案</summary>
 				<p class="field-hint">成功连接过的设备会列在这里。备注和方案仅保存在此浏览器，切换设备不会自动替换编辑内容。</p>
@@ -970,27 +985,27 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261222k"></script>
-	<script defer src="js/china_holidays.js?v=20261222k"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261222k"></script>
-	<script defer src="js/calendar_sync.js?v=20261222k"></script>
-	<script defer id="ditherScript" src="js/dithering.js?v=20261222k"></script>
-	<script defer src="js/paint.js?v=20261222k"></script>
-	<script defer src="js/paint_schedule.js?v=20261222k"></script>
-	<script defer src="js/crop.js?v=20261222k"></script>
-	<script defer src="js/rle.js?v=20261222k"></script>
-	<script defer src="js/ble_transfer.js?v=20261222k"></script>
-	<script defer src="js/calendar_annotations.js?v=20261222k"></script>
-	<script defer src="js/resource_store.js?v=20261222k"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261222k"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261222k"></script>
-	<script defer src="js/resource_builder.js?v=20261222k"></script>
-	<script defer src="js/todo_sync.js?v=20261222k"></script>
-	<script defer src="js/todo_planner.js?v=20261222k"></script>
-	<script defer src="js/todo_calendar.js?v=20261222k"></script>
-	<script defer src="js/console_ui.js?v=20261222k"></script>
-	<script defer src="js/first_use.js?v=20261222k"></script>
-	<script defer src="js/site_statistics.js?v=20261222k"></script>
+	<script defer src="js/main.js?v=20261222l"></script>
+	<script defer src="js/china_holidays.js?v=20261222l"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261222l"></script>
+	<script defer src="js/calendar_sync.js?v=20261222l"></script>
+	<script defer id="ditherScript" src="js/dithering.js?v=20261222l"></script>
+	<script defer src="js/paint.js?v=20261222l"></script>
+	<script defer src="js/paint_schedule.js?v=20261222l"></script>
+	<script defer src="js/crop.js?v=20261222l"></script>
+	<script defer src="js/rle.js?v=20261222l"></script>
+	<script defer src="js/ble_transfer.js?v=20261222l"></script>
+	<script defer src="js/calendar_annotations.js?v=20261222l"></script>
+	<script defer src="js/resource_store.js?v=20261222l"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261222l"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261222l"></script>
+	<script defer src="js/resource_builder.js?v=20261222l"></script>
+	<script defer src="js/todo_sync.js?v=20261222l"></script>
+	<script defer src="js/todo_planner.js?v=20261222l"></script>
+	<script defer src="js/todo_calendar.js?v=20261222l"></script>
+	<script defer src="js/console_ui.js?v=20261222l"></script>
+	<script defer src="js/first_use.js?v=20261222l"></script>
+	<script defer src="js/site_statistics.js?v=20261222l"></script>
 </body>
 
 </html>

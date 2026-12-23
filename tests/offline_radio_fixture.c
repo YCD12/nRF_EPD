@@ -93,11 +93,14 @@ typedef struct {
     epd_config_t config;
     struct { unsigned value_handle, cccd_handle; } char_handles;
     uint32_t last_refresh_start;
+    bool gpio_connection_ref, picture_entry_pending, lite_todo_check_pending;
     bool disconnect_pending, low_battery_screen_active, battery_poll_pending, battery_blink_pending;
     struct { bool pending, processing, scheduled; } display_queue;
 } ble_epd_t;
 static ble_epd_t m_epd;
 static bool retry;
+static uint32_t last_poll, todo_next_check;
+#define todo_items_load_pending() false
 static bool epd_resource_idle(const ble_epd_t *epd) { return quiet; }
 static bool epd_display_retry_scheduled(void) { return retry; }
 #if EPD_IS_LITE
@@ -254,6 +257,14 @@ int main(void)
     m_epd.low_battery_screen_active=false;
     retry=true; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
     retry=false;
+    m_epd.config.display_mode=MODE_PICTURE;
+    last_poll=uptime; advertising_process(); assert(interval==30000);
+    last_poll=uptime-57U; advertising_process(); assert(interval==3000);
+    last_poll=uptime-60U; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
+    m_epd.config.display_mode=MODE_TODO;
+    todo_next_check=now+7U; advertising_process(); assert(interval==7000);
+    todo_next_check=now+59U; advertising_process(); assert(interval==30000);
+    todo_next_check=now; advertising_process(); assert(interval==CLOCK_TIMER_INTERVAL);
     for (unsigned mode=MODE_PICTURE; mode<=MODE_TODO; ++mode) {
         m_epd.config.display_mode=mode;
         m_epd.last_refresh_start=now-1;
@@ -285,6 +296,19 @@ int main(void)
     }
     assert(now==86400 && radio_seconds==600 && starts==baseline+4 && stops==5);
     assert(wakes==2880U);
+    settings.adv_policy=ADV_OFF;
+    for (unsigned i=0; i<2; ++i) {
+        m_epd.config.display_mode=i ? MODE_TODO : MODE_PICTURE;
+        unsigned ticks=0;
+        for (now=0; now<86400; now+=interval/1000U) {
+            uptime=now; last_poll=now-now%60; todo_next_check=now+60;
+            advertising_process();
+            assert(interval==30000);
+            ++ticks;
+        }
+        assert(ticks==2880U);
+    }
+    m_epd.config.display_mode=MODE_CALENDAR;
     settings.adv_policy=0;
     for (now=0; now<86400U; now+=interval/1000U) {
         advertising_process();

@@ -344,6 +344,7 @@ const CalendarAnnotations = {
     const editing = this._editingDate || this._labelComposing ||
       fields.some((value, index) => value !== defaults[index][1]);
     return {
+      editing: Boolean(editing),
       exists: Boolean(this.annotations.length || editing || stored !== null),
       signature: JSON.stringify([this.annotations, this._editingDate, this._labelComposing, fields, stored]),
     };
@@ -825,6 +826,7 @@ const CalendarAnnotations = {
     }
     if (owner) DeviceOperations.assert(owner);
     this.report(`已保存 ${new DataView(bytes.buffer).getUint16(6, true)} 条日期标注到外置 Flash`);
+    return true;
   },
 
   async clearDevice() {

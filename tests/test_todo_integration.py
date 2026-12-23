@@ -50,6 +50,7 @@ void ui_resources_stub_load(const uint8_t *bytes, size_t length);
 #define EPD_LED_OFF() ((void)0)
 #define EPD_LED_BLINK() ((void)0)
 #define EPD_ANNOTATIONS_RX_TIMEOUT_S 10U
+static uint32_t last_poll;
 #define LOW_BATTERY_POLL_INTERVAL_S 10U
 
 typedef struct epd_model epd_model_t;

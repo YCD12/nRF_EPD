@@ -40,6 +40,11 @@ async function check(browser) {
   const status = () => page.locator('#offlineStatus').innerText();
   await page.goto(base);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await click('#syncCenter > summary');
+  assert(await page.locator('#syncSelected').isDisabled());
+  assert(await page.locator('#syncClockOnly').isChecked());
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click('#syncCenter > summary');
   await click('#offlinePanel > summary');
   await page.waitForFunction(() => document.querySelector('#offlineStatus').textContent.includes('缺少'));
   await click('#offlineDownload');

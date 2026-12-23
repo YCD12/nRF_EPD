@@ -190,10 +190,16 @@ int16_t lite_annotation_text(Adafruit_GFX *gfx, const char *text, int16_t x,
                               x, baseline, width, color, false);
 }
 
+volatile uint32_t todo_next_check;
+
 static uint32_t select_todo(const uint8_t *data, uint32_t now, bool time_valid)
 {
     uint32_t selection = 0U;
-    if (!data) return selection;
+    uint32_t next = now + 60U;
+    if (!data) {
+        todo_next_check = next;
+        return selection;
+    }
 
     unsigned count = le16(data + 6);
     const uint8_t *records = data + TODO_ITEMS_HEADER_SIZE;
@@ -205,11 +211,12 @@ static uint32_t select_todo(const uint8_t *data, uint32_t now, bool time_valid)
         uint8_t flags = record[12];
         if (!time_valid && !(flags & TODO_ITEM_PERMANENT)) continue;
         todo_phase_t phase = todo_phase_at(flags, resource_get_u32(record + 4),
-                                           resource_get_u32(record + 8), now, lead_s, retain_s);
+                                           resource_get_u32(record + 8), now, lead_s, retain_s, &next);
         if (phase == TODO_PHASE_HIDDEN) continue;
         selection |= (uint32_t)phase << (3U * index);
         --available;
     }
+    todo_next_check = next;
     return selection;
 }
 

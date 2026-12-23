@@ -213,7 +213,7 @@ void ble_epd_idle_process(ble_epd_t *p_epd);
  */
 void ble_epd_sleep_prepare(ble_epd_t* p_epd);
 void ble_epd_process(ble_epd_t* p_epd);
-bool ble_epd_minute_idle(const ble_epd_t *p_epd, uint32_t now);
+uint32_t ble_epd_idle_seconds(const ble_epd_t *p_epd, uint32_t now);
 #if EPD_FEATURE_LITE_TODO
 bool ble_epd_lite_todo_check_ready(const ble_epd_t *p_epd);
 #endif

@@ -494,25 +494,44 @@ static bool epd_resource_idle(const ble_epd_t *p_epd)
            !epd_config_busy() && calendar_annotations_store_maintenance_ready();
 }
 
-/* A clock must catch up first, e.g. after disconnecting across a minute.
- * Pictures poll battery by uptime and TODO has independent deadlines. */
-bool ble_epd_minute_idle(const ble_epd_t *p_epd, uint32_t now)
+static uint32_t last_poll;
+
+/* Zero keeps the normal service tick. Never defer pending work or a
+ * missed deadline, even when main runs before the next timer callback. */
+uint32_t ble_epd_idle_seconds(const ble_epd_t *p_epd, uint32_t now)
 {
     display_mode_t mode = p_epd->config.display_mode;
-    return (mode == MODE_CALENDAR ||
-            (epd_is_clock_mode(mode) && p_epd->last_refresh_start / 60U == now / 60U)) &&
-           !p_epd->disconnect_pending && !p_epd->low_battery_screen_active &&
-           !p_epd->battery_poll_pending && !p_epd->battery_blink_pending &&
-           !p_epd->display_queue.pending && !p_epd->display_queue.processing &&
-           !p_epd->display_queue.scheduled && !epd_display_retry_scheduled() &&
+    if (p_epd->gpio_connection_ref || p_epd->picture_entry_pending ||
+        p_epd->disconnect_pending || p_epd->low_battery_screen_active ||
+        p_epd->battery_poll_pending || p_epd->battery_blink_pending ||
+        p_epd->display_queue.pending || p_epd->display_queue.processing ||
+        p_epd->display_queue.scheduled || epd_display_retry_scheduled() ||
 #if EPD_IS_LITE
-           !lite_nvm_busy() && !lite_broadcast_busy() &&
-           lite_time_shutdown_ready(timestamp(), app_uptime_seconds()) &&
+        lite_nvm_busy() || lite_broadcast_busy() ||
+        !lite_time_shutdown_ready(now, app_uptime_seconds()) ||
 #else
-           !epd_config_read_pending() && !epd_resources_load_pending() &&
-           !resource_protocol_entered() && !resource_transfer_busy() &&
+        epd_config_read_pending() || epd_resources_load_pending() ||
+        resource_protocol_entered() || resource_transfer_busy() ||
 #endif
-           epd_resource_idle(p_epd);
+        !epd_resource_idle(p_epd)) return 0;
+
+    uint32_t seconds = 60U - now % 60U;
+    uint32_t remaining;
+    if (mode == MODE_PICTURE) {
+        remaining = last_poll + 60U - app_uptime_seconds();
+    } else if (mode == MODE_TODO || epd_is_todo_mode(mode)) {
+#if EPD_IS_LITE
+        if (p_epd->lite_todo_check_pending) return 0;
+#else
+        if (todo_items_load_pending()) return 0;
+#endif
+        remaining = todo_next_check - now;
+    } else if (mode == MODE_CALENDAR ||
+               (epd_is_clock_mode(mode) && p_epd->last_refresh_start / 60U == now / 60U)) {
+        return seconds;
+    } else return 0;
+    if (remaining > 60U) return 0; /* Already due, or the clock changed. */
+    return remaining < seconds ? remaining : seconds;
 }
 
 #if EPD_FEATURE_IDLE_DISCONNECT
@@ -1162,7 +1181,7 @@ void ble_epd_on_timer(ble_epd_t* p_epd, uint32_t timestamp, bool force_update) {
 
     /* Pictures have no periodic GUI worker to sample the battery. */
     if ((p_epd->low_battery_screen_active && !force_update) || p_epd->config.display_mode == MODE_PICTURE) {
-        static uint32_t last_poll, last_blink;
+        static uint32_t last_blink;
         uint32_t uptime = app_uptime_seconds();
         if (epd_battery_due(uptime, &last_poll, p_epd->low_battery_screen_active ?
                             LOW_BATTERY_POLL_INTERVAL_S : 60U) || force_update)

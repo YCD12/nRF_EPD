@@ -11,6 +11,7 @@
 #include <string.h>
 #if EPD_FEATURE_LITE_TODO
 #include "lite_personal.h"
+#include "todo_items.h"
 #endif
 
 static uint32_t flash[2048];
@@ -171,13 +172,17 @@ static void personal_scenario(const lite_store_io_t *io)
 
     assert(lite_personal_todo_selection(1200, false) == resident_selection);
     assert(lite_personal_todo_selection(599, true) == resident_selection);
+    assert(todo_next_check == 600U);
     uint32_t upcoming = lite_personal_todo_selection(600, true);
     uint32_t active = lite_personal_todo_selection(1200, true);
     uint32_t expired = lite_personal_todo_selection(1800, true);
     assert(upcoming != resident_selection && active != upcoming && expired != active);
     assert(lite_personal_todo_selection(1199, true) == upcoming);
+    assert(todo_next_check == 1200U);
     assert(lite_personal_todo_selection(1799, true) == active);
+    assert(todo_next_check == 1800U);
     assert(lite_personal_todo_selection(2099, true) == expired);
+    assert(todo_next_check == 2100U);
     assert(lite_personal_todo_selection(2100, true) == resident_selection);
 
     request(0, 23); command[2] = EPD_EXT_RECORD_TODO;

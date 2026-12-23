@@ -22,6 +22,7 @@
 #define EPD_DRIVER_IC_UC8179 1U
 #define EPD_UC8179_750_BWR 7U
 #define EPD_ANNOTATIONS_RX_TIMEOUT_S 10U
+static uint32_t last_poll;
 #define LOW_BATTERY_POLL_INTERVAL_S 10U
 #define NRF_ERROR_RESOURCES 19U
 #define NRF_LOG_INFO(...) test_log(__VA_ARGS__)
