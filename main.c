@@ -146,14 +146,14 @@ static void app_process_reset(void)
     nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_RESET);
 }
 #endif
-static ble_advertising_t m_advertising;
+static epd_advertising_t m_advertising;
 #if !EPD_IS_LITE
 static uint32_t m_applied_policy;
 uint32_t app_applied_advertising_policy(void) { return m_applied_policy; }
 
 void app_set_advertising_interval(uint16_t interval)
 {
-    m_advertising.adv_modes_config.ble_adv_fast_interval = interval;
+    m_advertising.interval = interval;
 }
 
 uint16_t app_applied_advertising_interval(void)
@@ -161,8 +161,6 @@ uint16_t app_applied_advertising_interval(void)
     return (uint16_t)m_advertising.adv_params.interval;
 }
 #endif
-NRF_SDH_BLE_OBSERVER(m_advertising_ble_obs, BLE_ADV_BLE_OBSERVER_PRIO,
-                     epd_advertising_on_ble_evt, &m_advertising);
 static volatile bool m_boot_discovery = true;
 static volatile bool m_dfu_pending;
 static volatile uint16_t                 m_conn_handle = BLE_CONN_HANDLE_INVALID;       /**< Handle of the current connection. */
@@ -598,8 +596,8 @@ static void conn_params_init(void) {
 static void advertising_start(void) {
 #if EPD_IS_LITE
     bool on_demand = lite_broadcast_on_demand() && lite_broadcast_wakeup_valid(&m_epd.config);
-    m_advertising.adv_modes_config.ble_adv_fast_interval = lite_broadcast_interval();
-    m_advertising.adv_modes_config.ble_adv_fast_timeout = on_demand ? APP_ADV_TIMEOUT_IN_SECONDS * 100U : 0U;
+    m_advertising.interval = lite_broadcast_interval();
+    m_advertising.timeout = on_demand ? APP_ADV_TIMEOUT_IN_SECONDS * 100U : 0U;
     lite_broadcast_applied(on_demand);
 #else
     m_applied_policy = epd_config_ble_settings().adv_policy;
@@ -731,6 +729,10 @@ static void boot_discovery_write(const ble_gatts_evt_write_t *write)
  */
 static void on_ble_evt(ble_evt_t* p_ble_evt) {
     switch (p_ble_evt->header.evt_id) {
+        case BLE_GAP_EVT_ADV_SET_TERMINATED:
+            epd_advertising_on_ble_evt(p_ble_evt, &m_advertising);
+            break;
+
         case BLE_GAP_EVT_CONNECTED:
             // BLE连接建立事件
             NRF_LOG_INFO("CONNECTED\n");
@@ -1108,8 +1110,6 @@ static void advertising_init(void) {
                                               epd_config_ble_settings().interval,
                                           0U,
                                           APP_BLE_CONN_CFG_TAG, on_adv_evt));
-    /* Only main may restart after disconnect, after evaluating local time. */
-    m_advertising.adv_modes_config.ble_adv_on_disconnect_disabled = true;
 }
 
 /**@brief Function for initializing the nrf log module.

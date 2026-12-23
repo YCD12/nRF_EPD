@@ -46,10 +46,12 @@ static unsigned app_timer_start(unsigned id, unsigned ticks, void *ctx) {
 static bool app_time_valid(void) { return valid; }
 #endif
 enum { BLE_ADV_MODE_IDLE, BLE_ADV_MODE_FAST };
-static struct {
+typedef struct {
     unsigned adv_handle, adv_mode_current;
-    struct { unsigned ble_adv_fast_interval, ble_adv_fast_timeout; } adv_modes_config;
-} m_advertising = {5};
+    unsigned interval, timeout;
+    void (*evt_handler)(ble_adv_evt_t);
+} epd_advertising_t;
+static epd_advertising_t m_advertising = {5};
 static unsigned stops, uptime, now;
 static bool m_dfu_pending, m_boot_discovery;
 static epd_ble_settings_t settings;
@@ -69,7 +71,8 @@ static unsigned app_uptime_seconds(void) { return uptime; }
 static unsigned timestamp(void) { return now; }
 static unsigned sd_ble_gap_adv_stop(unsigned handle) { assert(handle==5); ++stops; return 0; }
 typedef struct { unsigned handle, len; uint8_t data[2]; } ble_gatts_evt_write_t;
-enum { BLE_GAP_EVT_CONNECTED, BLE_GAP_EVT_DISCONNECTED, BLE_GATTS_EVT_WRITE };
+enum { BLE_GAP_EVT_CONNECTED, BLE_GAP_EVT_DISCONNECTED, BLE_GATTS_EVT_WRITE, BLE_GAP_EVT_ADV_SET_TERMINATED };
+enum { BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT=1, BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_LIMIT_REACHED };
 typedef struct { unsigned max_conn_interval, slave_latency, conn_sup_timeout; } ble_gap_conn_params_t;
 typedef struct {
     struct { unsigned evt_id; } header;
@@ -79,6 +82,7 @@ typedef struct {
             struct {
                 struct { ble_gap_conn_params_t conn_params; } connected;
                 struct { uint8_t reason; } disconnected;
+                struct { uint8_t reason; } adv_set_terminated;
             } params;
         } gap_evt;
         struct { struct { ble_gatts_evt_write_t write; } params; } gatts_evt;
@@ -150,9 +154,14 @@ int main(void)
     m_conn_handle = BLE_CONN_HANDLE_INVALID;
     disconnect_for_run();
     assert(disconnects == 1);
+    m_advertising.evt_handler = on_adv_evt;
+    ble_evt_t timeout = {.header.evt_id = BLE_GAP_EVT_ADV_SET_TERMINATED};
+    on_ble_evt(&timeout);
+    assert(starts == 1 && m_advertising.adv_mode_current == BLE_ADV_MODE_FAST);
+    timeout.evt.gap_evt.params.adv_set_terminated.reason = BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT;
 #if !EPD_IS_LITE
     /* Full (product 0) remains discoverable even with a legacy wakeup pin. */
-    on_adv_evt(BLE_ADV_EVT_IDLE);
+    on_ble_evt(&timeout);
     assert(starts == 2 && sleeps == 0 && !m_wakeup_armed && gpio_arm == 0);
     /* The GPIO helper is retained for other explicit recovery paths. */
     setup_wakeup_pin(7);
@@ -186,8 +195,8 @@ int main(void)
     GPIOTE_IRQHandler();
     assert(!m_wakeup_armed && m_lite_adv_restart && starts==1);
     m_lite_adv_restart=false;
-    on_adv_evt(BLE_ADV_EVT_IDLE);
-    assert(m_lite_adv_restart);
+    on_ble_evt(&timeout);
+    assert(m_lite_adv_restart && m_advertising.adv_mode_current == BLE_ADV_MODE_IDLE);
 #endif
     unsigned baseline = starts;
     settings.adv_policy = ADV_OFF;

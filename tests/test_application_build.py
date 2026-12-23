@@ -72,6 +72,11 @@ class ApplicationBuildTests(unittest.TestCase):
         self.assertIn(' / 57344 bytes', self.run_make())
         memory_map = self.prefix.with_suffix('.map').read_text(encoding='utf-8', errors='replace')
         self.assertRegex(memory_map, r'0x0*20005000\s+__StackLimit =')
+        report = self.run_make(target='memory')
+        self.assertIn(f'Flash: {len(self.payload)} / 57344 bytes', report)
+        self.assertIn('4096-byte stack', report)
+        heap_end = int(re.search(r'(0x[0-9a-f]+)\s+__HeapLimit =', memory_map)[1], 16)
+        self.assertIn(f'free {0x20005000 - heap_end})', report)
         self.assertIn('-DEPD_STACK_WATERMARK=1', self.prefix.with_suffix('.build-options').read_text())
 
     def test_rejected_elf_does_not_generate_application_images(self):

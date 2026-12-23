@@ -197,9 +197,11 @@ radio_handlers = function(source, 'ble_epd_minute_idle') + '\n'.join(function(ra
     'setup_wakeup_pin', 'disconnect_for_run', 'on_adv_evt', 'boot_discovery_write'))
 # Exercise the actual GAP transitions and GATT write dispatch. Substituting
 # the post-connect state here would hide premature consumption of the window.
+adv_source = (ROOT / 'EPD/service/epd_advertising.c').read_text(encoding='utf-8')
+radio_handlers += function(adv_source, 'epd_advertising_on_ble_evt')
 ble_handler = function(radio_source, 'on_ble_evt')
-radio_handlers += ble_handler[:ble_handler.index('case BLE_GAP_EVT_CONNECTED:')]
-for event in ('BLE_GAP_EVT_CONNECTED', 'BLE_GAP_EVT_DISCONNECTED', 'BLE_GATTS_EVT_WRITE'):
+radio_handlers += ble_handler[:ble_handler.index('case BLE_GAP_EVT_ADV_SET_TERMINATED:')]
+for event in ('BLE_GAP_EVT_ADV_SET_TERMINATED', 'BLE_GAP_EVT_CONNECTED', 'BLE_GAP_EVT_DISCONNECTED', 'BLE_GATTS_EVT_WRITE'):
     case = ble_handler.index('case ' + event + ':')
     end = ble_handler.index('case ', case + 5)
     radio_handlers += ble_handler[case:end]

@@ -308,33 +308,8 @@ exit /b %errorlevel%
 :show_memory
 call :ensure_firmware
 if errorlevel 1 exit /b %errorlevel%
-set /a TEXT=0, DATA=0, FS_DATA=0, BSS=0, FLASH_META=0
-"%SIZE_EXE%" -A "%FIRMWARE_OUT%" > "_build\size_sections.txt"
-if errorlevel 1 exit /b %errorlevel%
-for /f "tokens=1,2" %%A in (_build\size_sections.txt) do (
-    if "%%A"==".text" set /a TEXT=%%B
-    if "%%A"==".data" set /a DATA=%%B
-    if "%%A"==".fs_data" set /a FS_DATA=%%B
-    if "%%A"==".bss" set /a BSS=%%B
-    if "%%A"==".sdh_soc_observers" set /a FLASH_META+=%%B
-    if "%%A"==".sdh_ble_observers" set /a FLASH_META+=%%B
-    if "%%A"==".sdh_req_observers" set /a FLASH_META+=%%B
-    if "%%A"==".sdh_state_observers" set /a FLASH_META+=%%B
-    if "%%A"==".sdh_stack_observers" set /a FLASH_META+=%%B
-    if "%%A"==".ARM.exidx" set /a FLASH_META+=%%B
-)
-del /q "_build\size_sections.txt" >nul 2>nul
-set /a FLASH_LIMIT=57344, RAM_LIMIT=15656, STACK_RESERVED=2048
-set /a FLASH_USED=TEXT+DATA+FS_DATA+FLASH_META
-set /a STATIC_RAM=DATA+FS_DATA+BSS
-set /a RAM_RESERVED=STATIC_RAM+STACK_RESERVED
-set /a FLASH_FREE=FLASH_LIMIT-FLASH_USED
-set /a RAM_FREE=RAM_LIMIT-RAM_RESERVED
-echo === Memory budget ^(nRF52811 application layout^) ===
-echo   Flash: !FLASH_USED! / !FLASH_LIMIT! bytes ^(free !FLASH_FREE!^)
-echo   RAM static: !STATIC_RAM! bytes ^(.data + .fs_data + .bss^)
-echo   RAM reserved: !RAM_RESERVED! / !RAM_LIMIT! bytes ^(includes !STACK_RESERVED!-byte stack; free !RAM_FREE!^)
-exit /b 0
+python "tools\report_memory.py" "%FIRMWARE_PREFIX%.bin"
+exit /b %errorlevel%
 
 :ota
 call :clean

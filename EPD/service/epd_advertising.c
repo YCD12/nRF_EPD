@@ -39,9 +39,8 @@
  */
 /* SDK 17.1 adapter for the EPD's legacy, connectable advertising set. */
 #include "epd_advertising.h"
-#include "epd_features.h"
 
-uint32_t epd_advertising_init(ble_advertising_t *advertising,
+uint32_t epd_advertising_init(epd_advertising_t *advertising,
                              const ble_uuid_t *service_uuid,
                              uint32_t interval, uint16_t timeout,
                              uint8_t conn_cfg_tag,
@@ -50,8 +49,8 @@ uint32_t epd_advertising_init(ble_advertising_t *advertising,
     if (advertising == NULL || service_uuid == NULL) return NRF_ERROR_NULL;
     if (advertising->initialized) return NRF_ERROR_INVALID_STATE;
 
-    uint8_t *adv = advertising->enc_advdata[0];
-    uint8_t *scan = advertising->enc_scan_rsp_data[0];
+    uint8_t *adv = advertising->name_data;
+    uint8_t *scan = advertising->service_data;
     const uint16_t name_capacity = BLE_GAP_ADV_SET_DATA_SIZE_MAX - 5U;
     uint16_t name_length = name_capacity;
     uint32_t err = sd_ble_gap_device_name_get(adv + 5, &name_length);
@@ -78,21 +77,15 @@ uint32_t epd_advertising_init(ble_advertising_t *advertising,
                               : BLE_GAP_AD_TYPE_128BIT_SERVICE_UUID_COMPLETE;
 
     advertising->adv_mode_current = BLE_ADV_MODE_IDLE;
-    advertising->adv_modes_config.ble_adv_fast_enabled = true;
-    advertising->adv_modes_config.ble_adv_fast_interval = interval;
-    advertising->adv_modes_config.ble_adv_fast_timeout = timeout;
-#if EPD_IS_LITE
-    advertising->adv_modes_config.ble_adv_on_disconnect_disabled = true;
-#endif
+    advertising->interval = interval;
+    advertising->timeout = timeout;
     advertising->conn_cfg_tag = conn_cfg_tag;
     advertising->evt_handler = handler;
-    advertising->current_slave_link_conn_handle = BLE_CONN_HANDLE_INVALID;
     advertising->adv_handle = BLE_GAP_ADV_SET_HANDLE_NOT_SET;
     advertising->adv_data.adv_data.p_data = adv;
     advertising->adv_data.adv_data.len = name_length + 5U;
     advertising->adv_data.scan_rsp_data.p_data = scan;
     advertising->adv_data.scan_rsp_data.len = uuid_length + 2U;
-    advertising->p_adv_data = &advertising->adv_data;
 
     advertising->adv_params.primary_phy = BLE_GAP_PHY_1MBPS;
     advertising->adv_params.duration = timeout;
@@ -105,15 +98,14 @@ uint32_t epd_advertising_init(ble_advertising_t *advertising,
     return err;
 }
 
-uint32_t epd_advertising_start(ble_advertising_t *advertising)
+uint32_t epd_advertising_start(epd_advertising_t *advertising)
 {
     if (advertising == NULL) return NRF_ERROR_NULL;
     if (!advertising->initialized) return NRF_ERROR_INVALID_STATE;
 
     advertising->adv_mode_current = BLE_ADV_MODE_FAST;
-    advertising->adv_evt = BLE_ADV_EVT_FAST;
-    advertising->adv_params.interval = advertising->adv_modes_config.ble_adv_fast_interval;
-    advertising->adv_params.duration = advertising->adv_modes_config.ble_adv_fast_timeout;
+    advertising->adv_params.interval = advertising->interval;
+    advertising->adv_params.duration = advertising->timeout;
     uint32_t result = sd_ble_gap_adv_set_configure(&advertising->adv_handle,
                                                    &advertising->adv_data,
                                                    &advertising->adv_params);
@@ -126,33 +118,13 @@ uint32_t epd_advertising_start(ble_advertising_t *advertising)
 
 void epd_advertising_on_ble_evt(const ble_evt_t *event, void *context)
 {
-    ble_advertising_t *advertising = context;
-    const ble_gap_evt_t *gap = &event->evt.gap_evt;
-    uint32_t result = NRF_SUCCESS;
-
-    switch (event->header.evt_id) {
-    case BLE_GAP_EVT_CONNECTED:
-        if (gap->params.connected.role == BLE_GAP_ROLE_PERIPH)
-            advertising->current_slave_link_conn_handle = gap->conn_handle;
-        break;
-    case BLE_GAP_EVT_DISCONNECTED:
-        /* Full restarts here. Lite and DFU defer the decision to main. */
-        if (!advertising->adv_modes_config.ble_adv_on_disconnect_disabled &&
-            gap->conn_handle == advertising->current_slave_link_conn_handle)
-            result = epd_advertising_start(advertising);
-        break;
-    case BLE_GAP_EVT_ADV_SET_TERMINATED:
-        if (gap->params.adv_set_terminated.reason == BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT ||
-            gap->params.adv_set_terminated.reason == BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_LIMIT_REACHED) {
-            advertising->adv_mode_current = BLE_ADV_MODE_IDLE;
-            advertising->adv_evt = BLE_ADV_EVT_IDLE;
-            if (advertising->evt_handler) advertising->evt_handler(BLE_ADV_EVT_IDLE);
-        }
-        break;
-    default:
-        break;
+    /* main owns reconnection policy, including the DFU and time-window gates. */
+    if (event->header.evt_id != BLE_GAP_EVT_ADV_SET_TERMINATED) return;
+    uint8_t reason = event->evt.gap_evt.params.adv_set_terminated.reason;
+    if (reason == BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT ||
+        reason == BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_LIMIT_REACHED) {
+        epd_advertising_t *advertising = context;
+        advertising->adv_mode_current = BLE_ADV_MODE_IDLE;
+        if (advertising->evt_handler) advertising->evt_handler(BLE_ADV_EVT_IDLE);
     }
-
-    if (result != NRF_SUCCESS && advertising->error_handler)
-        advertising->error_handler(result);
 }

@@ -491,7 +491,7 @@ ifeq ($(DEBUG_LAYOUT),0)
 LITE_DFU_PYTHON ?= $(BUILD_PYTHON)
 .PHONY: build_lite_release release_lite
 build_lite_release: firmware
-release_lite: nrf52811_xxaa
+release_lite: nrf52811_xxaa memory
 ifneq ($(filter $(LITE_420_PROFILES),$(PROFILE)),)
 LITE_DFU_ARGS = tools/dfu_420.py --release-dir "$(OUTPUT_DIRECTORY)" $(if $(filter lite-420-ssd1619-bw,$(PROFILE)),--bw)
 .PHONY: build_420 release_420
@@ -584,29 +584,9 @@ rebuild:
 size: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
 	@$(GNU_INSTALL_ROOT)arm-none-eabi-size $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
 
-# The default `size` output does not show the 4 KiB linker-reserved stack.
-# Print the real partition headroom so a successful link is not mistaken for
-# having enough RAM at runtime.
-memory: $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out
-	@$(GNU_INSTALL_ROOT)arm-none-eabi-size -A $(OUTPUT_DIRECTORY)/nrf52811_xxaa.out | \
-	awk 'BEGIN { flash = 57344; ram = 15656; stack = 4096; } \
-	/^\.text[[:space:]]/ { text = $$2; } \
-	/^\.data[[:space:]]/ { data = $$2; } \
-	/^\.fs_data[[:space:]]/ { fs_data = $$2; } \
-	/^\.bss[[:space:]]/ { bss = $$2; } \
-	/^\.sdh_soc_observers[[:space:]]/ { flash_meta += $$2; } \
-	/^\.sdh_ble_observers[[:space:]]/ { flash_meta += $$2; } \
-	/^\.sdh_req_observers[[:space:]]/ { flash_meta += $$2; } \
-	/^\.sdh_state_observers[[:space:]]/ { flash_meta += $$2; } \
-	/^\.sdh_stack_observers[[:space:]]/ { flash_meta += $$2; } \
-	/^\.ARM.exidx[[:space:]]/ { flash_meta += $$2; } \
-	END { \
-	  flash_used = text + data + fs_data + flash_meta; static_ram = data + fs_data + bss; ram_reserved = static_ram + stack; \
-	  printf "=== Memory budget (nRF52811 application layout) ===\n"; \
-	  printf "  Flash: %u / %u bytes (free %u)\n", flash_used, flash, flash - flash_used; \
-	  printf "  RAM static: %u bytes (.data + .fs_data + .bss)\n", static_ram; \
-	  printf "  RAM reserved: %u / %u bytes (includes %u-byte stack; free %u)\n", ram_reserved, ram, stack, ram - ram_reserved; \
-	}'
+# Include image padding and the linker's actual RAM layout.
+memory: $(APPLICATION_PREFIX).bin
+	@$(BUILD_PYTHON) tools/report_memory.py "$<"
 
 flash_softdevice:
 	nrfjprog -f nrf52 --program $(SDK_ROOT)/components/softdevice/s112/hex/s112_nrf52_7.3.0_softdevice.hex --sectorerase
