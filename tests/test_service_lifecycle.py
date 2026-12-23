@@ -158,7 +158,7 @@ refresh_handlers = ('static volatile uint32_t s_display_retry_at;\n' + retry_res
                     '\n'.join(function(source, name) for name in (
     'epd_display_retry_failed',
     'epd_display_retry_scheduled', 'epd_display_retry_waiting', 'epd_panel_retire',
-    'epd_parse_time_payload', 'epd_display_request', 'epd_display_complete', 'epd_shutdown_critical_battery',
+    'epd_apply_time_payload', 'epd_display_request', 'epd_display_complete', 'epd_shutdown_critical_battery',
     'epd_update_display_mode', 'epd_command_ack',
     'epd_todo_font_valid', 'cmd_set_mode', 'ble_epd_on_timer', 'epd_gui_update',
     'epd_battery_process')))
@@ -181,7 +181,8 @@ subprocess.run(shlex.split(os.environ.get('HOST_CC', 'gcc')) +
                cwd=ROOT, check=True)
 subprocess.run([str(exe.resolve())], check=True)
 
-ingress = function(source, 'epd_command_ack') + '\n' + function(source, 'epd_service_on_write')
+ingress = '\n'.join(function(source, name) for name in (
+    'epd_command_ack', 'epd_command_blocked', 'epd_service_on_write'))
 fixture = (ROOT / 'tests/command_ingress_fixture.c').read_text(encoding='utf-8')
 generated = out / 'command_ingress_generated.c'
 generated.write_text(fixture.replace('/* PRODUCTION_HANDLERS */', ingress), encoding='utf-8')

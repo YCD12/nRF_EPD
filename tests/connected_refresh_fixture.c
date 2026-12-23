@@ -200,6 +200,16 @@ int main(void)
     uint8_t obsolete_mode[] = {EPD_CMD_SET_MODE, MODE_CALENDAR};
     cmd_set_mode(&p, obsolete_mode, sizeof(obsolete_mode));
     assert(p.config.display_mode == MODE_CLOCK && now == 2000U);
+    assert(!p.mode_ack_pending);
+    cmd_set_mode(&p, atomic_mode, 3U);
+    assert(p.mode_ack_pending && p.mode_ack[1] == 37U && p.mode_ack[2] == RS_INVALID);
+    p.mode_ack_pending = false;
+    atomic_mode[3] = 7U;
+    atomic_mode[7] = 0U;
+    cmd_set_mode(&p, atomic_mode, sizeof(atomic_mode));
+    assert(p.mode_ack_pending && p.mode_ack[2] == RS_INVALID);
+    assert(now == 2000U && p.config.week_start == 2U && saves == 4U);
+    p.mode_ack_pending = false;
     now = 1020;
     before = partial_refreshes;
     ble_epd_on_timer(&p, now, false);

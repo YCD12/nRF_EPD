@@ -44,8 +44,15 @@ static Adafruit_GFX m_gui_gfx EPD_BSS_SECTION(gui);
 static bool s_render_valid;
 static uint16_t ui_color(uint8_t color);
 
+/* Keep these repeated drawing operations out of the large scene renderer. */
+#if defined(__GNUC__) && !defined(__CC_ARM)
+#define GUI_NOINLINE __attribute__((noinline))
+#else
+#define GUI_NOINLINE
+#endif
+
 #if !defined(EPD_PROFILE_SSD1619_420)
-static void gui_clip(Adafruit_GFX *gfx, int x, int y, int w, int h)
+static GUI_NOINLINE void gui_clip(Adafruit_GFX *gfx, int x, int y, int w, int h)
 {
     gfx->clip_left = x;
     gfx->clip_right = x + w;
@@ -54,7 +61,7 @@ static void gui_clip(Adafruit_GFX *gfx, int x, int y, int w, int h)
 }
 #endif
 
-static void gui_put(Adafruit_GFX *gfx, int x, int y, const char *text)
+static GUI_NOINLINE void gui_put(Adafruit_GFX *gfx, int x, int y, const char *text)
 {
     GFX_setCursor(gfx, x, y);
     GFX_puts(gfx, text);
@@ -355,7 +362,7 @@ static void calendar_clip_holiday(Adafruit_GFX *gfx, const gfx_text_bounds_t *da
 }
 #endif
 
-static void DrawGridLine(Adafruit_GFX *gfx, int16_t x, int16_t y, int16_t length,
+static GUI_NOINLINE void DrawGridLine(Adafruit_GFX *gfx, int16_t x, int16_t y, int16_t length,
                          uint16_t color, uint8_t dots, uint8_t gap, bool vertical)
 {
 #if EPD_FEATURE_ANNOTATIONS

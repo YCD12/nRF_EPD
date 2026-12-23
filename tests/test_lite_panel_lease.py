@@ -323,9 +323,8 @@ parking = r'''
 #include <stdio.h>
 #include "epd_features.h"
 #include "EPD_config.h"
-enum { DEFAULT, OUTPUT, LOW=0 };
+enum { DEFAULT, OUTPUT, LOW=0, HIGH=1 };
 static unsigned modes[32], levels[32], writes, uninits, en_releases;
-/* PANEL PINS */
 static unsigned m_driver_refs, spi;
 /* RGB STATE */
 static uint32_t seconds;
@@ -356,6 +355,13 @@ static void pinMode(unsigned pin,unsigned mode) {
 static void digitalWrite(unsigned pin,unsigned value) {
     assert(pin<32);levels[pin]=value;++writes;
 }
+/* PANEL PINS */
+static unsigned reset_phase, first_level, start_writes;
+static void delay(unsigned ms) {
+    assert(ms==10 && reset_phase<3 && writes==start_writes+reset_phase+1);
+    assert(levels[4]==(first_level ^ (reset_phase & 1U)));
+    ++reset_phase;
+}
 static void nrf_gpio_cfg_output(unsigned pin) { pinMode(pin, OUTPUT); }
 static void nrf_gpio_cfg_default(unsigned pin) { pinMode(pin, DEFAULT); }
 #define EPD_LED_OFF() ((void)0)
@@ -377,6 +383,13 @@ int main(void) {
         .rst_pin=4,.busy_pin=3,.bs_pin=2,.en_pin=7,.led_pin=18};
     EPD_GPIO_Load(&cfg);
     assert(modes[7]==OUTPUT && !levels[7]);
+    for (first_level=LOW; first_level<=HIGH; ++first_level) {
+        reset_phase=0; start_writes=writes;
+        EPD_Reset(first_level,10);
+        assert(reset_phase==3 && writes==start_writes+3);
+    }
+    panel_high(PANEL_DC); assert(levels[5]==HIGH);
+    panel_low(PANEL_DC); assert(levels[5]==LOW);
     modes[7]=OUTPUT;levels[7]=1;m_driver_refs=2;unsigned before=writes;
     EPD_GPIO_Uninit();assert(m_driver_refs==1 && !uninits && writes==before && levels[7]);
     EPD_GPIO_Uninit();assert(!m_driver_refs && uninits==1 && !levels[7]);
@@ -450,7 +463,7 @@ parking = parking.replace('/* HAL */', '\n'.join(function(name, hal) for name in
     'epd_wait_event', 'epd_rgb_stop_pwm', 'epd_rgb_pins_available',
     'EPD_LED_SetRGB', 'EPD_LED_SetPWM', 'EPD_LED_ReleaseRGB',
     'EPD_LED_Set', 'EPD_LED_Process',
-    'EPD_GPIO_Load', 'EPD_GPIO_Uninit')))
+    'EPD_Reset', 'EPD_GPIO_Load', 'EPD_GPIO_Uninit')))
 generated = out / 'lite_panel_parking_generated.c'
 generated.write_text(parking, encoding='utf-8')
 for profile in ('FULL', 'LITE'):

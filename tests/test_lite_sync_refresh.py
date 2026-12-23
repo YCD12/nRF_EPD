@@ -15,7 +15,7 @@ def function(name):
     while depth:
         depth+=(source[end]=='{')-(source[end]=='}');end+=1
     return source[match.start():end]
-production='\n'.join(function(n) for n in ('epd_parse_time_payload',
+production='\n'.join(function(n) for n in ('epd_apply_time_payload',
     'epd_config_apply','epd_update_display_mode','ble_epd_lite_todo_check_ready',
     'epd_lite_todo_process','ble_epd_on_timer','cmd_set_config','cmd_set_time',
     'cmd_sync_time_silent','idle_state_handle'))
@@ -254,6 +254,20 @@ int main(void) {
     epoch+=9U;ble_epd_on_timer(&m_epd,epoch,false);epd_lite_todo_process(&m_epd);
     assert(requests==before+2U);
     puts("PASS: Lite TODO waits for panel/Flash/ACK, preserves midnight retry and skips unchanged frames");
+    /* A short packet must not write the RTC. Five bytes imply UTC+8, and
+     * the optional sixth byte is a signed offset from UTC. */
+    unsigned prior_syncs = syncs;
+    ble_epd_t clock_device = {.config={.display_mode=MODE_PICTURE}};
+    packet(p,1767225600U);
+    p[5]=(uint8_t)-5;
+    cmd_set_time(&clock_device,p,4);
+    cmd_sync_time_silent(&clock_device,p,4);
+    assert(syncs==prior_syncs);
+    cmd_set_time(&clock_device,p,5);
+    assert(syncs==prior_syncs+1U && epoch==1767225600U+8U*3600U);
+    sync_and_notify(&clock_device,p);
+    assert(syncs==prior_syncs+2U && epoch==1767225600U-5U*3600U);
+    puts("PASS: short time packets, default UTC+8 and signed UTC-5 across midnight");
 }
 '''
 out=ROOT/'_build/host_tests';out.mkdir(parents=True,exist_ok=True)

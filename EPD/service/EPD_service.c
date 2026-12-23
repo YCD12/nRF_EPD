@@ -128,9 +128,15 @@ static bool is_urgent_command(uint8_t cmd) {
     return epd_cmd_is_urgent(cmd);
 }
 
-bool resource_blocks_display_command(uint8_t cmd)
+/* Recheck at dispatch: a resource session can begin while a command is queued. */
+bool epd_command_blocked(ble_epd_t *p_epd, const uint8_t *data, uint16_t length)
 {
-    return cmd != EPD_CMD_QUERY_STATUS && cmd != EPD_CMD_SYS_RESET && cmd != EPD_CMD_SYS_SLEEP;
+    if (!resource_protocol_entered() && !resource_transfer_running()) return false;
+    uint8_t cmd = data[0];
+    if (cmd == EPD_CMD_QUERY_STATUS || cmd == EPD_CMD_SYS_RESET || cmd == EPD_CMD_SYS_SLEEP)
+        return false;
+    epd_command_ack(p_epd, data, length, RS_BUSY);
+    return true;
 }
 
 
@@ -791,11 +797,7 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
         return;
     }
     /* Resource SPI work and maintenance sessions exclude display/config writes. */
-    if ((resource_protocol_entered() || resource_transfer_running()) &&
-        resource_blocks_display_command(p_data[0])) {
-        epd_command_ack(p_epd, p_data, length, RS_BUSY);
-        return;
-    }
+    if (epd_command_blocked(p_epd, p_data, length)) return;
     if (!is_bulk_data_command(p_data[0])) {
         NRF_LOG_DEBUG("[EPD]: on_write received command 0x%02x, LEN=%d\n", p_data[0], length);
     }

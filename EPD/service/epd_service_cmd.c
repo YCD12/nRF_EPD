@@ -57,7 +57,7 @@ bool epd_prepare_picture_mode(ble_epd_t *p_epd)
     return epd_ensure_display(p_epd);
 }
 
-/**@brief 解析SET_TIME/SYNC_TIME_SILENT中的时间戳
+/**@brief 解析并设置 SET_TIME、SYNC_TIME_SILENT 和 SET_MODE 中的时间戳
  *
  * @details 载荷格式:
  * - [1..4]: Unix时间戳(大端序, UTC秒)
@@ -68,13 +68,15 @@ bool epd_prepare_picture_mode(ble_epd_t *p_epd)
  *
  * @return 本地时区修正后的时间戳
  */
-static uint32_t epd_parse_time_payload(const uint8_t* p_data, uint16_t length) {
+static uint32_t epd_apply_time_payload(const uint8_t* p_data, uint16_t length) {
     uint32_t parsed_timestamp = ((uint32_t)p_data[1] << 24) |
                                 ((uint32_t)p_data[2] << 16) |
                                 ((uint32_t)p_data[3] << 8) |
                                 (uint32_t)p_data[4];
     int8_t timezone_hours = (length > 5) ? (int8_t)p_data[5] : 8;
-    return parsed_timestamp + (timezone_hours * 60 * 60);
+    parsed_timestamp += timezone_hours * 3600;
+    set_timestamp(parsed_timestamp);
+    return parsed_timestamp;
 }
 
 static bool epd_config_pins_valid(const epd_config_t *cfg)
@@ -269,8 +271,7 @@ static void cmd_set_time(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 
     }
 
     if (action.apply_time) {
-        uint32_t ts = epd_parse_time_payload(p_data, length);
-        set_timestamp(ts);
+        uint32_t ts = epd_apply_time_payload(p_data, length);
         p_epd->last_set_time_ts = now;
 #if EPD_IS_LITE
         /* The calendar shows dates, not seconds. The timer still catches a
@@ -293,8 +294,7 @@ static void cmd_sync_time_silent(ble_epd_t *p_epd, uint8_t *p_data, uint16_t len
     /* Clear the setup overlay even when the first sync stays on the boot date. */
     bool needs_sync = !app_time_valid() && p_epd->config.display_mode != MODE_PICTURE;
 #endif
-    uint32_t ts = epd_parse_time_payload(p_data, length);
-    set_timestamp(ts);
+    uint32_t ts = epd_apply_time_payload(p_data, length);
     NRF_LOG_INFO("[EPD]: Time synced silently\n");
     /* Use the same retryable notification slots as INIT. */
     CRITICAL_REGION_ENTER();
@@ -369,8 +369,8 @@ static void cmd_set_annotations(ble_epd_t *p_epd, uint8_t *p_data, uint16_t leng
     }
     if (p_data[1] != CALENDAR_ANNO_OP_WRITE || length <= 6U ||
         p_epd->annotations_incompatible_pending) return;
-    uint16_t offset = (uint16_t)p_data[2] | ((uint16_t)p_data[3] << 8);
-    uint16_t total = (uint16_t)p_data[4] | ((uint16_t)p_data[5] << 8);
+    uint16_t offset = resource_decode_u16(p_data + 2);
+    uint16_t total = resource_decode_u16(p_data + 4);
     uint16_t size = length - 6U;
     uint32_t now = app_uptime_seconds();
     if ((uint32_t)(now - p_epd->annotations_rx_last_activity) >= 10U)
@@ -413,8 +413,8 @@ static void cmd_set_annotations(ble_epd_t *p_epd, uint8_t *p_data, uint16_t leng
         return;
     }
     if (p_data[1] != CALENDAR_ANNO_OP_WRITE || length < 6) return;
-    offset = (uint16_t)p_data[2] | ((uint16_t)p_data[3] << 8);
-    total = (uint16_t)p_data[4] | ((uint16_t)p_data[5] << 8);
+    offset = resource_decode_u16(p_data + 2);
+    total = resource_decode_u16(p_data + 4);
     if (offset == 0U && calendar_annotations_store_busy()) {
         NRF_LOG_WARNING("anno: drop write, external store busy\n");
         return;
@@ -447,38 +447,30 @@ bool epd_todo_font_valid(void)
 
 static void cmd_set_mode(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 切显示模式并立刻刷新 */
 {
-    if (length < 2) return;
-#if EPD_IS_LITE
-    if (!epd_display_mode_valid(p_data[1])) { epd_command_ack(p_epd,p_data,length,RS_INCOMPATIBLE); return; }
-#endif
+    if (length < 2U) return;
+    display_mode_t mode = (display_mode_t)p_data[1];
     uint32_t generation = p_epd->connection_generation;
-    if (p_epd->transfer_ctx.transfer_active) {
-        epd_command_ack(p_epd, p_data, length, RS_BUSY);
-        return;
-    }
-    if (length != EPD_MODE_REQUEST_SIZE ||
-        !epd_display_mode_valid(p_data[1]) ||
-        p_data[3] > 6U) {
-        epd_command_ack(p_epd, p_data, length, RS_INVALID);
-        return;
-    }
+    uint8_t result;
+    bool valid_mode = epd_display_mode_valid(mode);
+    /* Lite reports unsupported modes even during an active transfer. */
+    if (EPD_IS_LITE && !valid_mode) result = RS_INCOMPATIBLE;
+    else if (p_epd->transfer_ctx.transfer_active) result = RS_BUSY;
+    else if (length != EPD_MODE_REQUEST_SIZE || !valid_mode || p_data[3] > 6U)
+        result = RS_INVALID;
 #if EPD_FEATURE_TODO
-    /* Mode commands run in main: retry a transient startup read failure before
-     * rejecting TODO. Other modes remain usable if this optional package is bad. */
-    if (epd_is_todo_mode((display_mode_t)p_data[1]) && !todo_items_ready() && !todo_items_init()) {
-        epd_command_ack(p_epd, p_data, length, RS_INVALID);
-        return;
-    }
-    if (epd_is_todo_mode((display_mode_t)p_data[1]) && !epd_todo_font_valid()) {
-        epd_command_ack(p_epd, p_data, length, RS_INVALID);
-        return;
-    }
+    /* Retry a failed startup load only for TODO, before validating its font. */
+    else if (epd_is_todo_mode(mode) &&
+             ((!todo_items_ready() && !todo_items_init()) || !epd_todo_font_valid()))
+        result = RS_INVALID;
 #endif
-    set_timestamp(epd_parse_time_payload(p_data + 3, 6U));
-    epd_update_display_mode(p_epd, (display_mode_t)p_data[1], p_data[3]);
-    ble_epd_on_timer(p_epd, timestamp(), true);
-    if (generation == p_epd->connection_generation && !p_epd->disconnect_pending)
-        epd_command_ack(p_epd, p_data, length, RS_OK);
+    else {
+        epd_apply_time_payload(p_data + 3, 6U);
+        epd_update_display_mode(p_epd, mode, p_data[3]);
+        ble_epd_on_timer(p_epd, timestamp(), true);
+        if (generation != p_epd->connection_generation || p_epd->disconnect_pending) return;
+        result = RS_OK;
+    }
+    epd_command_ack(p_epd, p_data, length, result);
 }
 
 static void cmd_set_config(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /* 配置写入；Lite 按显示变化决定强刷 */
@@ -565,17 +557,10 @@ static void cmd_cfg_erase(ble_epd_t *p_epd, uint8_t *p_data, uint16_t length) /*
  */
 void epd_execute_command(ble_epd_t* p_epd, uint8_t* p_data, uint16_t length) {
     if (p_data == NULL || length == 0) return;
-    if ((resource_protocol_entered() || resource_transfer_running()) &&
-        resource_blocks_display_command(p_data[0])) {
-        epd_command_ack(p_epd, p_data, length, RS_BUSY);
-        return;
-    }
-
+    if (epd_command_blocked(p_epd, p_data, length)) return;
 
     if (!is_bulk_data_command(p_data[0])) {
         NRF_LOG_DEBUG("[EPD]: Executing command 0x%02x, LEN=%d\n", p_data[0], length);
-    }
-    if (!is_bulk_data_command(p_data[0])) {
         NRF_LOG_HEXDUMP_DEBUG(p_data, length);
     }
 

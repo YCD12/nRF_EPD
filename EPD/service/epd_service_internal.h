@@ -31,7 +31,7 @@ void epd_panel_retire(ble_epd_t *p_epd);
 void epd_service_busy_error_clear(ble_epd_t *p_epd);
 bool epd_service_busy_error(const ble_epd_t *p_epd);
 bool is_bulk_data_command(uint8_t cmd);
-bool resource_blocks_display_command(uint8_t cmd);
+bool epd_command_blocked(ble_epd_t *p_epd, const uint8_t *data, uint16_t length);
 /* 两个队列调度统一入口：拆分后调用点在多个 TU，若不 noinline 统一，
  * app_sched_event_put/epd_work_post 会被 LTO 按调用点克隆多份（实测 +200B）。 */
 void epd_service_schedule_cmd(ble_epd_t *p_epd);

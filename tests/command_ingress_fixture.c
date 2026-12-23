@@ -40,14 +40,14 @@ uint32_t app_sched_event_put(void *data, uint16_t length,
     (void)data; (void)length; (void)worker;
     return 0;
 }
-bool resource_protocol_entered(void) { return false; }
-static bool resource_transfer_running(void) { return false; }
+static bool entered, transferring;
+bool resource_protocol_entered(void) { return entered; }
+static bool resource_transfer_running(void) { return transferring; }
 static uint32_t app_uptime_seconds(void) { return 123; }
 static void resource_transfer_receive(uint8_t *data, uint16_t length, uint32_t generation)
 {
     (void)data; (void)length; (void)generation;
 }
-static bool resource_blocks_display_command(uint8_t cmd) { (void)cmd; return true; }
 static bool is_bulk_data_command(uint8_t cmd)
 {
     return cmd == EPD_CMD_WRITE_BLOCK || cmd == EPD_CMD_SET_ANNOTATIONS;
@@ -105,5 +105,22 @@ int main(void)
     service.mode_ack_pending = false;
     epd_service_on_write(&service, display, sizeof(display));
     assert(service.mode_ack[0] == EPD_RSP_DISPLAY && service.mode_ack[1] == 18 && service.mode_ack[2] == RS_BUSY);
+    service.cmd_queue.count = 0;
+    service.mode_ack_pending = false;
+    entered = true;
+    epd_service_on_write(&service, mode, sizeof(mode));
+    assert(!service.cmd_queue.count && service.mode_ack_pending);
+    assert(service.mode_ack[0] == EPD_RSP_MODE && service.mode_ack[1] == 17 &&
+           service.mode_ack[2] == RS_BUSY && service.mode_ack[3] == mode[1]);
+    entered = false;
+    service.mode_ack_pending = false;
+    epd_service_on_write(&service, display, sizeof(display));
+    assert(service.cmd_queue.count == 1);
+    transferring = true; /* The dispatch check sees a new transfer. */
+    assert(epd_command_blocked(&service, display, sizeof(display)));
+    assert(service.mode_ack_pending && service.mode_ack[1] == 18 && service.mode_ack[2] == RS_BUSY);
+    const uint8_t permitted[] = {EPD_CMD_QUERY_STATUS, EPD_CMD_SYS_RESET, EPD_CMD_SYS_SLEEP};
+    for (unsigned i = 0; i < sizeof(permitted); ++i)
+        assert(!epd_command_blocked(&service, &permitted[i], 1));
     puts("PASS: compact display commands queue; CRC/annotation packets bypass small control queue");
 }

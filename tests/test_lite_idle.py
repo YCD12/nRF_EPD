@@ -99,12 +99,11 @@ epd_ble_settings_t epd_config_ble_settings(void) {
 }
 #endif
 static bool resource_transfer_running(void) { return false; }
-static bool resource_blocks_display_command(uint8_t cmd) { (void)cmd; return false; }
 static bool is_bulk_data_command(uint8_t cmd) { (void)cmd; return false; }
 static bool is_urgent_command(uint8_t cmd) { (void)cmd; return false; }
 static bool epd_cmd_is_immediate(uint8_t cmd) { (void)cmd; return false; }
 #define epd_cmd_queue_push(...) false
-static void epd_command_ack(ble_epd_t *p, uint8_t *data, unsigned len, unsigned result) {
+static void epd_command_ack(ble_epd_t *p, const uint8_t *data, unsigned len, unsigned result) {
     (void)p; (void)data; (void)len; (void)result; assert(!"unexpected command ACK");
 }
 static void epd_execute_command(ble_epd_t *p, uint8_t *data, unsigned len) {
@@ -248,7 +247,7 @@ int main(void) {
 '''
 production = '\n'.join(function(name) for name in (
     'epd_lite_control_cancel', 'on_connect', 'epd_resource_idle', 'ble_epd_idle_process',
-    'epd_service_on_write', 'on_write'))
+    'epd_command_blocked', 'epd_service_on_write', 'on_write'))
 main = (root / 'main.c').read_text(encoding='utf-8')
 assert re.search(r'if \(!m_dfu_pending && !m_lite_shutdown_pending\)\s+ble_epd_idle_process', main)
 write = source.split('static void epd_service_on_write(', 1)[1]
