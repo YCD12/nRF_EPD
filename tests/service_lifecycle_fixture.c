@@ -150,6 +150,8 @@ static void EPD_GPIO_Load(epd_config_t *cfg) { loaded_config = *cfg; }
 static void EPD_GPIO_Uninit(void) { assert(refs); refs--; }
 /* S-1 入口在主循环检查资源会话；主机 fixture 无资源传输，恒空闲。 */
 bool resource_protocol_entered(void) { return false; }
+static unsigned resource_disconnects;
+void resource_transfer_disconnected(void) { ++resource_disconnects; }
 bool resource_transfer_running(void) { return false; }
 static unsigned connection_blinks;
 #define EPD_LED_BLINK() (++connection_blinks)
@@ -338,7 +340,9 @@ int main(void) {
     finish_refresh(current, true);
     assert(refs == 1 && sleeps == 0 && !current->is_refreshing);
     current->cmd_queue.count = 2;
+    unsigned previous_disconnects = resource_disconnects;
     on_disconnect(current, NULL);
+    assert(resource_disconnects == previous_disconnects + 1);
     assert(refs == 1 && sleeps == 0 && current->disconnect_pending && current->cmd_queue.count == 0);
     epd_connection_process(current);
     assert(refs == 0 && sleeps == 1 && !current->transfer_ctx.transfer_active && requests == 1);

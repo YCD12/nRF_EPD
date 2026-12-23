@@ -264,12 +264,10 @@ static bool validate_font_records(uint32_t address, uint32_t length,
 
 ret_code_t font_store_init(void)
 {
-    fm25q04b_jedec_id_t id;
-
     if (m_ready) {
         return NRF_SUCCESS;
     }
-    if (fm25q04b_init() != NRF_SUCCESS || fm25q04b_probe(&id) != NRF_SUCCESS) {
+    if (fm25q04b_init_and_probe() != NRF_SUCCESS) {
         return NRF_ERROR_NOT_FOUND;
     }
     if (resource_store_ensure_mounted() != RS_OK) {

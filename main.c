@@ -496,9 +496,14 @@ static void services_init(void) {
  * 它还设置权限和外观。
  */
 static void gap_params_init(void) {
-    char device_name[20];
+    char device_name[sizeof(DEVICE_NAME) + 5U]; /* _XXXX and NUL */
     ble_gap_addr_t addr;
-    ble_gap_conn_params_t gap_conn_params;
+    static const ble_gap_conn_params_t gap_conn_params = {
+        .min_conn_interval = MIN_CONN_INTERVAL,
+        .max_conn_interval = MAX_CONN_INTERVAL,
+        .slave_latency = SLAVE_LATENCY,
+        .conn_sup_timeout = CONN_SUP_TIMEOUT,
+    };
     ble_gap_conn_sec_mode_t sec_mode;
 
     BLE_GAP_CONN_SEC_MODE_SET_OPEN(&sec_mode);  // 设置为开放安全模式（无加密）
@@ -521,16 +526,9 @@ static void gap_params_init(void) {
         device_name[len++] = hex[addr.addr[0] & 0x0F];
         device_name[len] = '\0';
     }
-    APP_ERROR_CHECK(sd_ble_gap_device_name_set(&sec_mode, (const uint8_t*)device_name, strlen(device_name)));
+    APP_ERROR_CHECK(sd_ble_gap_device_name_set(&sec_mode, (const uint8_t*)device_name, sizeof(device_name) - 1U));
 
     // 设置GAP连接参数
-    memset(&gap_conn_params, 0, sizeof(gap_conn_params));
-
-    gap_conn_params.min_conn_interval = MIN_CONN_INTERVAL;  // 最小连接间隔
-    gap_conn_params.max_conn_interval = MAX_CONN_INTERVAL;  // 最大连接间隔
-    gap_conn_params.slave_latency = SLAVE_LATENCY;          // 从机延迟
-    gap_conn_params.conn_sup_timeout = CONN_SUP_TIMEOUT;    // 连接监督超时
-
     APP_ERROR_CHECK(sd_ble_gap_ppcp_set(&gap_conn_params));  // 设置外围首选连接参数
 }
 
@@ -573,19 +571,15 @@ static void conn_params_error_handler(uint32_t nrf_error) { APP_ERROR_HANDLER(nr
  * @details 设置连接参数更新的时间和重试次数
  */
 static void conn_params_init(void) {
-    ble_conn_params_init_t cp_init;
-
-    memset(&cp_init, 0, sizeof(cp_init));
-
-    cp_init.p_conn_params = NULL;  // 使用GAP中设置的连接参数
-    cp_init.first_conn_params_update_delay = FIRST_CONN_PARAMS_UPDATE_DELAY;  // 第一次更新延迟（5秒）
-    cp_init.next_conn_params_update_delay = NEXT_CONN_PARAMS_UPDATE_DELAY;    // 后续更新延迟（30秒）
-    cp_init.max_conn_params_update_count = MAX_CONN_PARAMS_UPDATE_COUNT;      // 最大尝试次数（3次）
-    cp_init.start_on_notify_cccd_handle = BLE_GATT_HANDLE_INVALID;            // 不在通知启用时触发更新
-    cp_init.disconnect_on_fail = false;  // 失败时不断开连接，以保持兼容性
-    cp_init.evt_handler = on_conn_params_evt;          // 事件处理函数
-    cp_init.error_handler = conn_params_error_handler;  // 错误处理函数
-
+    /* The SDK copies this configuration and gets the preferred parameters from GAP. */
+    static const ble_conn_params_init_t cp_init = {
+        .first_conn_params_update_delay = FIRST_CONN_PARAMS_UPDATE_DELAY,
+        .next_conn_params_update_delay = NEXT_CONN_PARAMS_UPDATE_DELAY,
+        .max_conn_params_update_count = MAX_CONN_PARAMS_UPDATE_COUNT,
+        .start_on_notify_cccd_handle = BLE_GATT_HANDLE_INVALID,
+        .evt_handler = on_conn_params_evt,
+        .error_handler = conn_params_error_handler,
+    };
     APP_ERROR_CHECK(ble_conn_params_init(&cp_init));  // 初始化连接参数模块
 }
 
@@ -1035,8 +1029,8 @@ void ble_log_hexdump(const void *p_data, uint16_t len) {
  * @details 初始化GATT模块并设置最大MTU大小
  */
 void gatt_init(void) {
+    /* SDK 17.1 already initializes both desired MTUs to NRF_SDH_BLE_GATT_MAX_MTU_SIZE. */
     APP_ERROR_CHECK(nrf_ble_gatt_init(&m_gatt, gatt_evt_handler));  // 初始化GATT并注册事件处理函数
-    APP_ERROR_CHECK(nrf_ble_gatt_att_mtu_periph_set(&m_gatt, NRF_SDH_BLE_GATT_MAX_MTU_SIZE));  // 设置外设MTU大小
 }
 
 /* app_timer2 drains queued operations before deciding whether to stop RTC1.
@@ -1293,11 +1287,8 @@ int main(void) {
         // 时间戳沿用 m_timestamp 默认值(2026-01-01)而不是 0,避免出现 1970 日期。
         // 网页会在切换模式或主动断开连接时下发时间。
         NRF_LOG_WARNING("[EPD]: Recovered from watchdog reset, redrawing with default time\n");
-        ble_epd_on_timer(&m_epd, timestamp(), true);
-    } else {
-        // 其他复位原因，使用正常时间戳
-        ble_epd_on_timer(&m_epd, timestamp(), true);  // 触发EPD刷新
     }
+    ble_epd_on_timer(&m_epd, timestamp(), true);
 
     // 主循环：永久执行事件调度和空闲处理
     for (;;) {

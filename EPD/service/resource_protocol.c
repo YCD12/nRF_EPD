@@ -66,8 +66,7 @@ uint8_t resource_protocol_execute(const uint8_t *q, uint8_t n, uint8_t *a)
     a[1] = n > 1 ? q[1] : 0xFF;
     a[2] = n > 2 ? q[2] : 0;
     if (n < 3 || n > RESOURCE_PACKET_MAX || q[0] != EPD_CMD_RESOURCE) goto done;
-    fm25q04b_jedec_id_t jedec;
-    if (!m_probed && (fm25q04b_init() != NRF_SUCCESS || fm25q04b_probe(&jedec) != NRF_SUCCESS)) {
+    if (!m_probed && fm25q04b_init_and_probe() != NRF_SUCCESS) {
         r = RS_IO;
         goto done;
     }

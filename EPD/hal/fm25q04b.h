@@ -27,6 +27,16 @@ typedef struct {
 ret_code_t fm25q04b_init(void);
 
 ret_code_t fm25q04b_probe(fm25q04b_jedec_id_t* id);
+
+/* Both the resource protocol and the font loader require a responsive chip.
+ * Each caller still owns its own retry and cache lifetime. */
+static inline ret_code_t fm25q04b_init_and_probe(void)
+{
+    fm25q04b_jedec_id_t id;
+    ret_code_t result = fm25q04b_init();
+    return result == NRF_SUCCESS ? fm25q04b_probe(&id) : result;
+}
+
 ret_code_t fm25q04b_read_jedec_id(fm25q04b_jedec_id_t* id);
 ret_code_t fm25q04b_wake(void);
 ret_code_t fm25q04b_sleep(void);

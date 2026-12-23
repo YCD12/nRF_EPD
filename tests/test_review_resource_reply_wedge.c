@@ -13,23 +13,14 @@
  * session, not a plain STATUS/READ/VERIFY request). A reconnect was the only
  * recovery.
  *
- * Fixed contract (EPD/service/resource_transfer.c:74-87):
+ * Delivery contract:
  *   NRF_SUCCESS                                  -> reply_pending = false
  *   NRF_ERROR_RESOURCES / NRF_ERROR_BUSY         -> retry on a later turn
  *   any other error (INVALID_STATE, INVALID_PARAM, ...) -> terminal, drop
  * A dropped reply lets the display worker run again; the peer's retried
  * request is re-executed/deduplicated and answered when it can receive.
  *
- * This regression test is intentionally NOT part of the default suite (it
- * links the transport directly and simulates a failed notification path).
- * Run explicitly after any transport change:
- *   x86_64-w64-mingw32-gcc -Wall -Werror -std=c11 \
- *     -Itests/font_transfer_stubs  -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service \
- *     -ISDK/17.1.0_ddde560/components/libraries/util \
- *     -ISDK/17.1.0_ddde560/components/softdevice/s112/headers \
- *     EPD/service/resource_transfer.c tests/test_review_resource_reply_wedge.c \
- *     -o output/work-20261104/bugs/build/test_review_resource_reply_wedge.exe
- *   output/work-20261104/bugs/build/test_review_resource_reply_wedge.exe
+ * Run by tests/run_host_tests.sh with the production transfer and CRC code.
  */
 #include <assert.h>
 #include <stdio.h>
@@ -50,10 +41,34 @@ static int s_critical_depth;
 void test_critical_enter(void) { s_critical_depth++; }
 void test_critical_exit(void) { s_critical_depth--; }
 
-void resource_protocol_reset(void) { s_entered = false; }
+static uint32_t inject_reset, inject_send, inject_execute;
+static uint8_t last_token;
+
+static void reconnect(uint32_t gen) {
+    const uint8_t q[] = {EPD_CMD_RESOURCE, 0, 0x77};
+    resource_transfer_disconnected();
+    resource_transfer_receive(q, sizeof(q), gen);
+}
+
+void resource_protocol_reset(void) {
+    assert(!s_critical_depth && resource_transfer_running());
+    s_entered = false;
+    if (inject_reset) {
+        reconnect(inject_reset);
+        inject_reset = 0;
+    }
+}
 bool resource_protocol_entered(void) { return s_entered; }
 uint8_t resource_protocol_execute(const uint8_t *q, uint8_t n, uint8_t *a) {
     (void)n;
+    assert(!s_critical_depth && resource_transfer_running());
+    last_token = q[2];
+    if (inject_execute) {
+        reconnect(inject_execute);
+        inject_execute = 0;
+        /* Execution owns the request until it returns, even after disconnect. */
+        assert(resource_transfer_running() && q[2] == last_token);
+    }
     s_execute_calls++;
     a[0] = EPD_RSP_RESOURCE;
     a[1] = q[1];
@@ -72,6 +87,10 @@ static uint32_t mock_send(void *context, uint32_t generation, uint8_t *data, uin
     (void)data;
     (void)length;
     s_send_calls++;
+    if (inject_send) {
+        reconnect(inject_send);
+        inject_send = 0;
+    }
     return s_send_result;
 }
 
@@ -137,6 +156,83 @@ int main(void) {
         resource_transfer_process(NULL, 2U, false, true, 31U, resource_protocol_execute, mock_send);
         assert(!resource_transfer_reply_pending());
     }
+
+    /* Timeout discards a queued operation, including across tick rollover. */
+    {
+        uint8_t packet[] = {EPD_CMD_RESOURCE, 0x00, 0x50};
+        s_send_result = NRF_SUCCESS;
+        resource_transfer_receive(packet, sizeof(packet), 3U);
+        resource_transfer_process(NULL, 3U, true, true, UINT32_MAX - 29U,
+                                  resource_protocol_execute, mock_send);
+        unsigned before = s_execute_calls;
+        s_entered = true;
+        ++packet[2];
+        resource_transfer_receive(packet, sizeof(packet), 3U);
+        resource_transfer_process(NULL, 3U, true, false, 29U, resource_protocol_execute, mock_send);
+        assert(resource_transfer_busy() && s_entered);
+        resource_transfer_process(NULL, 3U, true, true, 30U, resource_protocol_execute, mock_send);
+        assert(!resource_transfer_busy() && !s_entered && s_execute_calls == before);
+
+        /* A first packet queued on the new link survives even if the old
+         * session has expired. A pending packet from an older link must not. */
+        s_entered = true;
+        resource_transfer_receive(packet, sizeof(packet), 4U);
+        resource_transfer_process(NULL, 4U, true, true, 31U, resource_protocol_execute, mock_send);
+        assert(!s_entered && !resource_transfer_busy() && s_execute_calls == before + 1U);
+        ++packet[2];
+        resource_transfer_receive(packet, sizeof(packet), 4U);
+        resource_transfer_process(NULL, 5U, true, true, 32U, resource_protocol_execute, mock_send);
+        assert(!resource_transfer_busy() && s_execute_calls == before + 1U);
+        assert(!s_critical_depth);
+    }
+
+    /* Alternate waiting requests and congested replies across fast reconnects. */
+    for (uint32_t gen = 6; gen < 2006; gen += 2) {
+        uint8_t q[] = {EPD_CMD_RESOURCE, 0, 1};
+        resource_transfer_receive(q, sizeof(q), gen);
+        if (gen & 2U) {
+            s_send_result = NRF_ERROR_BUSY;
+            resource_transfer_process(NULL, gen, true, true, gen, resource_protocol_execute, mock_send);
+            assert(resource_transfer_reply_pending());
+        }
+        q[2] = 2;
+        resource_transfer_receive(q, sizeof(q), gen + 1U);
+        unsigned before = s_execute_calls;
+        s_send_result = NRF_SUCCESS;
+        resource_transfer_process(NULL, gen + 1U, true, true, gen, resource_protocol_execute, mock_send);
+        assert(s_execute_calls == before + 1U && !resource_transfer_busy());
+    }
+
+    /* Inject reconnects inside slow activation and inside the send callback. */
+    inject_reset = 3001;
+    resource_transfer_process(NULL, 3000, false, true, 10, resource_protocol_execute, mock_send);
+    assert(resource_transfer_busy());
+    resource_transfer_process(NULL, 3001, false, true, 11, resource_protocol_execute, mock_send);
+    assert(resource_transfer_busy());
+    unsigned before = s_execute_calls;
+    inject_send = 3002;
+    resource_transfer_process(NULL, 3001, true, true, 12, resource_protocol_execute, mock_send);
+    assert(s_execute_calls == before + 1 && last_token == 0x77 && resource_transfer_busy());
+    resource_transfer_process(NULL, 3002, true, true, 13, resource_protocol_execute, mock_send);
+    assert(s_execute_calls == before + 2 && !resource_transfer_busy());
+    reconnect(3003);
+    resource_transfer_disconnected();
+    assert(!resource_transfer_busy());
+    resource_transfer_process(NULL, 3003, true, true, 14, resource_protocol_execute, mock_send);
+    assert(s_execute_calls == before + 2);
+
+    /* An in-flight write cannot share its buffer. The peer retries on the
+     * new connection after the old notification was rejected. */
+    uint8_t write[] = {EPD_CMD_RESOURCE, 3, 0x55};
+    resource_transfer_receive(write, sizeof(write), 3003);
+    inject_execute = 3004;
+    s_send_result = NRF_ERROR_INVALID_STATE;
+    resource_transfer_process(NULL, 3003, true, true, 15, resource_protocol_execute, mock_send);
+    assert(last_token == 0x55 && !resource_transfer_busy());
+    s_send_result = NRF_SUCCESS;
+    resource_transfer_receive(write, sizeof(write), 3004);
+    resource_transfer_process(NULL, 3004, true, true, 16, resource_protocol_execute, mock_send);
+    assert(s_execute_calls == before + 4 && !resource_transfer_busy());
 
     printf("PASS: resource reply delivery contract "
            "(terminal errors drop, RESOURCES/BUSY retry, disconnect clears)\n");

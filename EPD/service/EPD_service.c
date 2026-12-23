@@ -293,6 +293,7 @@ static void on_disconnect(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
     epd_offline_disconnected(&p_epd->offline);
     p_epd->is_notification_enabled = false;
     p_epd->connection_generation++;
+    resource_transfer_disconnected();
     p_epd->config_read_pending = false;
     p_epd->initial_notify = 0U;
 #if EPD_IS_LITE
@@ -1081,9 +1082,8 @@ uint32_t ble_epd_init(ble_epd_t* p_epd) {
     memset(p_epd, 0, sizeof(*p_epd));
     p_epd->max_data_len = BLE_GATT_ATT_MTU_DEFAULT - 3U;
     p_epd->conn_handle = BLE_CONN_HANDLE_INVALID;
-    epd_display_queue_init(&p_epd->display_queue);
+    /* Both queues start empty after the service-wide clear above. */
     calendar_annotations_tx_cancel(&p_epd->annotations_tx);
-    epd_cmd_queue_init(&p_epd->cmd_queue);
     resource_protocol_set_handler(epd_resource_event, p_epd);
 
     // 初始化并读取配置

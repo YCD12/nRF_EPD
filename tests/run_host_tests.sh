@@ -174,6 +174,10 @@ run test_review_resource_reply_wedge -Itests/font_transfer_stubs  -IEPD/hal -IEP
     -ISDK/17.1.0_ddde560/components/libraries/util \
     -ISDK/17.1.0_ddde560/components/softdevice/s112/headers \
     EPD/service/resource_transfer.c EPD/storage/resource_crc.c tests/test_review_resource_reply_wedge.c
+run test_lite_resource_transfer -DEPD_PROFILE_LITE=1 -Itests/font_transfer_stubs -IEPD/storage -IEPD/service \
+    -ISDK/17.1.0_ddde560/components/libraries/util \
+    -ISDK/17.1.0_ddde560/components/softdevice/s112/headers \
+    EPD/service/resource_transfer.c EPD/service/resource_protocol_lite.c tests/test_lite_resource_transfer.c
 run test_review_clock_partial_eligibility -DUI_RESOURCES_HOST_TEST  -IEPD/hal -IEPD/driver -IEPD/board -IEPD/storage -IEPD/app -IEPD/service -IGUI -Itests/stubs \
     EPD/app/epd_clock_refresh.c EPD/app/epd_refresh_policy.c \
     tests/stubs/ui_resources_stub.c tests/test_review_clock_partial_eligibility.c
