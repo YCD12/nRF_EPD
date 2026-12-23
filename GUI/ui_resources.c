@@ -159,7 +159,8 @@ bool ui_resources_init(void) {
             (c->kind != UI_KIND_CLOCK && (c->value0 || c->value1)) || c->uses_calendar ||
             c->foreground > 2 || c->background > 2 || c->accent > 2 || c->x < 0 || c->y < 0 ||
             c->w < 1 || c->h < 1 || (int32_t)c->x + c->w > 800 || (int32_t)c->y + c->h > 480 ||
-            c->params_offset != tail || c->params_count != ui_style_counts[c->kind] ||
+            c->params_offset != tail || c->params_count !=
+                ui_style_offsets[c->kind] - ui_style_offsets[c->kind - 1U] ||
             c->text_offset != tail + 2U * c->params_count ||
             (uint32_t)c->text_offset + c->text_length > info.length)
             return false;
@@ -178,15 +179,14 @@ bool ui_resources_init(void) {
             (c->kind == UI_KIND_GRID && (c->font_secondary == 255U || c->font_tertiary == 255U)))
             return false;
         int16_t params[UI_MAX_PARAMS];
-        unsigned base = 0;
-        for (unsigned j = 1; j < c->kind; j++)
-            base += ui_style_counts[j];
         if (!ui_resource_params(c, params))
             return false;
-        for (unsigned j = 0; j < c->params_count; j++)
-            if (params[j] < ui_style_bounds[ui_style_bound_index[base + j]][0] ||
-                params[j] > ui_style_bounds[ui_style_bound_index[base + j]][1])
+        const uint8_t *bounds = ui_style_bound_index + ui_style_offsets[c->kind - 1U];
+        for (unsigned j = 0; j < c->params_count; j++) {
+            uint8_t pair = bounds[j];
+            if (params[j] < ui_style_lower[pair >> 4] || params[j] > ui_style_upper[pair & 15U])
                 return false;
+        }
         /* The TODO record reserves value0 on disk. Reuse it in RAM for capacity checks. */
         if (c->kind == UI_KIND_TODO) c->value0 = params[UI_TODO_ROW_PADDING];
         bool uses_calendar = c->kind == UI_KIND_GRID || c->kind == UI_KIND_CLOCK ||

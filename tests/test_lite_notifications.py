@@ -41,7 +41,7 @@ typedef struct {
 #define MODE_TODO 5
 #define EPD_EXT_RECORD_TODO 5
 static uint32_t app_uptime_seconds(void) { return 0; }
-static uint32_t timestamp(void) { return 0; }
+static uint32_t timestamp(void) { return UINT32_MAX; }
 static void ble_epd_on_timer(ble_epd_t *p, uint32_t t, bool force) { (void)p;(void)t;(void)force; }
 static uint8_t lite_holiday_transfer_process(uint32_t now, uint16_t mtu) { (void)now;(void)mtu;return 0; }
 static const uint8_t *lite_holiday_reply(uint16_t *n, uint32_t *g) { *n=0;*g=0;return NULL; }
@@ -64,7 +64,9 @@ static unsigned epd_make_mtu_string(char *p, unsigned mtu) {
     (void)mtu;memcpy(p,"mtu=23",6);return 6;
 }
 static unsigned epd_make_prefixed_uint(char *p, const char *prefix, unsigned v) {
-    (void)v;memcpy(p,prefix,2);return 2;
+    assert((!strcmp(prefix, "t=") && v == UINT32_MAX) ||
+           (!strcmp(prefix, "v=") && v == 3000U));
+    memcpy(p,prefix,2);return 2;
 }
 static uint16_t time_generation = 1;
 static uint16_t lite_time_generation(void) { return time_generation; }
@@ -91,6 +93,17 @@ int main(void) {
     epd_control_notifications_process(&p);assert(p.time_status_pending);
     p.disconnect_pending=true;epd_control_notifications_process(&p);
     assert(!p.time_status_pending && !p.time_status_subscribed && count==5);
+    ble_epd_t q = {0};
+    q.is_notification_enabled = true;
+    q.initial_notify = EPD_NOTIFY_TIME | EPD_NOTIFY_VOLTAGE;
+    blocked = true;
+    epd_control_notifications_process(&q);
+    assert(count == 5 && q.initial_notify == (EPD_NOTIFY_TIME | EPD_NOTIFY_VOLTAGE));
+    blocked = false;
+    epd_control_notifications_process(&q);
+    assert(count == 6 && first[5] == 't' && q.initial_notify == EPD_NOTIFY_VOLTAGE);
+    epd_control_notifications_process(&q);
+    assert(count == 7 && first[6] == 'v' && !q.initial_notify);
     puts("PASS: initial order, time GET/push, HVX retry, disconnect cancellation");
 }
 '''

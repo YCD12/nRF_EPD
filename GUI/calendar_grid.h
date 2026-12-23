@@ -110,8 +110,10 @@ static inline void calendar_grid_cell_origin(const calendar_grid_rect_t *rect,
                                              int16_t *x,
                                              int16_t *y)
 {
-    int16_t col = (int16_t)((m->adjusted_first_day + day_index) % 7);
-    int16_t row = (int16_t)((day_index + m->adjusted_first_day) / 7);
+    /* The adjusted first weekday is 0..6. Use one unsigned slot for both axes. */
+    unsigned slot = m->adjusted_first_day + day_index;
+    int col = slot % 7U;
+    int row = slot / 7U;
 
     if (x != NULL) {
         *x = (int16_t)(rect->x + col * m->cell_w);

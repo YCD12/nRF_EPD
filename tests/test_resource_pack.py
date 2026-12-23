@@ -22,13 +22,18 @@ class ResourcePackTests(unittest.TestCase):
         schema = json.loads((ROOT / 'resources/ui-schema.json').read_text(encoding='utf-8'))
         expected = [(field[1], field[2]) for fields in schema['styles'].values() for field in fields]
         header = (ROOT / 'GUI/ui_schema.h').read_text(encoding='utf-8')
-        indices = [int(n) for n in re.findall(r'\d+', re.search(
-            r'ui_style_bound_index\[\] = \{([^;]+)\};', header).group(1))]
-        values = [int(n) for n in re.findall(r'-?\d+', re.search(
-            r'ui_style_bounds\[\]\[2\] = \{([^;]+)\};', header).group(1))]
-        ranges = list(zip(values[::2], values[1::2]))
-        self.assertTrue(all(0 <= index < len(ranges) and index < 256 for index in indices))
-        self.assertEqual([ranges[index] for index in indices], expected)
+        def table(name):
+            body = re.search(rf'{name}\[\] = \{{([^;]+)\}};', header).group(1)
+            return [int(n) for n in re.findall(r'-?\d+', body)]
+
+        lower, upper = table('ui_style_lower'), table('ui_style_upper')
+        indices = table('ui_style_bound_index')
+        self.assertTrue(all(0 <= index < 256 for index in indices))
+        self.assertEqual([(lower[n >> 4], upper[n & 15]) for n in indices], expected)
+        offsets = table('ui_style_offsets')
+        self.assertEqual(offsets[0], 0)
+        self.assertEqual([b - a for a, b in zip(offsets, offsets[1:])],
+                         [len(fields) for fields in schema['styles'].values()])
 
     def test_ui_text_rejects_unsupported_unicode_and_broken_templates(self):
         for text in ('bad\x7f', 'bad\u200b', '\U0001f600', '{year', 'year}', '{}', '{unknown}'):

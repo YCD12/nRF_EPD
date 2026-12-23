@@ -146,7 +146,9 @@ void epd_config_readback_process(ble_epd_t *p_epd)
     }
     if (p_epd->cmd_queue.count || p_epd->cmd_queue.is_processing ||
         p_epd->init_pending || p_epd->init_running || epd_config_busy()) return;
-    uint8_t reply[3U + sizeof(epd_config_t)] = {EPD_RSP_CONFIG, p_epd->config_read_token};
+    uint8_t reply[3U + sizeof(epd_config_t)];
+    reply[0] = EPD_RSP_CONFIG;
+    reply[1] = p_epd->config_read_token;
     reply[2] = epd_config_is_saved(&p_epd->config) ? RS_OK : RS_IO;
     memcpy(reply + 3, &p_epd->config, sizeof(p_epd->config));
     if (ble_epd_notification_try_send(p_epd, reply, sizeof(reply)) == NRF_SUCCESS)
@@ -266,13 +268,11 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
             sent = EPD_NOTIFY_MTU;
             /* "mtu=<n> rle=1"：reply 16B 缓冲刚好容纳最大长度。 */
             length = epd_make_mtu_string((char *)reply, mtu);
-        } else if (pending & EPD_NOTIFY_TIME) {
-            sent = EPD_NOTIFY_TIME;
-            length = epd_make_prefixed_uint((char *)reply, "t=", timestamp());
         } else {
-            sent = EPD_NOTIFY_VOLTAGE;
-            length = epd_make_prefixed_uint((char *)reply, "v=",
-                                            EPD_ReadVoltageAndCache());
+            bool time_pending = (pending & EPD_NOTIFY_TIME) != 0U;
+            sent = time_pending ? EPD_NOTIFY_TIME : EPD_NOTIFY_VOLTAGE;
+            length = epd_make_prefixed_uint((char *)reply, time_pending ? "t=" : "v=",
+                                            time_pending ? timestamp() : EPD_ReadVoltageAndCache());
         }
         if (resource_notification_send(p_epd, generation, reply, length) == NRF_SUCCESS) {
             CRITICAL_REGION_ENTER();
