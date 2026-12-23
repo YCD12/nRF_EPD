@@ -203,7 +203,7 @@ int main(void) {
             s_draw_calls = s_push_calls = s_refresh_calls = 0U;
             s_short_draw_at = pass;
             assert(!epd_clock_refresh_try(&model, &data, false));
-            assert(s_draw_calls == pass && s_push_calls == pass - 1U && s_refresh_calls == 0U);
+            assert(s_draw_calls == pass && s_push_calls == 0U && s_refresh_calls == 0U);
             assert(!epd_clock_refresh_is_valid());
         }
     }

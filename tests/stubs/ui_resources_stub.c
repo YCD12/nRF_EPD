@@ -23,7 +23,7 @@ rs_result_t ui_stub_open_info(uint16_t id,rs_package_info_t *info)
 {if(id!=6)return RS_NOT_FOUND;info->length=ui_length;info->revision=revision;return RS_OK;}
 rs_result_t ui_stub_read(uint16_t id,uint32_t at,void *out,size_t n)
 {
-    if (++read_count == fault_at || (at == fault_offset && n == 1U)) {
+    if (++read_count == fault_at || at == fault_offset) {
         fault_offset = UINT32_MAX; fault_count++; render_valid=false; return RS_IO;
     }
     if(id!=6||at>ui_length||n>ui_length-at)return RS_INVALID;

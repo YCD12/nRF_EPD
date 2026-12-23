@@ -497,8 +497,10 @@ static void DrawMonthGrid(Adafruit_GFX* gfx, const tm_t* tm, const gui_data_t* d
 #if EPD_FEATURE_LITE_PERSONAL
         int below_baseline = 0;
         if (replace_below && calendar_annotation_below_offset(anno.label)) {
+#if defined(EPD_PROFILE_SSD1619_420)
             gfx_text_bounds_t day_ink;
             GFX_getUTF8Bounds(gfx, day_text, &day_ink);
+#endif
             const int latest = cell_y + m.cell_h -
                 (LITE_ANNOTATION_GLYPH_SIDE - LITE_ANNOTATION_GLYPH_ASCENT);
             below_baseline = day_y + day_ink.bottom + CALENDAR_ANNOTATION_BELOW_GAP +
@@ -940,9 +942,15 @@ bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const 
     const tm_t tm = {.tm_hour = (minutes / 60U) % 24U, .tm_min = minutes % 60U};
     Adafruit_GFX *gfx = &m_gui_gfx;
     bool valid;
-    GFX_begin(gfx, clock->w, clock->h, 0);
+    /* Size the monochrome page from the packed window, including the
+     * leading partial byte. Keep logical canvas bounds for pixel clipping. */
+    if (window->x >= clock->w || window->y >= clock->h || !window->w || !window->h)
+        return false;
+    unsigned width = window->w < clock->w ? window->w : clock->w;
+    GFX_begin(gfx, width + (window->x & 7U), clock->h, clock->h);
+    gfx->_width = clock->w;
+    gfx->_height = clock->h;
     GFX_setWindow(gfx, window->x, window->y, window->w, window->h);
-
     GFX_firstPage(gfx);
     do {
         DrawClockFace(gfx, &tm, clock, style, true);

@@ -336,8 +336,8 @@ static int text_offset(const ui_component_t *c, int width)
     return c->align == 1 ? space / 2 : c->align == 2 ? space : 0;
 }
 
-/* Run the same template twice: first measure advances with its font switches,
- * then draw at the configured anchor. No sensor/time-dependent sample widths. */
+/* Measure only when alignment needs the width. Lite also uses its first
+ * pass to suppress a whole label when its lunar data is unavailable. */
 static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const tm_t *tm,
                              const struct Lunar_Date *lunar, const gui_data_t *data,
                              const int16_t *style) {
@@ -368,7 +368,7 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
     }
 #endif
     int16_t width = 0;
-    for (unsigned pass = 0; pass < 2; pass++) {
+    for (unsigned pass = !EPD_IS_LITE && !c->align; pass < 2; pass++) {
         gui_set_font(gfx, (gui_font_id_t)c->font_primary);
         GFX_setFontMode(gfx, 1);
         gui_text_color(gfx, c, c->foreground);

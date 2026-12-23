@@ -146,6 +146,11 @@ static void test_clock_strips(void) {
             /* Full-screen hour changes may intentionally request a full refresh. */
             if (mode==MODE_CLOCK && t==2) continue;
             assert(ok && refreshes && pushes>refreshes);
+            /* A packed OLD/NEW strip must not split at the canvas page boundary. */
+            if (t < 2) {
+                unsigned expected = mode == MODE_CLOCK ? 6U : 2U;
+                assert(pushes == expected * (t + 1U));
+            }
             for (unsigned fault=0;fault<3;fault++) {
                 pushes=refreshes=0;memset(pushed,0,sizeof(pushed));
                 fail_push=fault==0?2:0;fail_refresh=fault==1;busy_timeout=fault==2;
@@ -527,7 +532,17 @@ static void test_todo_layout_text_io_failure(void)
     DrawGUI(&data, capture, NULL);
     assert(GUI_RenderValid() && todo_items_ready());
     const uint32_t before = hash();
-    ui_resources_stub_fail_at_offset(ui_resource_component(UI_COMP_TODO_FULL)->text_offset);
+    const ui_component_t *todo = ui_resource_component(UI_COMP_TODO_FULL);
+    char label[UI_TEXT_BYTES];
+    unsigned ellipsis = todo->text_offset;
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(ui_resource_text(todo, i, label, sizeof(label)));
+        ellipsis += strlen(label) + 1U;
+    }
+    ui_resources_stub_fail_read(0U);
+    assert(ui_resource_text(todo, 2, label, sizeof(label)));
+    assert(ui_resources_stub_read_count() == 1U);
+    ui_resources_stub_fail_at_offset(ellipsis);
     DrawGUI(&data, capture, NULL);
     assert(!GUI_RenderValid() && todo_items_ready());
     DrawGUI(&data, capture, NULL);

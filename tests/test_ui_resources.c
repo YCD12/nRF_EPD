@@ -99,6 +99,23 @@ int main(void) {
     reset();
     assert(ui_resources_init());
     assert(ui_resources_count() == 51);
+    /* Check every cached offset against the original wire strings, including
+     * the middle TODO label which the renderer does not normally request. */
+    for (unsigned i = 0; i < ui_resources_count(); ++i) {
+        const ui_component_t *c = ui_resource_at(i);
+        if (c->kind != UI_KIND_TODO && c->kind != UI_KIND_GRID) continue;
+        const char *expected = (const char *)payload + c->text_offset;
+        char label[UI_TEXT_BYTES];
+        for (unsigned j = 0; j < c->text_count; ++j) {
+            size_t len = strlen(expected);
+            assert(!ui_resource_text(c, j, label, len));
+            assert(ui_resource_text(c, j, label, len + 1U));
+            assert(!strcmp(label, expected));
+            expected += len + 1U;
+        }
+        assert(!ui_resource_text(c, c->text_count, label, sizeof(label)));
+        assert(expected == (const char *)payload + c->text_offset + c->text_length);
+    }
     assert(ui_resources_revision() == 7);
     assert(ui_resource_component(UI_COMP_TODO_SPLIT)->h == 384);
     assert(ui_resources_todo_capacity(58) == 6);

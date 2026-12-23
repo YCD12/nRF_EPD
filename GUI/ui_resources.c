@@ -14,20 +14,17 @@ bool ui_resource_params(const ui_component_t *c, int16_t *v) {
                RS_OK;
 }
 bool ui_resource_text(const ui_component_t *c, uint8_t index, char *text, uint16_t size) {
-    uint8_t ch;
-    unsigned at = 0;
-    if (!c || !text || !size || index >= c->text_count)
+    if (!c || !text || !size || index >= c->text_count || index > 2U)
         return false;
-    while (index && at < c->text_length) {
-        if (resource_store_read(RS_PART_UI_RESOURCES, c->text_offset + at++, &ch, 1) != RS_OK)
-            return false;
-        if (!ch)
-            --index;
-    }
+    /* Validation saved the lengths of the preceding labels, excluding NUL. */
+    const uint8_t *lengths = (const uint8_t *)&c->value1;
+    unsigned at = index ? lengths[0] + 1U : 0U;
+    if (index == 2U) at += lengths[1] + 1U;
+    if (at >= c->text_length) return false;
     unsigned n = c->text_length - at;
     if (n > size)
         n = size;
-    if (!n || resource_store_read(RS_PART_UI_RESOURCES, c->text_offset + at, text, n) != RS_OK)
+    if (resource_store_read(RS_PART_UI_RESOURCES, c->text_offset + at, text, n) != RS_OK)
         return false;
     return resource_text_terminated(text, n);
 }
@@ -44,7 +41,7 @@ uint16_t ui_resource_decode_utf8_bmp(const uint8_t *text, uint16_t size)
     return (uint16_t)(((first & 0x0FU) << 12) | ((second & 0x3FU) << 6) | (third & 0x3FU));
 }
 
-static bool valid_text(const ui_component_t *c, bool *uses_calendar) {
+static bool valid_text(ui_component_t *c, bool *uses_calendar) {
     unsigned at = 0;
     for (unsigned i = 0; i < c->text_count; i++) {
         uint8_t text[UI_TEXT_BYTES];
@@ -76,6 +73,9 @@ static bool valid_text(const ui_component_t *c, bool *uses_calendar) {
         }
         if (pos >= size)
             return false;
+        /* GRID and TODO reserve value1 on disk. Each of their first two
+         * labels is at most 255 bytes, so both lengths fit in that field. */
+        if (i + 1U < c->text_count) ((uint8_t *)&c->value1)[i] = (uint8_t)pos;
         at += pos + 1U;
     }
     return at == c->text_length;
