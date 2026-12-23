@@ -729,6 +729,10 @@ static void test_protocol_defined_replies(void)
         expect_protocol_reply(q, 8U, RS_INVALID, NULL, 0U, dirty);
         resource_put_u32(q + 3, FM25Q04B_SIZE_BYTES);
         expect_protocol_reply(q, 8U, RS_INVALID, NULL, 0U, dirty);
+        resource_put_u32(q + 3, FM25Q04B_SIZE_BYTES - 15U);
+        expect_protocol_reply(q, 8U, RS_INVALID, NULL, 0U, dirty);
+        resource_put_u32(q + 3, FM25Q04B_SIZE_BYTES - 16U);
+        expect_protocol_reply(q, 8U, RS_OK, flash + FM25Q04B_SIZE_BYTES - 16U, 16U, dirty);
         resource_put_u32(q + 3, 0U);
         read_fail = 0; read_fail_prefix = 3U;
         expect_protocol_reply(q, 8U, RS_IO, NULL, 0U, dirty);
@@ -750,6 +754,13 @@ static void test_protocol_defined_replies(void)
         q[1] = 6U; memcpy(q + 3, "BAD1", 4U);
         expect_protocol_reply(q, 7U, RS_INVALID, NULL, 0U, dirty);
         memcpy(q + 3, "MIG1", 4U);
+        expect_protocol_reply(q, 6U, RS_INVALID, NULL, 0U, dirty);
+        for (unsigned i = 3; i < 7; ++i) {
+            q[i] ^= 1U;
+            expect_protocol_reply(q, 7U, RS_INVALID, NULL, 0U, dirty);
+            assert(!resource_protocol_entered());
+            q[i] ^= 1U;
+        }
         expect_protocol_reply(q, 7U, RS_OK, NULL, 0U, dirty);
         uint8_t data[] = {42U, 43U, 44U, 45U, 46U};
         q[1] = 2U; q[3] = 2U;

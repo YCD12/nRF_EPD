@@ -567,15 +567,18 @@ static void DrawResourceScene(Adafruit_GFX *gfx, const tm_t *tm, const struct Lu
         return;
     const bool todo_mode = data->mode == MODE_TODO || data->mode == MODE_TODO_CALENDAR;
     const bool sync_tip = data->time_pending;
+    const unsigned mode_mask = 1U << (data->mode - 1U);
 #endif
-    for (uint8_t i = 0; i < ui_resources_count(); i++) {
+    /* ui_resource_at checks readiness and bounds, including the end of the list. */
+    for (uint8_t i = 0; ; ++i) {
         const ui_component_t *c = ui_resource_at(i);
+        if (!c) break;
         int16_t style[UI_MAX_PARAMS];
 #if EPD_IS_LITE
         if ((c->flags & UI_FLAG_HIDDEN) || !gui_page_hits(gfx, c->y, c->y + c->h))
             continue;
 #else
-        if (!(c->modes & (1U << (data->mode - 1U))) || (c->flags & UI_FLAG_HIDDEN) ||
+        if (!(c->modes & mode_mask) || (c->flags & UI_FLAG_HIDDEN) ||
             ((c->flags & UI_FLAG_SYNC_ONLY) && !sync_tip) ||
             (todo_mode && data->time_pending && c->uses_calendar) ||
             !gui_page_hits(gfx, c->y, c->y + c->h))

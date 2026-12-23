@@ -2,7 +2,8 @@
 #include "resource_layout.h"
 #include "epd_protocol.h"
 #include "fm25q04b.h"
-#include <string.h>
+
+#define RESOURCE_ENTER_MAGIC 0x3147494DU /* "MIG1", little-endian */
 
 static volatile bool m_entered;
 static uint16_t m_changed;
@@ -85,14 +86,16 @@ uint8_t resource_protocol_execute(const uint8_t *q, uint8_t n, uint8_t *a)
         resource_put_u32(a + 12, RS_CAPACITY);
         reply_length = 16;
         break;
-    case 1: /* Raw read is bounded and also supports old-layout export. */
-        if (n != 8 || q[7] == 0 || q[7] > m_data_limit - 4U) break;
-        if (resource_get_u32(q + 3) > RS_CAPACITY || q[7] > RS_CAPACITY - resource_get_u32(q + 3)) break;
-        r = fm25q04b_read(resource_get_u32(q + 3), a + 4, q[7]) == NRF_SUCCESS ? RS_OK : RS_IO;
+    case 1: { /* Raw read is bounded and also supports old-layout export. */
+        if (n != 8 || !q[7] || q[7] > m_data_limit - 4U) break;
+        uint32_t address = resource_get_u32(q + 3);
+        if (address > RS_CAPACITY - q[7]) break;
+        r = fm25q04b_read(address, a + 4, q[7]) == NRF_SUCCESS ? RS_OK : RS_IO;
         if (r == RS_OK) reply_length += q[7];
         break;
+    }
     case 6: /* Enter an exclusive resource-write session; no erase yet. */
-        if (n != 7 || memcmp(q + 3, "MIG1", 4)) break;
+        if (n != 7 || resource_get_u32(q + 3) != RESOURCE_ENTER_MAGIC) break;
         r = enter();
         break;
     case 2: /* Begin package write. */
@@ -102,8 +105,9 @@ uint8_t resource_protocol_execute(const uint8_t *q, uint8_t n, uint8_t *a)
         if (n != (erase ? 9 : 16)) break;
         if (resource_store_active()) { r = RS_BUSY; break; }
         uint16_t id = erase ? resource_decode_u16(q + 3) : q[3];
-        uint16_t changed = id < 16U ? (uint16_t)(1U << id) : 1U;
-        if (erase && (!id || id >= 16U)) changed = 1U << RS_PART_PARTITION_TABLE;
+        /* Raw-address erases and partition IDs outside the mask invalidate the table on erase. */
+        unsigned bit = id > 0U && id < 16U ? id : (erase ? RS_PART_PARTITION_TABLE : 0U);
+        uint16_t changed = (uint16_t)(1U << bit);
         if (m_handler) {
             r = m_handler(m_context, RESOURCE_INVALIDATE, changed);
             if (r != RS_OK) break;

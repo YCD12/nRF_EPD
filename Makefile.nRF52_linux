@@ -391,7 +391,15 @@ APPLICATION_OBJECTS := $(foreach src,$(SRC_FILES),$(call get_object_file_name,$(
 APPLICATION_OPTIONS := $(APPLICATION_PREFIX).build-options
 APPLICATION_LINKER_FILES := $(APPLICATION_LINKER_SCRIPT) $(SDK_ROOT)/modules/nrfx/mdk/nrf_common.ld
 APPLICATION_BUILD_FILES := $(APPLICATION_MAKEFILE) $(APPLICATION_LINKER_FILES) $(APPLICATION_OPTIONS)
-APPLICATION_EFFECTIVE_OPTIONS = $(CC)|$(CFLAGS)|$(CXXFLAGS)|$(ASMFLAGS)|$(LDFLAGS)|$(SRC_FILES)|$(INC_FOLDERS)|$(LIB_FILES)|$(PROFILE_GUI_CFLAGS)|$(PROFILE_MAIN_CFLAGS)|$(PROFILE_GFX_CFLAGS)|$(PROFILE_STORAGE_CFLAGS)
+# ARM GCC 9.3 LTO produces shorter Thumb code on these SDK units only.
+# Keep the override local and include it in the incremental build key.
+ifeq ($(PROFILE),full)
+SDK_SIZE_OBJECTS := nrfx_spim.c.o system_nrf52.c.o
+else
+SDK_SIZE_OBJECTS := nrfx_clock.c.o
+endif
+SDK_SIZE_CFLAGS := -fno-tree-forwprop
+APPLICATION_EFFECTIVE_OPTIONS = $(CC)|$(CFLAGS)|$(CXXFLAGS)|$(ASMFLAGS)|$(LDFLAGS)|$(SRC_FILES)|$(INC_FOLDERS)|$(LIB_FILES)|$(PROFILE_GUI_CFLAGS)|$(PROFILE_MAIN_CFLAGS)|$(PROFILE_GFX_CFLAGS)|$(PROFILE_STORAGE_CFLAGS)|$(SDK_SIZE_OBJECTS)|$(SDK_SIZE_CFLAGS)
 
 .PHONY: application_options_force
 application_options_force:
@@ -403,6 +411,7 @@ $(APPLICATION_PREFIX)/GUI.c.o: private CFLAGS += $(PROFILE_GUI_CFLAGS)
 $(APPLICATION_PREFIX)/main.c.o: private CFLAGS += $(PROFILE_MAIN_CFLAGS)
 $(addprefix $(APPLICATION_PREFIX)/,Adafruit_GFX.c.o u8g2_font.c.o): private CFLAGS += $(PROFILE_GFX_CFLAGS)
 $(addprefix $(APPLICATION_PREFIX)/,resource_store.c.o font_store.c.o fm25q04b.c.o): private CFLAGS += $(PROFILE_STORAGE_CFLAGS)
+$(addprefix $(APPLICATION_PREFIX)/,$(SDK_SIZE_OBJECTS)): private CFLAGS += $(SDK_SIZE_CFLAGS)
 $(APPLICATION_OBJECTS): $(APPLICATION_MAKEFILE) $(APPLICATION_OPTIONS)
 # The SDK's paired .S.o/.s.o.o rule otherwise rebuilds an unused peer each time.
 $(filter %.S.o,$(APPLICATION_OBJECTS)):
