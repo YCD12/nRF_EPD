@@ -209,14 +209,14 @@ static bool validate_glyph_records(font_flash_reader_t* reader, uint32_t offset,
 {
     /* Every accepted record advances by at least two bytes within the region. */
     while (offset < reader->length) {
-        uint8_t first, second, size;
-        if (!font_reader_byte(reader, offset, &first) ||
-            !font_reader_byte(reader, offset + 1U, &second)) return false;
+        uint16_t prefix;
+        uint8_t size;
+        if (!font_reader_u16(reader, offset, &prefix)) return false;
         if (unicode) {
-            if (!(first | second)) return true;
+            if (!prefix) return true;
             if (!font_reader_byte(reader, offset + 2U, &size)) return false;
         } else {
-            size = second;
+            size = (uint8_t)prefix;
             if (!size) return true;
         }
         if (size < (unicode ? 3U : 2U) || size > reader->length - offset) return false;
@@ -234,7 +234,9 @@ static bool validate_font_records(uint32_t address, uint32_t length,
     uint16_t lookup_offset;
     uint16_t first_codepoint;
 
-    memset(&reader, 0, sizeof(reader));
+    /* cache_length == 0 forces a fill before any cached byte is used. */
+    reader.cache_base = 0U;
+    reader.cache_length = 0U;
     reader.address = address;
     reader.length = length;
 

@@ -429,7 +429,8 @@ static void DrawResourceText(Adafruit_GFX *gfx, const ui_component_t *c, const t
 static void calendar_420_number(Adafruit_GFX *gfx, unsigned value)
 {
     char digits[6];
-    GFX_write(gfx, digits, gui_format_int(digits, sizeof(digits), value, 1U));
+    gui_format_int(digits, sizeof(digits), value, 1U);
+    GFX_puts(gfx, digits);
 }
 
 static void DrawCalendar420Header(Adafruit_GFX *gfx, const tm_t *tm,

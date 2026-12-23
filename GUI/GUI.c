@@ -131,17 +131,17 @@ static void gui_set_font(Adafruit_GFX* gfx, gui_font_id_t font_id)
 
 static size_t gui_format_int(char *out, size_t out_size, int value, uint8_t min_digits)
 {
-    char reversed[10];
-    size_t pos = 0, digits = 0;
+    char buffer[12]; /* sign, ten digits and terminator */
+    char *end = buffer + sizeof(buffer) - 1;
+    char *p = end;
+    *p = '\0';
     unsigned magnitude = value < 0 ? 0U - (unsigned)value : (unsigned)value;
     do {
-        reversed[digits++] = '0' + magnitude % 10U;
+        *--p = '0' + magnitude % 10U;
         magnitude /= 10U;
-    } while (digits < sizeof(reversed) && (magnitude || digits < min_digits));
-    if (value < 0 && pos + 1U < out_size) out[pos++] = '-';
-    while (digits && pos + 1U < out_size) out[pos++] = reversed[--digits];
-    if (out_size) out[pos] = '\0';
-    return pos;
+    } while (p > buffer + 1 && (magnitude || end - p < min_digits));
+    if (value < 0) *--p = '-';
+    return clock_text_append(out, out_size, 0, p);
 }
 
 /* 拼「闰」+月份名，最多 9 字节。 */

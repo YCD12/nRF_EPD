@@ -4,6 +4,7 @@
 
 #include "epd_panel.h"
 #include "clock_layout.h"
+#include "Adafruit_GFX.h"
 #include "epd_clock_window.h"
 #include "epd_refresh_policy.h"
 #include "resource_store.h"
@@ -92,17 +93,22 @@ static bool epd_clock_refresh_one(const epd_model_t *epd, uint32_t timestamp,
     const uint32_t x = (uint32_t)geom->origin_x + window->x;
     const uint32_t y = (uint32_t)geom->origin_y + window->y;
     const uint16_t width_bytes = w / 8U;
-    if ((w & 7U) || width_bytes == 0U || width_bytes > EPD_CLOCK_OLD_STRIDE_MAX ||
-        h == 0U || h > EPD_CLOCK_OLD_HEIGHT_MAX ||
+    if ((w & 7U) || width_bytes < 2U || width_bytes > EPD_CLOCK_OLD_STRIDE_MAX ||
+        h < 2U || h > EPD_CLOCK_OLD_HEIGHT_MAX ||
         (uint32_t)window->x + w > geom->canvas_w || (uint32_t)window->y + h > geom->canvas_h ||
         x + w > epd->width || y + h > epd->height) {
         return false;
     }
 
     const uint32_t timestamps[] = {s_clock_last_timestamp, timestamp};
+    /* Fit a strip in both OLD storage and one monochrome GFX canvas page.
+     * UC8179 requires at least two rows, including the final transfer. */
+    uint16_t limit = sizeof(s_clock_old_window) / width_bytes;
+    uint16_t page = GFX_PAGE_BUFFER_SIZE * 8U / geom->canvas_w;
+    if (limit > page) limit = page;
     for (uint16_t row = 0U; row < h;) {
-        uint16_t rows = sizeof(s_clock_old_window) / width_bytes;
-        if (rows > h - row) rows = h - row;
+        uint16_t rows = h - row;
+        if (rows > limit) rows = rows == limit + 1U ? limit - 1U : limit;
         const clock_refresh_window_t strip = {window->x, window->y + row, w, rows};
 
         /* Capture a complete OLD strip before sending any OLD/NEW pairs. */

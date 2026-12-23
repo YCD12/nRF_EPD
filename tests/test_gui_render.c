@@ -103,7 +103,7 @@ static bool busy_error(const epd_model_t *epd) { (void)epd; return busy_timeout;
 static bool diff_push(const epd_model_t *epd, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                        const uint8_t *old, const uint8_t *new) {
     (void)epd;
-    assert(w % 8 == 0 && (unsigned)(w/8)*h <= 512);
+    assert(x % 8 == 0 && w % 8 == 0 && w >= 16 && h >= 2 && (unsigned)(w/8)*h <= 512);
     if (++pushes == fail_push) return false;
     for (unsigned r = 0; r < h; r++) {
         unsigned off = (y+r)*100 + x/8;
@@ -156,6 +156,23 @@ static void test_clock_strips(void) {
             }
         }
     }
+
+    /* With these canvas widths a 128px MM window used to split each 32-row
+     * OLD strip into 31 + 1 rows, rejected by UC8179. Check all padded pixels. */
+    ui_component_t saved = *ui_resource_component(UI_COMP_SPLIT_TIME), custom = saved;
+    for (custom.w = 352; custom.w <= 360; custom.w += 8) {
+        ui_resources_stub_set_component(UI_COMP_SPLIT_TIME, &custom);
+        gui_data_t data = {.mode=MODE_CLOCK_CALENDAR, .width=800, .height=480, .timestamp=times[1]};
+        clock_reference(&data, old_frame);
+        data.timestamp += 60;
+        clock_reference(&data, new_frame);
+        pushes = refreshes = 0;
+        memset(pushed, 0, sizeof(pushed));
+        epd_clock_refresh_mark_valid(times[1]);
+        assert(epd_clock_refresh_try(&model, &data, false));
+        assert(refreshes == 1 && pushes > 1);
+    }
+    ui_resources_stub_set_component(UI_COMP_SPLIT_TIME, &saved);
 }
 
 static void test_clock_render_io_failure(void)
