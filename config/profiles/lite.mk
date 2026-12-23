@@ -8,6 +8,13 @@ PROFILE_OPT += -fno-early-inlining -fno-forward-propagate -fno-reorder-blocks -f
 # Match Full's shared memcpy and smaller Thumb loop bodies on ARM GCC 9.3.
 PROFILE_OPT += -fno-builtin-memcpy -fno-move-loop-invariants -fno-tree-loop-im -fno-tree-tail-merge
 
+# ARM GCC 9.3 LTO size tuning for the drawing primitives on both panels.
+PROFILE_GFX_CFLAGS += -fno-tree-forwprop
+# The 400x300 renderer does not benefit from the 800x480 scene options.
+ifeq ($(PROFILE),lite)
+PROFILE_GUI_CFLAGS += -fno-tree-sink -ftree-tail-merge -finline-small-functions -fmove-loop-invariants
+endif
+
 # P1 scaffold: the model registry is profile-conditioned inside epd_models.c.
 # Sources that become exclusive to full (external Flash/resource/animation
 # modules) will move to full.mk as the §5.1 split lands; lite then selects its

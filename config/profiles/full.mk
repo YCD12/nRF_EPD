@@ -16,9 +16,12 @@ PROFILE_GUI_CFLAGS += -fno-tree-forwprop -fno-gcse -fno-schedule-insns2 -fno-reo
 # Re-enable these passes locally for the shared drawing paths in GUI.c.
 PROFILE_GUI_CFLAGS += -ftree-tail-merge -fmove-loop-invariants -finline-small-functions
 
+# Limit loop transformations to reduce Full scene code size under LTO.
+PROFILE_GUI_CFLAGS += -fno-tree-loop-optimize
+
 # ARM GCC 9.3 with LTO emits shorter Thumb branches and address calculations
 # for these modules. Keep the SDK and Lite profiles on their original passes.
-PROFILE_MAIN_CFLAGS += -fno-reorder-blocks
+PROFILE_MAIN_CFLAGS += -fno-reorder-blocks -ftree-dominator-opts
 PROFILE_STORAGE_CFLAGS += -fno-reorder-blocks
 PROFILE_GFX_CFLAGS += -fno-tree-forwprop
 
