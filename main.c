@@ -329,6 +329,15 @@ NRF_SDH_STATE_OBSERVER(m_buttonless_dfu_state_obs, 0) = {
     .handler = buttonless_dfu_sdh_state_observer,
 };
 
+/* RUN_OFFLINE and confirmed DFU can race a peer-initiated disconnect. */
+static void disconnect_for_run(void)
+{
+    if (m_conn_handle != BLE_CONN_HANDLE_INVALID) {
+        uint32_t result = sd_ble_gap_disconnect(m_conn_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+        if (result != NRF_ERROR_INVALID_STATE) APP_ERROR_CHECK(result);
+    }
+}
+
 /**@brief 无按钮DFU事件处理函数
  *
  * @details 处理DFU相关事件，包括进入引导加载程序模式的准备和执行
@@ -343,18 +352,8 @@ static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
             m_lite_adv_restart = false;
 #endif
             NRF_LOG_INFO("Prep DFU");
-            // 设备正在准备进入引导加载程序模式
-
-            // Prevent device from advertising on disconnect.
-            // 防止设备在断开连接时广播
-            m_advertising.adv_modes_config.ble_adv_on_disconnect_disabled = true;
-
-            // Disconnect all other bonded devices that currently are connected.
-            // This is required to receive a service changed indication
-            // on bootup after a successful (or aborted) Device Firmware Update.
-            // 断开所有当前连接的已绑定设备。
-            // 这是必需的，以便在成功（或中止）设备固件更新后在启动时接收服务更改指示。
-            APP_ERROR_CHECK(sd_ble_gap_disconnect(m_conn_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION));
+            // Main already owns advertising restart and checks m_dfu_pending.
+            disconnect_for_run();
             break;
         }
 
@@ -364,23 +363,12 @@ static void ble_dfu_evt_handler(ble_dfu_buttonless_evt_type_t event) {
             break;
 
         case BLE_DFU_EVT_BOOTLOADER_ENTER_FAILED:
-            m_dfu_pending = false;
-#if EPD_IS_LITE
-            m_lite_adv_restart = true;
-#endif
-            NRF_LOG_ERROR("DFU fail async");
-            // 进入引导加载程序模式的请求异步失败
-            APP_ERROR_CHECK(false);
-            break;
-
         case BLE_DFU_EVT_RESPONSE_SEND_ERROR:
             m_dfu_pending = false;
 #if EPD_IS_LITE
             m_lite_adv_restart = true;
 #endif
-            NRF_LOG_ERROR("Resp fail");
-            // 向客户端发送响应的请求失败
-            APP_ERROR_CHECK(false);
+            NRF_LOG_ERROR("DFU request failed: %u", (unsigned)event);
             break;
 
         default:
@@ -679,16 +667,6 @@ static void setup_wakeup_pin(uint32_t pin) {
     NVIC_ClearPendingIRQ(GPIOTE_IRQn);
     NVIC_SetPriority(GPIOTE_IRQn, WAKEUP_GPIO_IRQ_PRIORITY);
     NVIC_EnableIRQ(GPIOTE_IRQn);
-}
-
-/* Main only, after the final response leaves the TX queue. Disconnect the
- * central; the advertising module retains its normal restart/timeout policy. */
-static void disconnect_for_run(void)
-{
-    if (m_conn_handle != BLE_CONN_HANDLE_INVALID) {
-        uint32_t result = sd_ble_gap_disconnect(m_conn_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-        if (result != NRF_ERROR_INVALID_STATE) APP_ERROR_CHECK(result);
-    }
 }
 
 /**@brief Function for handling advertising events.

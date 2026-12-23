@@ -26,6 +26,7 @@
   const PACKET_WRITE_TIMEOUT_MS = 5000;
   const BATTERY_REPORT_TIMEOUT_MS = 1500;
   const LOW_BATTERY_THRESHOLD_MV = 2800;
+  const CRITICAL_BATTERY_SHUTDOWN_MV = 2700;
   const DFU_OBJECT_EXECUTE_SETTLE_MS = 180;
   const APP_FLASH_START_ADDR = 0x19000;
   const APP_FLASH_SIZE_BYTES = 0xE000;
@@ -355,6 +356,9 @@
     if (!device.gatt.connected) throw new Error('检查电池电量时设备已断开，请重新选择设备');
     const low = mv !== null && mv <= LOW_BATTERY_THRESHOLD_MV;
     const voltage = mv === null ? '未读取到设备电压' : `设备电压 ${(mv / 1000).toFixed(2)} V（${mv} mV）`;
+    if (mv !== null && mv < CRITICAL_BATTERY_SHUTDOWN_MV) {
+      throw new Error(`设备电压 ${mv} mV，低于关机阈值 2700 mV，已阻止升级。请先恢复稳定供电，再从第 2 步重新选择设备。`);
+    }
     emitLog(low ? `${voltage}，电量偏低，建议先充电或更换电池` : voltage);
     let target;
     if (mismatch) {
@@ -1306,6 +1310,9 @@
             nameConfirmed = true;
             this.log(`设备已确认临时升级名称 ${name}`);
           } catch (error) {
+            if (error.dfuResult === 0x06) {
+              throw new Error('设备仍在保存升级名称，请稍后从第 2 步重新选择设备。');
+            }
             if (error.dfuResult == null) {
               throw new Error(`临时名称未确认：${getErrorMessage(error)}。若旧设备反复断开，可改用兼容切换。`);
             }
@@ -1318,6 +1325,9 @@
         try {
           await this.sendOperation(buttonChar, OP.BUTTON_COMMAND, null, OP.BUTTON_RESPONSE);
         } catch (error) {
+          if (error.dfuResult === 0x06) {
+            throw new Error('设备正忙，请稍后从第 2 步重新选择设备。');
+          }
           if (!nameConfirmed || device.gatt.connected || error.dfuResult != null) throw error;
           switchConfirmed = false;
         }

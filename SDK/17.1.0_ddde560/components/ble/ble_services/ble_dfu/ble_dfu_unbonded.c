@@ -67,70 +67,6 @@ ble_dfu_buttonless_t      * mp_dfu = NULL;
 static nrf_dfu_adv_name_t   m_adv_name;
 
 
-/**@brief Function for setting an advertisement name.
- *
- * @param[in]   adv_name    The new advertisement name.
- *
- * @retval NRF_SUCCESS      Advertisement name was successfully set.
- * @retval DFU_RSP_BUSY     Advertisement name was not set because of an ongoing operation.
- * @retval Any other errors from the SVCI interface call.
- */
-static uint32_t set_adv_name(nrf_dfu_adv_name_t * p_adv_name)
-{
-    uint32_t err_code;
-
-    if (mp_dfu->is_waiting_for_svci)
-    {
-        return DFU_RSP_BUSY;
-    }
-
-    err_code = nrf_dfu_set_adv_name(p_adv_name);
-    if (err_code == NRF_SUCCESS)
-    {
-        // The request was accepted.
-        mp_dfu->is_waiting_for_svci = true;
-    }
-    else if (err_code == NRF_ERROR_FORBIDDEN)
-    {
-        NRF_LOG_ERROR("The bootloader has write protected its settings page. This prohibits setting the advertising name. "\
-                      "The bootloader must be compiled with NRF_BL_SETTINGS_PAGE_PROTECT=0 to allow setting the advertising name.");
-    }
-
-    return err_code;
-}
-
-
-/**@brief Function for entering the bootloader.
- */
-static uint32_t enter_bootloader()
-{
-    uint32_t err_code;
-
-    if (mp_dfu->is_waiting_for_svci)
-    {
-        // We have an ongoing async operation. Entering bootloader mode is not possible at this time.
-        err_code = ble_dfu_buttonless_resp_send(DFU_OP_ENTER_BOOTLOADER, DFU_RSP_BUSY);
-        if (err_code != NRF_SUCCESS)
-        {
-            mp_dfu->evt_handler(BLE_DFU_EVT_RESPONSE_SEND_ERROR);
-        }
-        return NRF_SUCCESS;
-    }
-
-    // Set the flag indicating that we expect DFU mode.
-    // This will be handled on acknowledgement of the characteristic indication.
-    mp_dfu->is_waiting_for_reset = true;
-
-    err_code = ble_dfu_buttonless_resp_send(DFU_OP_ENTER_BOOTLOADER, DFU_RSP_SUCCESS);
-    if (err_code != NRF_SUCCESS)
-    {
-        mp_dfu->is_waiting_for_reset = false;
-    }
-
-    return err_code;
-}
-
-
 uint32_t ble_dfu_buttonless_backend_init(ble_dfu_buttonless_t * p_dfu)
 {
     VERIFY_PARAM_NOT_NULL(p_dfu);
@@ -167,37 +103,22 @@ void ble_dfu_buttonless_on_sys_evt(uint32_t sys_evt, void * p_context)
     }
 
     err_code = nrf_dfu_set_adv_name_on_sys_evt(sys_evt);
-    if (err_code == NRF_ERROR_INVALID_STATE)
+    if (err_code == NRF_ERROR_INVALID_STATE || !mp_dfu->is_waiting_for_svci)
     {
-        // The system event is not from an operation started by buttonless DFU.
-        // No action is taken, and nothing is reported.
+        return;
     }
-    else if (err_code == NRF_SUCCESS)
-    {
-        // The async operation is finished.
-        // Set the flag indicating that we are waiting for indication response
-        // to activate the reset.
-        mp_dfu->is_waiting_for_svci = false;
 
-        // Report back the positive response
-        err_code = ble_dfu_buttonless_resp_send(DFU_OP_SET_ADV_NAME, DFU_RSP_SUCCESS);
-        if (err_code != NRF_SUCCESS)
-        {
-            mp_dfu->evt_handler(BLE_DFU_EVT_RESPONSE_SEND_ERROR);
-        }
+    // Drain the flash operation even if its original connection has gone.
+    mp_dfu->is_waiting_for_svci = false;
+    if (mp_dfu->discard_name_response) return;
+
+    if (ble_dfu_buttonless_resp_send(DFU_OP_SET_ADV_NAME,
+            err_code == NRF_SUCCESS ? DFU_RSP_SUCCESS : DFU_RSP_BUSY) != NRF_SUCCESS)
+    {
+        mp_dfu->evt_handler(BLE_DFU_EVT_RESPONSE_SEND_ERROR);
     }
-    else
+    if (err_code != NRF_SUCCESS)
     {
-        // Invalid error code reported back.
-        mp_dfu->is_waiting_for_svci = false;
-
-        err_code = ble_dfu_buttonless_resp_send(DFU_OP_SET_ADV_NAME, DFU_RSP_BUSY);
-        if (err_code != NRF_SUCCESS)
-        {
-            mp_dfu->evt_handler(BLE_DFU_EVT_RESPONSE_SEND_ERROR);
-        }
-
-        // Report the failure to enter DFU mode
         mp_dfu->evt_handler(BLE_DFU_EVT_BOOTLOADER_ENTER_FAILED);
     }
 }
@@ -226,64 +147,57 @@ uint32_t ble_dfu_buttonless_char_add(ble_dfu_buttonless_t * p_dfu)
 
 void ble_dfu_buttonless_on_ctrl_pt_write(ble_gatts_evt_write_t const * p_evt_write)
 {
-    uint32_t err_code;
-    ble_dfu_buttonless_rsp_code_t rsp_code = DFU_RSP_OPERATION_FAILED;
+    // An outstanding ENTER indication owns the next confirmation on this link.
+    if (mp_dfu->is_waiting_for_reset || !p_evt_write->len) return;
 
-    // Start executing the control point write operation
-    /*lint -e415 -e416 -save "Out of bounds access"*/
-    switch (p_evt_write->data[0])
+    uint8_t op = p_evt_write->data[0];
+    ble_dfu_buttonless_rsp_code_t rsp = DFU_RSP_BUSY;
+    if (!mp_dfu->is_waiting_for_svci)
     {
-        case DFU_OP_ENTER_BOOTLOADER:
-            err_code = enter_bootloader();
-            if (err_code == NRF_SUCCESS)
-            {
-                rsp_code = DFU_RSP_SUCCESS;
-            }
-            else if (err_code == NRF_ERROR_BUSY)
-            {
-                rsp_code = DFU_RSP_BUSY;
-            }
-            break;
-
-        case DFU_OP_SET_ADV_NAME:
-            if(    (p_evt_write->data[1] > NRF_DFU_ADV_NAME_MAX_LENGTH)
-                || (p_evt_write->data[1] == 0))
-            {
-                // New advertisement name too short or too long.
-                rsp_code = DFU_RSP_ADV_NAME_INVALID;
-            }
-            else
-            {
-                memcpy(m_adv_name.name, &p_evt_write->data[2], p_evt_write->data[1]);
-                m_adv_name.len = p_evt_write->data[1];
-                err_code = set_adv_name(&m_adv_name);
-                if (err_code == NRF_SUCCESS)
-                {
-                    rsp_code = DFU_RSP_SUCCESS;
-                }
-            }
-            break;
-
-        default:
-            rsp_code = DFU_RSP_OP_CODE_NOT_SUPPORTED;
-            break;
-    }
-    /*lint -restore*/
-
-
-    // Report back in case of error
-    if (rsp_code != DFU_RSP_SUCCESS)
-    {
-        err_code = ble_dfu_buttonless_resp_send((ble_dfu_buttonless_op_code_t)p_evt_write->data[0], rsp_code);
-        if (err_code != NRF_SUCCESS)
+        switch (op)
         {
-            mp_dfu->evt_handler(BLE_DFU_EVT_RESPONSE_SEND_ERROR);
+            case DFU_OP_ENTER_BOOTLOADER:
+                rsp = p_evt_write->len == 1 ? DFU_RSP_SUCCESS : DFU_RSP_OPERATION_FAILED;
+                break;
 
+            case DFU_OP_SET_ADV_NAME:
+                rsp = DFU_RSP_ADV_NAME_INVALID;
+                if (p_evt_write->len < 3 || p_evt_write->data[1] != p_evt_write->len - 2 ||
+                    p_evt_write->data[1] > NRF_DFU_ADV_NAME_MAX_LENGTH) break;
+                m_adv_name.len = p_evt_write->data[1];
+                memcpy(m_adv_name.name, &p_evt_write->data[2], m_adv_name.len);
+                uint32_t result = nrf_dfu_set_adv_name(&m_adv_name);
+                if (result == NRF_SUCCESS)
+                {
+                    mp_dfu->discard_name_response = false;
+                    mp_dfu->is_waiting_for_svci = true;
+                    return;
+                }
+                rsp = result == NRF_ERROR_BUSY ? DFU_RSP_BUSY : DFU_RSP_OPERATION_FAILED;
+                break;
+
+            default:
+                rsp = DFU_RSP_OP_CODE_NOT_SUPPORTED;
+                break;
         }
-        // Report the error to the main application
+    }
+
+    // Only a successfully queued ENTER can arm a reset. Never send a second
+    // indication after a failed send, or reuse a previous link's confirmation.
+    if (ble_dfu_buttonless_resp_send(op, rsp) != NRF_SUCCESS)
+    {
+        mp_dfu->evt_handler(BLE_DFU_EVT_RESPONSE_SEND_ERROR);
+    }
+    else if (rsp == DFU_RSP_SUCCESS)
+    {
+        mp_dfu->is_waiting_for_reset = true;
+    }
+    else if (rsp != DFU_RSP_BUSY)
+    {
         mp_dfu->evt_handler(BLE_DFU_EVT_BOOTLOADER_ENTER_FAILED);
     }
 }
+
 
 uint32_t ble_dfu_buttonless_bootloader_start_prepare(void)
 {

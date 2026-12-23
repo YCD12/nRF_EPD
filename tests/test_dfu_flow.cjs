@@ -66,7 +66,7 @@ function packageFile(tag = 'EPD750ID', identity = full750, mutate = () => {}) {
   ]).buffer };
 }
 
-async function fixture({ renameResult = 1, confirm = false, handoff = null, interrupt = false,
+async function fixture({ renameResult = 1, enterResult = 1, confirm = false, handoff = null, interrupt = false,
   identity = full750, firmware = packageFile(), reports = ['v=3150'] } = {}) {
   const picks = [];
   const requests = [];
@@ -81,7 +81,7 @@ async function fixture({ renameResult = 1, confirm = false, handoff = null, inte
     });
     return elements.get(id);
   };
-  const button = characteristic(3, 0x20, payload => payload[0] === 2 ? renameResult : 1);
+  const button = characteristic(3, 0x20, payload => payload[0] === 2 ? renameResult : enterResult);
   const control = characteristic(1, 0x60);
   const app = peripheral('NRF_EPD_ONE', 'app', [button], identity);
   app.telemetry = new EventTarget();
@@ -165,6 +165,21 @@ test('sets a per-device name before ENTER, waits for a separate click, then veri
 });
 
 for (const id of ['dfuSwitchModeButton', 'dfuCompatSwitchButton']) {
+  test(`critical voltage stops ${id} before any DFU write and permits a fresh check`, async () => {
+    const reports = ['v=2699'];
+    const f = await fixture({ reports, confirm: true });
+    f.picks.push(f.app, f.app);
+    await f.click(id);
+    assert.match(f.status(), /2699 mV.*已阻止升级/);
+    assert.deepEqual(f.confirmations, []);
+    assert.deepEqual(f.button.writes, []);
+    assert.equal(f.app.gatt.connected, false);
+    assert.equal(f.window.getDfuPageState().hasPendingSession, false);
+    reports[0] = 'v=2700';
+    await f.click(id);
+    assert.match(f.confirmations[0], /2700 mV.*[\s\S]*电量偏低/);
+    assert.deepEqual(f.button.writes.at(-1), [1]);
+  });
   test(`cancelling the low battery prompt before ${id} leaves the app untouched`, async () => {
     const f = await fixture({ reports: ['v=3150bad', 'v=2800'] });
     f.picks.push(f.app);
@@ -218,6 +233,25 @@ test('the same name with a different application identity is rejected before swi
   assert.deepEqual(f.requests[0].filters, [{ name: f.app.name }]);
   assert.deepEqual(f.button.writes, []);
   assert.match(f.status(), /与主界面记录的设备不同/);
+});
+
+test('busy name storage never falls through to ENTER', async () => {
+  const f = await fixture({ renameResult: 6, confirm: true });
+  f.picks.push(f.app);
+  await f.click('dfuSwitchModeButton');
+  assert.match(f.status(), /设备仍在保存.*第 2 步/);
+  assert.deepEqual(f.button.writes.map(w => w[0]), [2]);
+  assert.equal(f.app.gatt.connected, false);
+});
+
+test('busy ENTER during compatible switching leaves the page ready for a new attempt', async () => {
+  const f = await fixture({ enterResult: 6, confirm: true });
+  f.picks.push(f.app);
+  await f.click('dfuCompatSwitchButton');
+  assert.match(f.status(), /设备正忙.*第 2 步/);
+  assert.deepEqual(f.button.writes, [[1]]);
+  assert.equal(f.window.getDfuPageState().hasPendingSession, false);
+  assert.equal(f.app.gatt.connected, false);
 });
 
 test('a declined temporary name offers DfuTarg recovery and requires confirmation before writing', async () => {

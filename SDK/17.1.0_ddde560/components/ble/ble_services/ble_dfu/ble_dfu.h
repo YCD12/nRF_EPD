@@ -135,6 +135,7 @@ typedef struct
     ble_dfu_buttonless_evt_handler_t    evt_handler;                    /**< Event handler that is called upon Buttonless DFU events. See @ref ble_dfu_buttonless_evt_type_t. */
     bool                                is_waiting_for_reset;           /**< Flag indicating that the device will enter bootloader. */
     bool                                is_waiting_for_svci;            /**< Flag indicating that the device is waiting for async SVCI operation */
+    bool                                discard_name_response;         /**< Unbonded SET_NAME owner disconnected. */
 } ble_dfu_buttonless_t;
 
 

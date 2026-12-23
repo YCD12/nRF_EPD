@@ -108,7 +108,7 @@ static void on_ctrlpt_write(ble_gatts_evt_write_t const * p_evt_write)
     } while (err_code == NRF_ERROR_BUSY);
 
 
-    if (write_authorize_reply.params.write.gatt_status != BLE_GATT_STATUS_SUCCESS)
+    if (err_code != NRF_SUCCESS || write_authorize_reply.params.write.gatt_status != BLE_GATT_STATUS_SUCCESS)
     {
         return;
     }
@@ -172,6 +172,7 @@ static void on_disconnect(ble_evt_t const * p_ble_evt)
     /* An ENTER indication belongs to this link. A later SET_NAME indication
      * on a new link must never acknowledge an interrupted ENTER. */
     m_dfu.is_waiting_for_reset = false;
+    m_dfu.discard_name_response = true;
 #endif
     m_dfu.conn_handle = BLE_CONN_HANDLE_INVALID;
 }
