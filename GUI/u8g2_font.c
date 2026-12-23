@@ -593,20 +593,6 @@ static uint32_t u8g2_font_get_glyph_data(u8g2_font_t* u8g2, uint16_t encoding) {
         } else if (encoding >= 'A') {
             font += u8g2->font_info.start_pos_upper_A;
         }
-
-        for (;;) {
-            uint8_t glyph_size = u8g2_font_read_byte(u8g2, font + 1U);
-            if (u8g2->font_read_error || glyph_size == 0) break;
-            if (glyph_size < 2U || font > limit || glyph_size > limit - font) {
-                u8g2->font_read_error = 1U;
-                break;
-            }
-            if (u8g2_font_read_byte(u8g2, font) == encoding) {
-                u8g2->glyph_end_offset = font + glyph_size;
-                return font + 2U; /* skip encoding and glyph size */
-            }
-            font += glyph_size;
-        }
     } else {
         // Unicode 字符处理
         uint16_t e;
@@ -638,35 +624,33 @@ static uint32_t u8g2_font_get_glyph_data(u8g2_font_t* u8g2, uint16_t encoding) {
             font += delta;
             previous = e;
             unicode_lookup_table += 4U;
-            if (u8g2->font_read_error) {
-                return U8G2_FONT_INVALID_OFFSET;
-            }
         } while (e < encoding);
+    }
 
-        /* variable "font" is now updated according to the lookup table */
-        /* 变量 "font" 现在已根据查找表更新 */
-
-        for (;;) {
-            uint8_t glyph_size;
-            e = u8g2_font_read_byte(u8g2, font);
-            e <<= 8;
-            e |= u8g2_font_read_byte(u8g2, font + 1U);
-            if (u8g2->font_read_error) {
-                return U8G2_FONT_INVALID_OFFSET;
-            }
-            if (e == 0) break;
-            glyph_size = u8g2_font_read_byte(u8g2, font + 2U);
-            if (u8g2->font_read_error || glyph_size < 3U ||
-                font > limit || glyph_size > limit - font) {
-                u8g2->font_read_error = 1U;
-                return U8G2_FONT_INVALID_OFFSET;
-            }
-            if (e == encoding) {
-                u8g2->glyph_end_offset = font + glyph_size;
-                return font + 3U; /* skip encoding and glyph size */
-            }
-            font += glyph_size;
+    /* ASCII ends with a zero size, Unicode with a zero code. Check the
+     * terminator before reading any bytes past it. */
+    const unsigned header = encoding <= 255U ? 2U : 3U;
+    for (;;) {
+        uint16_t code;
+        if (header == 3U) {
+            code = u8g2_font_get_word(u8g2, font);
+            if (u8g2->font_read_error || !code) break;
         }
+        uint8_t size = u8g2_font_read_byte(u8g2, font + header - 1U);
+        if (u8g2->font_read_error || (header == 2U && !size)) break;
+        if (size < header || font > limit || size > limit - font) {
+            u8g2->font_read_error = 1U;
+            break;
+        }
+        if (header == 2U) {
+            code = u8g2_font_read_byte(u8g2, font);
+            if (u8g2->font_read_error) break;
+        }
+        if (code == encoding) {
+            u8g2->glyph_end_offset = font + size;
+            return font + header;
+        }
+        font += size;
     }
     return U8G2_FONT_INVALID_OFFSET;
 }

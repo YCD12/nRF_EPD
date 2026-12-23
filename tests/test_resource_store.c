@@ -150,6 +150,43 @@ static void test_boundaries(void)
     table[16] = 1;
     assert(upload(1, table, sizeof(table)) == RS_INVALID); /* duplicate ID */
 }
+static void test_full_table(void)
+{
+    uint8_t entries[RS_MAX_PARTITIONS * RS_ENTRY_SIZE] = {0};
+    blank();
+    for (unsigned i = 0; i < RS_MAX_PARTITIONS; ++i) {
+        uint8_t *p = entries + i * RS_ENTRY_SIZE;
+        p[0] = p[2] = i + 1U;
+        p[12] = RS_ABI;
+        resource_put_u32(p + 4, i * RS_SECTOR_SIZE);
+        resource_put_u32(p + 8, RS_SECTOR_SIZE);
+    }
+    uint8_t *last = entries + sizeof(entries) - RS_ENTRY_SIZE;
+    last[1] = 1U;
+    resource_put_u32(last + 4, RS_CAPACITY - RS_SECTOR_SIZE);
+    assert(resource_store_begin(1, sizeof(entries), crc(entries, sizeof(entries)), 1) == RS_OK);
+    assert(resource_store_buffered_write(0, entries, 19) == RS_OK);
+    assert(resource_store_mount() == RS_BUSY);
+    assert(resource_store_buffered_write(19, entries + 19, sizeof(entries) - 19) == RS_OK);
+    assert(resource_store_commit() == RS_OK);
+    unsigned before = reads;
+    assert(resource_store_mount() == RS_OK);
+    assert(reads - before == 1U + sizeof(entries) / FM25Q04B_PAGE_SIZE + RS_MAX_PARTITIONS);
+    rs_partition_t p;
+    assert(resource_store_find(256U + RS_MAX_PARTITIONS, &p) == RS_OK);
+    assert(p.offset + p.size == RS_CAPACITY && p.schema == RS_ABI && !p.flags);
+    /* Check the entire ID, including a duplicate far from its first appearance. */
+    last[0] = 2U;
+    assert(upload(1, entries, sizeof(entries)) == RS_OK);
+    last[1] = 0U;
+    assert(upload(1, entries, sizeof(entries)) == RS_INVALID);
+    resource_store_abort();
+    last[1] = 1U;
+    resource_put_u32(last + 4, RS_SECTOR_SIZE);
+    assert(upload(1, entries, sizeof(entries)) == RS_INVALID);
+    resource_store_abort();
+}
+
 static void test_verified_metadata(void)
 {
     blank();
@@ -786,6 +823,7 @@ int main(void)
     assert(resource_get_u32(wire + 1) == 0xFEDCBA98U);
     assert(crc((const uint8_t *)"123456789", 9) == 0xCBF43926UL);
     test_boundaries();
+    test_full_table();
     test_verified_metadata();
     test_render_mount_recovery();
     test_power_loss(1, false);

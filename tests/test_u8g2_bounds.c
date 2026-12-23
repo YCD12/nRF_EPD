@@ -23,6 +23,10 @@ int main(void)
     u8g2_font_source_t source = {NULL, sizeof(bytes), read_bytes, NULL, 1U};
     u8g2_SetExternalFont(&ctx, &source);
     assert(u8g2_GetGlyphWidth(&ctx, 'A') == 1);
+    assert(!u8g2_IsGlyph(&ctx, 'B') && !ctx.font_read_error);
+    bytes[24] = 1U;
+    u8g2_InvalidateFontCache(&ctx);
+    assert(!u8g2_IsGlyph(&ctx, 'A') && !ctx.glyph_cache_valid[0]);
     /* An incomplete metrics stream reports missing/error, not a negative
      * advance that moves subsequent text backwards. */
     bytes[24] = 2U;
@@ -41,7 +45,12 @@ int main(void)
     bytes[33] = 1U; bytes[35] = 4U;
     bytes[39] = 2U;
     u8g2_InvalidateFontCache(&ctx);
-    assert(!u8g2_IsGlyph(&ctx, 0x0201U));
+    assert(u8g2_IsGlyph(&ctx, 0x0100U) && ctx.glyph_end_offset == 37U);
+    /* Failed reads must not cache a missing glyph. A zero code is a real end. */
+    assert(!u8g2_IsGlyph(&ctx, 0x0201U) && !ctx.glyph_cache_valid[0]);
+    bytes[39] = 0U;
+    u8g2_InvalidateFontCache(&ctx);
+    assert(!u8g2_IsGlyph(&ctx, 0x0201U) && ctx.glyph_cache_valid[0]);
     /* Missing sentinel / zero index delta is bounded too. */
     bytes[30] = 0U;
     u8g2_InvalidateFontCache(&ctx);

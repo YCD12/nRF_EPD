@@ -14,13 +14,25 @@ static struct {
     uint16_t id;
     bool valid;
 } m_read_cache;
+/* Mount excludes active updates. Commit validates only after the last
+ * buffered page has been programmed, so the two uses never overlap. */
+typedef struct {
+    uint16_t id;
+    uint8_t first, end;
+} partition_span_t;
+#if RS_CAPACITY / RS_SECTOR_SIZE > 255
+#error Partition sector indices must fit in one byte
+#endif
 static struct {
     rs_partition_t partition;
     uint32_t length, crc, revision, received, erased_end;
     uint16_t active;
     uint16_t buffered;
     uint8_t write_mode;
-    uint8_t page[FM25Q04B_PAGE_SIZE];
+    union {
+        uint8_t page[FM25Q04B_PAGE_SIZE];
+        partition_span_t spans[RS_MAX_PARTITIONS];
+    } scratch;
     bool failed;
 } m_update;
 
@@ -61,6 +73,15 @@ rs_result_t resource_store_read_flash(uint32_t address, void *data, size_t lengt
 
 static rs_result_t entry_read(unsigned index, rs_partition_t *p)
 {
+#if defined(__ARMEL__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    /* ERS1 entries are little-endian. Read straight into an aligned object. */
+    typedef char entry_layout_check[
+        sizeof(*p) == RS_ENTRY_SIZE && offsetof(rs_partition_t, type) == 2 &&
+        offsetof(rs_partition_t, offset) == 4 && offsetof(rs_partition_t, size) == 8 &&
+        offsetof(rs_partition_t, schema) == 12 && offsetof(rs_partition_t, flags) == 14 ? 1 : -1];
+    (void)sizeof(entry_layout_check);
+    return resource_store_read_flash(RS_HEADER_SIZE + index * RS_ENTRY_SIZE, p, sizeof(*p));
+#else
     uint8_t b[RS_ENTRY_SIZE];
     rs_result_t r = resource_store_read_flash(RS_HEADER_SIZE + index * RS_ENTRY_SIZE, b, sizeof(b));
     if (r != RS_OK) return r;
@@ -71,6 +92,7 @@ static rs_result_t entry_read(unsigned index, rs_partition_t *p)
     p->schema = resource_decode_u16(b + 12);
     p->flags = resource_decode_u16(b + 14);
     return RS_OK;
+#endif
 }
 
 static rs_result_t table_validate(uint32_t length)
@@ -79,7 +101,7 @@ static rs_result_t table_validate(uint32_t length)
         return RS_INVALID;
     bool locator = false;
     for (unsigned i = 0; i < length / RS_ENTRY_SIZE; ++i) {
-        rs_partition_t p, q;
+        rs_partition_t p;
         if (entry_read(i, &p) != RS_OK) return RS_IO;
         if (!p.id || !p.type || p.schema != RS_ABI || p.flags || !p.size ||
             p.offset % RS_SECTOR_SIZE || p.size % RS_SECTOR_SIZE ||
@@ -90,11 +112,14 @@ static rs_result_t table_validate(uint32_t length)
                 return RS_INVALID;
             locator = true;
         }
+        unsigned first = p.offset / RS_SECTOR_SIZE;
+        unsigned end = first + p.size / RS_SECTOR_SIZE;
+        partition_span_t *spans = m_update.scratch.spans;
         for (unsigned j = 0; j < i; ++j) {
-            if (entry_read(j, &q) != RS_OK) return RS_IO;
-            if (p.id == q.id || (p.offset < q.offset + q.size && q.offset < p.offset + p.size))
+            if (p.id == spans[j].id || (first < spans[j].end && spans[j].first < end))
                 return RS_INVALID;
         }
+        spans[i] = (partition_span_t){p.id, first, end};
     }
     return locator ? RS_OK : RS_INVALID;
 }
@@ -131,7 +156,8 @@ static void cache_package(uint16_t id, uint32_t offset, uint32_t length)
 rs_result_t resource_store_mount(void)
 {
     uint8_t b[RS_HEADER_SIZE];
-    rs_partition_t table = {1, 1, RS_ABI, 0, 0, RS_SECTOR_SIZE};
+    rs_partition_t table = {.id = RS_PART_PARTITION_TABLE, .type = RS_PART_PARTITION_TABLE,
+                            .size = RS_SECTOR_SIZE, .schema = RS_ABI};
     if (m_update.active) return render_error(RS_BUSY);
     m_count = 0;
     m_read_cache.valid = false;
@@ -254,7 +280,8 @@ rs_result_t resource_store_begin(uint16_t id, uint32_t length, uint32_t crc, uin
     uint8_t invalid[4] = {0}, check[4];
     if (m_update.active) return RS_BUSY;
     if (id == RS_PART_PARTITION_TABLE) {
-        p = (rs_partition_t){1, 1, RS_ABI, 0, 0, RS_SECTOR_SIZE};
+        p = (rs_partition_t){.id = RS_PART_PARTITION_TABLE, .type = RS_PART_PARTITION_TABLE,
+                            .size = RS_SECTOR_SIZE, .schema = RS_ABI};
         if (!length || length % RS_ENTRY_SIZE || length / RS_ENTRY_SIZE > RS_MAX_PARTITIONS)
             return RS_INVALID;
     } else {
@@ -296,7 +323,7 @@ static rs_result_t compare_received(uint32_t offset, const uint8_t *data, size_t
             if (resource_store_read_flash(m_update.partition.offset + RS_HEADER_SIZE + offset, check, n) != RS_OK)
                 return fail_io();
             if (memcmp(check, data, n)) return RS_INVALID;
-        } else if (memcmp(m_update.page + offset - durable, data, n)) return RS_INVALID;
+        } else if (memcmp(m_update.scratch.page + offset - durable, data, n)) return RS_INVALID;
         offset += n; data += n; length -= n;
     }
     return RS_OK;
@@ -331,12 +358,12 @@ static rs_result_t write_data(uint32_t offset, const uint8_t *data, size_t lengt
             ((m_update.partition.offset + RS_HEADER_SIZE + durable) % FM25Q04B_PAGE_SIZE);
         size_t n = capacity - m_update.buffered;
         if (n > length) n = length;
-        memcpy(m_update.page + m_update.buffered, data, n);
+        memcpy(m_update.scratch.page + m_update.buffered, data, n);
         m_update.buffered += n;
         m_update.received += n;
         data += n; length -= n;
         if (m_update.buffered == capacity || m_update.received == m_update.length) {
-            rs_result_t r = program_data(durable, m_update.page, m_update.buffered);
+            rs_result_t r = program_data(durable, m_update.scratch.page, m_update.buffered);
             if (r != RS_OK) return r;
             m_update.buffered = 0;
         }
@@ -385,11 +412,15 @@ rs_result_t resource_store_commit(void)
     resource_put_u32(b + 20, RS_CAPACITY);
     resource_put_u32(b + 24, resource_crc32(UINT32_MAX, b, 24) ^ UINT32_MAX);
     resource_put_u32(b + 28, UINT32_MAX);
-    if (fm25q04b_write(base, b, sizeof(b)) != NRF_SUCCESS ||
-        resource_store_read_flash(base, check, sizeof(check)) != RS_OK || memcmp(b, check, sizeof(b))) return fail_io();
-    resource_put_u32(b + 28, RS_COMMIT);
-    if (fm25q04b_write(base + 28, b + 28, 4) != NRF_SUCCESS ||
-        resource_store_read_flash(base, check, sizeof(check)) != RS_OK || memcmp(b, check, sizeof(b))) return fail_io();
+    /* Verify the entire uncommitted header before programming just the
+     * commit word. Both phases require a full header readback. */
+    for (unsigned offset = 0; ; offset = 28U) {
+        if (fm25q04b_write(base + offset, b + offset, sizeof(b) - offset) != NRF_SUCCESS ||
+            resource_store_read_flash(base, check, sizeof(check)) != RS_OK ||
+            memcmp(b, check, sizeof(b))) return fail_io();
+        if (offset) break;
+        resource_put_u32(b + 28, RS_COMMIT);
+    }
     bool table = m_update.active == RS_PART_PARTITION_TABLE;
     resource_store_abort();
     return table ? resource_store_mount() : RS_OK;

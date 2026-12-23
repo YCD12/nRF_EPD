@@ -53,8 +53,8 @@ rs_result_t resource_store_ensure_mounted(void) { return RS_OK; }
 rs_result_t resource_store_find(uint16_t id, rs_partition_t *partition)
 {
     if (id != RS_PART_FONTS) return RS_NOT_FOUND;
-    *partition = (rs_partition_t){RS_PART_FONTS, 7U, 1U, 0U,
-                                 RS_OFFSET_FONTS, RS_SIZE_FONTS};
+    *partition = (rs_partition_t){.id = RS_PART_FONTS, .type = 7U, .schema = 1U,
+                                 .offset = RS_OFFSET_FONTS, .size = RS_SIZE_FONTS};
     return RS_OK;
 }
 rs_result_t resource_store_open_info(uint16_t id, rs_package_info_t *package)

@@ -746,7 +746,7 @@ static clock_refresh_geom_t gui_clock_geom(const gui_data_t *data)
 }
 
 #if EPD_FEATURE_TODO
-static unsigned todo_char_bytes(const char *text)
+static GUI_NOINLINE unsigned todo_char_bytes(const char *text)
 {
     uint8_t first = (uint8_t)*text;
     return first < 0x80U ? 1U : first < 0xe0U ? 2U : 3U;

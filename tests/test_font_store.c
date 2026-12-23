@@ -22,7 +22,7 @@ rs_result_t resource_store_ensure_mounted(void) { return use_resource_layout ? R
 rs_result_t resource_store_find(uint16_t id, rs_partition_t *p)
 {
     if (!use_resource_layout || id != 7U || p == NULL) return RS_NOT_FOUND;
-    *p = (rs_partition_t){7U, 7U, 1U, 0U, 0x18000U, 0x40000U};
+    *p = (rs_partition_t){.id = 7U, .type = 7U, .schema = 1U, .offset = 0x18000U, .size = 0x40000U};
     return RS_OK;
 }
 rs_result_t resource_store_open_info(uint16_t id, rs_package_info_t *p)

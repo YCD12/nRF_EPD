@@ -326,6 +326,10 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
         gui_format_int(out, size, number, padding);
 }
 
+/* Full uses this for both TODO title fitting and template alignment. */
+#if !EPD_IS_LITE
+GUI_NOINLINE
+#endif
 static int text_offset(const ui_component_t *c, int width)
 {
     int space = c->w - width;

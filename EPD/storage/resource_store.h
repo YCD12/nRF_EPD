@@ -19,8 +19,10 @@ typedef enum {
 } rs_result_t;
 
 typedef struct {
-    uint16_t id, type, schema, flags;
+    /* ERS1 entry order. Use named fields for initializers. */
+    uint16_t id, type;
     uint32_t offset, size;
+    uint16_t schema, flags;
 } rs_partition_t;
 
 typedef struct {
