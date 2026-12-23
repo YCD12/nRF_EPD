@@ -285,17 +285,12 @@ static void ui_binding(uint8_t token, char *out, uint16_t size, const tm_t *tm,
         break;
     case UI_TOKEN_NAME_TAIL: {
         if (!UI_BINDING_ENABLED(UI_TOKEN_NAME_TAIL)) break;
-        text = data->ssid;
-        unsigned count = 0;
-        for (const uint8_t *p = (const uint8_t *)text; *p; p++)
-            if ((*p & 0xc0U) != 0x80U)
-                count++;
+        text = data->ssid + strlen(data->ssid);
         unsigned keep = style[UI_TEXT_NAME_TAIL];
-        while (*text && count > keep) {
-            ++text;
-            while (((uint8_t)*text & 0xc0U) == 0x80U)
-                ++text;
-            --count;
+        while (text > data->ssid && keep) {
+            --text;
+            if (((uint8_t)*text & 0xc0U) != 0x80U)
+                --keep;
         }
         break;
     }

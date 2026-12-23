@@ -13,7 +13,7 @@ static void put16(uint8_t *p, uint16_t n) {
     p[0] = n;
     p[1] = n >> 8;
 }
-rs_result_t resource_store_mount(void) { return mount_ok ? RS_OK : RS_NOT_FOUND; }
+rs_result_t resource_store_ensure_mounted(void) { return mount_ok ? RS_OK : RS_NOT_FOUND; }
 void resource_store_render_begin(void) {}
 bool resource_store_io_failed(void) { return false; }
 rs_result_t resource_store_open_info(uint16_t id, rs_package_info_t *info) {

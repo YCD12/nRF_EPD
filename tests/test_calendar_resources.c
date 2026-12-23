@@ -13,7 +13,7 @@ static unsigned fail_on_read;
 static void put16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
 static void put32(uint8_t *p, uint32_t v) { for (unsigned i=0;i<4;i++) p[i]=v>>(8*i); }
 
-rs_result_t resource_store_mount(void) { return mount_ok ? RS_OK : RS_NOT_FOUND; }
+rs_result_t resource_store_ensure_mounted(void) { return mount_ok ? RS_OK : RS_NOT_FOUND; }
 rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 { if (id != 5 || !length) return RS_NOT_FOUND; *length = payload_length; return RS_OK; }
 rs_result_t resource_store_read(uint16_t id, uint32_t offset, void *data, size_t length)

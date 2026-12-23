@@ -49,7 +49,7 @@ int fm25q04b_read_region(const void *context, uint32_t offset,
         return NRF_ERROR_INVALID_ADDR;
     return fm25q04b_read(region->base_address + offset, data, length);
 }
-rs_result_t resource_store_mount(void) { return RS_OK; }
+rs_result_t resource_store_ensure_mounted(void) { return RS_OK; }
 rs_result_t resource_store_find(uint16_t id, rs_partition_t *partition)
 {
     if (id != RS_PART_FONTS) return RS_NOT_FOUND;

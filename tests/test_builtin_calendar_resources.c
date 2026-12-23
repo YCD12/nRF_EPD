@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-rs_result_t resource_store_mount(void) { return RS_OK; }
+rs_result_t resource_store_ensure_mounted(void) { return RS_OK; }
 rs_result_t resource_store_open(uint16_t id, uint32_t *length)
 {
     if (id != RS_PART_CALENDAR_RESOURCES || !length) return RS_NOT_FOUND;

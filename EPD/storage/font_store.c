@@ -270,7 +270,7 @@ ret_code_t font_store_init(void)
     if (fm25q04b_init() != NRF_SUCCESS || fm25q04b_probe(&id) != NRF_SUCCESS) {
         return NRF_ERROR_NOT_FOUND;
     }
-    if (resource_store_mount() != RS_OK) {
+    if (resource_store_ensure_mounted() != RS_OK) {
         return NRF_ERROR_NOT_FOUND;
     }
     /* BSS initialization and font_store_invalidate clear the inactive slots. */

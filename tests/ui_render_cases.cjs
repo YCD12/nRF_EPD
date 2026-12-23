@@ -25,6 +25,13 @@ function add(name, mode, layout = ui.defaults(), config = { items: [], limit: 5,
 }
 for (let mode = 1; mode <= 5; mode++)
     add('default-' + mode, mode);
+for (const keep of [0, 3, 32]) {
+    const layout = ui.defaults();
+    const label = layout.components.find(c => c.id === 23);
+    label.text = ['X{name_tail}'];
+    label.style.name_tail = keep;
+    add('name-tail-' + keep, 5, layout, tasks, { ssid: 'EPD星期一A' });
+}
 for (const mode of [4, 5])
     add('tasks-' + mode, mode, ui.defaults(), tasks, { annotations: annos });
 add('full-three-tasks', 5, ui.defaults(), { ...tasks, items: tasks.items.slice(0, 3) });

@@ -3,7 +3,7 @@
 #include "resource_store.h"
 #include "resource_layout.h"
 #include <string.h>
-#define resource_store_mount ui_stub_mount
+#define resource_store_ensure_mounted ui_stub_mount
 #define resource_store_open_info ui_stub_open_info
 #define resource_store_read ui_stub_read
 #define resource_get_u32 ui_stub_u32
@@ -31,7 +31,7 @@ rs_result_t ui_stub_read(uint16_t id,uint32_t at,void *out,size_t n)
 }
 uint32_t ui_stub_u32(const uint8_t *p){return p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 #include "../../GUI/ui_resources.c"
-#undef resource_store_mount
+#undef resource_store_ensure_mounted
 #undef resource_store_open_info
 #undef resource_store_read
 #undef resource_get_u32

@@ -11,7 +11,7 @@
 
 static uint8_t flash[FM25Q04B_SIZE_BYTES], fonts[262144];
 static bool flash_initialized;
-static unsigned font_reads;
+static unsigned font_reads, table_headers, table_reads;
 static bool fail_once;
 static uint32_t fail_start, fail_end;
 void app_feed_wdt(void) {}
@@ -20,6 +20,8 @@ ret_code_t fm25q04b_probe(fm25q04b_jedec_id_t *id) { memset(id, 0, sizeof(*id));
 ret_code_t fm25q04b_read(uint32_t at, void *p, size_t n)
 {
     if (!flash_initialized) return NRF_ERROR_INVALID_STATE;
+    if (at == RS_OFFSET_PARTITION_TABLE) ++table_headers;
+    if (at < RS_SECTOR_SIZE) ++table_reads;
     assert(at <= sizeof(flash) && n <= sizeof(flash) - at);
     if (fail_once && at >= fail_start && at < fail_end) {
         fail_once = false;
@@ -72,7 +74,10 @@ int main(int argc, char **argv)
     assert(epd_resources_load_pending());
     fail_once = true;
     assert(epd_resources_apply() == RS_IO && epd_resources_load_pending());
+    table_headers = table_reads = 0;
     assert(epd_resources_prepare_display(true) && epd_resources_ready() && !epd_resources_load_pending());
+    printf("Activation: %u table headers, %u table reads\n", table_headers, table_reads);
+    assert(table_headers == 1U); /* One fresh mount shared by all package validators. */
     assert(todo_items_ready() && todo_items_count() == 1U);
 
     todo_items_suspend_display(); /* Simulate a new boot. */

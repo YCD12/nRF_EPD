@@ -18,7 +18,7 @@ static uint32_t resource_payload_length;
 static int read_fail = -1;
 static unsigned watchdog_feeds;
 
-rs_result_t resource_store_mount(void) { return use_resource_layout ? RS_OK : RS_NOT_FOUND; }
+rs_result_t resource_store_ensure_mounted(void) { return use_resource_layout ? RS_OK : RS_NOT_FOUND; }
 rs_result_t resource_store_find(uint16_t id, rs_partition_t *p)
 {
     if (!use_resource_layout || id != 7U || p == NULL) return RS_NOT_FOUND;

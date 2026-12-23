@@ -36,6 +36,8 @@ void epd_resources_invalidate_partitions(uint16_t changed)
 
 static rs_result_t load_required_resources(void)
 {
+    /* Validate the partition table once per activation. Consumers reuse it via
+     * ensure_mounted(), but still verify each package with its own CRC. */
     rs_result_t result = resource_store_mount();
     if (result != RS_OK) return result;
 #if EPD_FEATURE_TODO

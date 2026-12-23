@@ -138,7 +138,7 @@ bool ui_resources_init(void) {
     if (m_attempted)
         return m_ready;
     m_attempted = true;
-    if (resource_store_mount() != RS_OK ||
+    if (resource_store_ensure_mounted() != RS_OK ||
         resource_store_open_info(RS_PART_UI_RESOURCES, &info) != RS_OK ||
         info.length < 16 || info.length > 65504 ||
         resource_store_read(RS_PART_UI_RESOURCES, 0, raw, 16) != RS_OK ||

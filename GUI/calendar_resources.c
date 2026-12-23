@@ -136,7 +136,7 @@ bool calendar_resources_init(void)
     uint32_t length;
     if (m_attempted) return m_ready;
     m_attempted = true;
-    if (resource_store_mount() != RS_OK ||
+    if (resource_store_ensure_mounted() != RS_OK ||
         resource_store_open(RS_PART_CALENDAR_RESOURCES, &length) != RS_OK ||
         length < CAL_HEADER_SIZE + CAL_SECTIONS * CAL_ENTRY_SIZE ||
         resource_store_read(RS_PART_CALENDAR_RESOURCES, 0, header, sizeof(header)) != RS_OK ||
