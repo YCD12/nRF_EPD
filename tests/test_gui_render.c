@@ -103,7 +103,8 @@ static bool busy_error(const epd_model_t *epd) { (void)epd; return busy_timeout;
 static bool diff_push(const epd_model_t *epd, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                        const uint8_t *old, const uint8_t *new) {
     (void)epd;
-    assert(x % 8 == 0 && w % 8 == 0 && w >= 16 && h >= 2 && (unsigned)(w/8)*h <= 512);
+    assert(x % 8 == 0 && w % 8 == 0 && w >= 16 && h >= 2 && (unsigned)(w/8)*h <= GUI_CLOCK_STRIP_BYTES);
+    assert(old == GFX_get_buffer() && new == old + GUI_CLOCK_STRIP_BYTES);
     if (++pushes == fail_push) return false;
     for (unsigned r = 0; r < h; r++) {
         unsigned off = (y+r)*100 + x/8;
@@ -135,6 +136,22 @@ static void test_clock_strips(void) {
     gui_data_t setup={.mode=MODE_CLOCK,.width=800,.height=480,.timestamp=1767225660U,.time_pending=true};
     epd_clock_refresh_mark_valid(1767225600U);pushes=refreshes=0;
     assert(!epd_clock_refresh_try(&model,&setup,false)&&pushes==0&&refreshes==0);
+    /* Exercise both ends of the packed buffer and reject oversized strips
+     * before either half is touched. */
+    int16_t params[UI_MAX_PARAMS];
+    const ui_component_t *clock = ui_resource_component(UI_COMP_SPLIT_TIME);
+    assert(clock && ui_resource_params(clock, params));
+    clock_refresh_window_t edge = {0, 0, 80, 71};
+    uint8_t *buf = GFX_get_buffer();
+    memset(buf, 0x5a, GFX_PAGE_BUFFER_SIZE);
+    assert(!DrawGUI_ClockStrip(times[0], clock, params, &edge, buf));
+    for (unsigned i = 0; i < GFX_PAGE_BUFFER_SIZE; ++i) assert(buf[i] == 0x5a);
+    edge.h = 70;
+    assert(DrawGUI_ClockStrip(times[0], clock, params, &edge, buf) == 70);
+    for (unsigned i = GUI_CLOCK_STRIP_BYTES; i < GFX_PAGE_BUFFER_SIZE; ++i) assert(buf[i] == 0x5a);
+    memcpy(old_frame, buf, GUI_CLOCK_STRIP_BYTES);
+    assert(DrawGUI_ClockStrip(times[1], clock, params, &edge, buf + GUI_CLOCK_STRIP_BYTES) == 70);
+    assert(!memcmp(old_frame, buf, GUI_CLOCK_STRIP_BYTES));
     for (unsigned mode=MODE_CLOCK_CALENDAR;mode<=MODE_CLOCK;mode++) {
         for (unsigned t=0;t<3;t++) {
             gui_data_t data={.mode=mode,.width=800,.height=480,.timestamp=times[t]};
@@ -148,8 +165,8 @@ static void test_clock_strips(void) {
             assert(ok && refreshes && pushes>refreshes);
             /* A packed OLD/NEW strip must not split at the canvas page boundary. */
             if (t < 2) {
-                unsigned expected = mode == MODE_CLOCK ? 6U : 2U;
-                assert(pushes == expected * (t + 1U));
+                unsigned expected = mode == MODE_CLOCK ? 4U * (t + 1U) : 2U + t;
+                assert(pushes == expected);
             }
             for (unsigned fault=0;fault<3;fault++) {
                 pushes=refreshes=0;memset(pushed,0,sizeof(pushed));

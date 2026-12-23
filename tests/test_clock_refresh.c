@@ -11,18 +11,20 @@ void ui_resources_stub_set_revision(uint32_t value);
 void ui_resources_stub_set_component(ui_component_id_t id, const ui_component_t *value);
 static unsigned clock_draws;
 
-bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
-                         const clock_refresh_window_t *window, buffer_callback callback,
-                         void *callback_data)
+uint8_t *GFX_get_buffer(void) {
+    static uint8_t buffer[GFX_PAGE_BUFFER_SIZE];
+    return buffer;
+}
+
+uint16_t DrawGUI_ClockStrip(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
+                            const clock_refresh_window_t *strip, uint8_t *dest)
 {
     clock_draws++;
     (void)timestamp;
     (void)clock;
     (void)style;
-    (void)window;
-    (void)callback;
-    (void)callback_data;
-    return true;
+    (void)dest;
+    return strip->h;
 }
 
 static void test_invalidate_then_mark_valid(void)

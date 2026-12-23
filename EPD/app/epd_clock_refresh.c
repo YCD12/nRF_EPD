@@ -1,7 +1,5 @@
 #include "epd_clock_refresh.h"
 
-#include <string.h>
-
 #include "epd_panel.h"
 #include "clock_layout.h"
 #include "Adafruit_GFX.h"
@@ -14,23 +12,12 @@
 #define EPD_CLOCK_OLD_STRIDE_MAX CLOCK_OLD_WINDOW_STRIDE_MAX
 #define EPD_CLOCK_OLD_HEIGHT_MAX 208U
 
-/* Regenerate OLD from the last successfully displayed time, one strip at a
- * time. OLD must survive while the shared GFX page buffer renders NEW. */
-static uint8_t s_clock_old_window[512];
-_Static_assert(sizeof(s_clock_old_window) <= GFX_PAGE_BUFFER_SIZE, "OLD strip must fit one NEW page");
+/* The two aligned strips share the monochrome page until diff_push returns. */
+_Static_assert(GUI_CLOCK_STRIP_BYTES >= 3U * EPD_CLOCK_OLD_STRIDE_MAX,
+               "Need room to split a final single row into two valid strips");
 static uint32_t s_clock_last_timestamp;
 static uint32_t s_clock_layout_revision;
 static bool s_clock_last_valid;
-
-typedef struct {
-    const epd_model_t *epd;
-    const clock_refresh_window_t *strip;
-    uint16_t hardware_x;
-    uint16_t hardware_y;
-    bool received;
-    bool capture_old;
-    bool failed;
-} epd_clock_page_ctx_t;
 
 void epd_clock_refresh_invalidate(void)
 {
@@ -55,28 +42,6 @@ bool epd_clock_refresh_is_valid(void)
            s_clock_layout_revision == ui_resources_revision();
 }
 
-/* Both passes must cover the same packed rows in order. */
-static void epd_clock_page_cb(void *user_data, uint8_t *black, uint8_t *color,
-                              uint16_t x, uint16_t y, uint16_t w, uint16_t h)
-{
-    (void)color;
-    epd_clock_page_ctx_t *ctx = user_data;
-    const clock_refresh_window_t *strip = ctx->strip;
-    /* A strip fits in one packed GFX page. Never push a short OLD or NEW. */
-    if (ctx->failed || ctx->received || !black || x != strip->x || y != strip->y ||
-        w != strip->w || h != strip->h) {
-        ctx->failed = true;
-        return;
-    }
-    ctx->received = true;
-    if (ctx->capture_old) {
-        memcpy(s_clock_old_window, black, (w / 8U) * h);
-    } else {
-        ctx->failed = !ctx->epd->drv->diff_push(ctx->epd, ctx->hardware_x, ctx->hardware_y,
-                                                w, h, s_clock_old_window, black);
-    }
-}
-
 /* Regenerate OLD/NEW in strips, then trigger one physical window refresh. */
 static bool epd_clock_refresh_one(const epd_model_t *epd, uint32_t timestamp,
                                   const clock_refresh_geom_t *geom,
@@ -87,32 +52,27 @@ static bool epd_clock_refresh_one(const epd_model_t *epd, uint32_t timestamp,
     const uint32_t x = (uint32_t)geom->origin_x + window->x;
     const uint32_t y = (uint32_t)geom->origin_y + window->y;
     const uint16_t width_bytes = w / 8U;
-    if ((w & 7U) || width_bytes < 2U || width_bytes > EPD_CLOCK_OLD_STRIDE_MAX ||
+    if (((x | w) & 7U) || width_bytes < 2U || width_bytes > EPD_CLOCK_OLD_STRIDE_MAX ||
         h < 2U || h > EPD_CLOCK_OLD_HEIGHT_MAX ||
         (uint32_t)window->x + w > geom->canvas_w || (uint32_t)window->y + h > geom->canvas_h ||
         x + w > epd->width || y + h > epd->height) {
         return false;
     }
 
-    const uint32_t timestamps[] = {s_clock_last_timestamp, timestamp};
+    uint8_t *old = GFX_get_buffer();
+    uint8_t *next = old + GUI_CLOCK_STRIP_BYTES;
     /* OLD and NEW use the same packed stride. Leave at least two rows
      * for the final UC8179 transfer even when the remainder would be one. */
-    const uint16_t limit = sizeof(s_clock_old_window) / width_bytes;
+    const uint16_t limit = GUI_CLOCK_STRIP_BYTES / width_bytes;
     for (uint16_t row = 0U; row < h;) {
         uint16_t rows = h - row;
         if (rows > limit) rows = rows == limit + 1U ? limit - 1U : limit;
         const clock_refresh_window_t strip = {window->x, window->y + row, w, rows};
 
-        /* Capture a complete OLD strip before sending any OLD/NEW pairs. */
-        for (uint8_t pass = 0U; pass < 2U; ++pass) {
-            epd_clock_page_ctx_t ctx = {.epd = epd, .strip = &strip,
-                                        .hardware_x = (uint16_t)x, .hardware_y = (uint16_t)(y + row),
-                                        .capture_old = pass == 0U};
-            if (!DrawGUI_ClockWindow(timestamps[pass], clock, style, &strip, epd_clock_page_cb, &ctx) ||
-                ctx.failed || !ctx.received) {
-                return false;
-            }
-        }
+        if (DrawGUI_ClockStrip(s_clock_last_timestamp, clock, style, &strip, old) != rows ||
+            DrawGUI_ClockStrip(timestamp, clock, style, &strip, next) != rows ||
+            !epd->drv->diff_push(epd, x, y + row, w, rows, old, next))
+            return false;
         row += rows;
     }
 

@@ -935,6 +935,27 @@ void DrawGUI_ClockOnly(const gui_data_t *data, buffer_callback callback, void *c
                                         callback, callback_data);
 }
 
+uint16_t DrawGUI_ClockStrip(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
+                            const clock_refresh_window_t *strip, uint8_t *dest)
+{
+    /* The caller validates the window against the canvas and panel. Keep
+     * pixel coordinates local to the canvas, but pack only the strip. */
+    if (!strip->w || (strip->w & 7U) || !strip->h ||
+        (strip->w / 8U) * strip->h > GUI_CLOCK_STRIP_BYTES) return 0;
+    Adafruit_GFX *gfx = &m_gui_gfx;
+    GFX_begin(gfx, strip->w, strip->h, strip->h);
+    gfx->buffer = dest;
+    gfx->_width = clock->w;
+    gfx->_height = clock->h;
+    gfx->px = strip->x;
+    gfx->py = strip->y;
+    GFX_firstPage(gfx);
+    uint32_t minutes = timestamp / 60U;
+    const tm_t tm = {.tm_hour = (minutes / 60U) % 24U, .tm_min = minutes % 60U};
+    DrawClockFace(gfx, &tm, clock, style, true);
+    return resource_store_render_valid() && !gfx->u8g2.font_frame_io_error ? gfx->page_height : 0;
+}
+
 bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
                          const clock_refresh_window_t *window, buffer_callback callback,
                          void *callback_data) {

@@ -35,6 +35,12 @@ void DrawGUI(gui_data_t* data, buffer_callback callback, void* callback_data);
 bool GUI_RenderValid(void);
 bool GUI_TodoRenderValid(void); /* Compatibility alias for existing TODO callers. */
 
+/* Synchronous partial refresh uses separate halves of the shared GFX page.
+ * dest points to one half. Return the number of complete rows, zero on failure. */
+#define GUI_CLOCK_STRIP_BYTES (GFX_PAGE_BUFFER_SIZE / 2U)
+uint16_t DrawGUI_ClockStrip(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
+                            const clock_refresh_window_t *strip, uint8_t *dest);
+
 /* Draw a local window using a validated clock and its prepared style.
  * Returns the render result directly. The caller owns the resource read scope. */
 bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,

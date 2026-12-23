@@ -64,19 +64,18 @@ static unsigned s_short_draw_at;
 
 static void init_partial(const epd_model_t *epd) { (void)epd; }
 
-/* Emit one page covering the strip; optionally simulate a missing final row. */
-bool DrawGUI_ClockWindow(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
-                         const clock_refresh_window_t *window, buffer_callback callback,
-                         void *callback_data) {
-    static uint8_t page[512];
+uint8_t *GFX_get_buffer(void) {
+    static uint8_t buffer[GFX_PAGE_BUFFER_SIZE];
+    return buffer;
+}
+
+/* Simulate a missing final row on either OLD or NEW. */
+uint16_t DrawGUI_ClockStrip(uint32_t timestamp, const ui_component_t *clock, const int16_t *style,
+                            const clock_refresh_window_t *strip, uint8_t *dest) {
     (void)timestamp;
-    assert(clock && style);
+    assert(clock && style && dest);
     s_draw_calls++;
-    assert(callback != NULL);
-    memset(page, 0xFF, sizeof(page));
-    const uint16_t rows = window->h - (s_draw_calls == s_short_draw_at);
-    callback(callback_data, page, NULL, window->x, window->y, window->w, rows);
-    return true;
+    return strip->h - (s_draw_calls == s_short_draw_at);
 }
 
 static bool diff_push(const epd_model_t *epd, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
@@ -85,7 +84,8 @@ static bool diff_push(const epd_model_t *epd, uint16_t x, uint16_t y, uint16_t w
     assert(old_bm != NULL && new_bm != NULL);
     assert(w % 8U == 0U && w >= 8U && h != 0U);
     assert(x % 8U == 0U);
-    assert((uint32_t)(w / 8U) * h <= 512U); /* EPD_CLOCK_OLD window buffer */
+    assert((uint32_t)(w / 8U) * h <= GUI_CLOCK_STRIP_BYTES);
+    assert(new_bm == old_bm + GUI_CLOCK_STRIP_BYTES);
     s_push_calls++;
     return s_push_result;
 }
