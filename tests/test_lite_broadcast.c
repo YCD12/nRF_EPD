@@ -7,8 +7,10 @@
 #include <stdio.h>
 #include <string.h>
 static bool exists, idle_exists, active, complete, success, saved_config=true;
-static uint8_t stored[5], staging[5];
-static uint8_t stored_idle[4], writing_type;
+static uint8_t stored[5], staging[6];
+static uint8_t stored_idle[6], writing_type, idle_length;
+static int16_t applied_ppm;
+void app_clock_apply_ppm(int16_t ppm) { applied_ppm = ppm; }
 static uint16_t writing_length;
 static const uint8_t *write_source;
 static unsigned submissions;
@@ -18,14 +20,14 @@ bool lite_store_read(uint8_t type,void *p,uint16_t capacity,uint16_t *length,uin
     if(type==LITE_IDLE_CONFIG_TYPE) {
         assert(capacity==sizeof(stored_idle));
         if(!idle_exists)return false;
-        memcpy(p,stored_idle,sizeof(stored_idle));*length=sizeof(stored_idle);return true;
+        memcpy(p,stored_idle,sizeof(stored_idle));*length=idle_length;return true;
     }
     assert(type==2 && capacity==5);
     if(!exists)return false;
     memcpy(p,stored,5);*length=5;*r=rev;*crc=42;return true;
 }
 bool lite_nvm_submit(uint8_t type,const void *p,uint16_t length) {
-    assert((type==2 && length==5) || (type==LITE_IDLE_CONFIG_TYPE && length==sizeof(stored_idle)));
+    assert((type==2 && length==5) || (type==LITE_IDLE_CONFIG_TYPE && (length==4 || length==6)));
     if(active)return false;
     write_source=p;memcpy(staging,p,length);writing_type=type;writing_length=length;
     active=true;complete=false;++submissions;return true;
@@ -36,7 +38,7 @@ bool lite_nvm_take(uint8_t type,bool *ok,uint32_t *r,uint32_t *crc) {
     if(!complete)return false;
     complete=active=false;*ok=success;
     if(success && type==2) {memcpy(stored,staging,5);exists=true;++rev;}
-    if(success && type==LITE_IDLE_CONFIG_TYPE) {memcpy(stored_idle,staging,writing_length);idle_exists=true;}
+    if(success && type==LITE_IDLE_CONFIG_TYPE) {memcpy(stored_idle,staging,writing_length);idle_exists=true;idle_length=writing_length;}
     *r=success?rev:99;*crc=success?42:456;return true;
 }
 void resource_put_u32(uint8_t *p,uint32_t n) { for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(n>>(i*8)); }
@@ -162,6 +164,28 @@ int main(void) {
     assert(n==7 && generation==8 && p[2]==EPD_EXT_RECORD_IDLE_TIMEOUT && p[3]==idle_get[4]);
     assert(resource_decode_u16(p+5)==0);lite_broadcast_response_sent();
     lite_broadcast_init();assert(lite_idle_timeout_seconds()==0 && lite_broadcast_interval()==1609);
+    assert(applied_ppm==-298 && idle_length==4);
+    uint8_t trim[]={EPD_CMD_EXT,EPD_EXT_OP_SET,EPD_EXT_RECORD_CLOCK_TRIM,1,17,0xd1,7};
+    lite_broadcast_request(trim,7,7);lite_broadcast_process(&config);
+    response(5,RS_INVALID);lite_broadcast_response_sent();assert(!active);
+    trim[5]=0xa2; trim[6]=0xfe; /* -350 */
+    lite_broadcast_request(trim,7,7);lite_broadcast_process(&config);
+    assert(active && applied_ppm==-298);
+    complete=true;success=false;lite_broadcast_process(&config);
+    response(5,RS_IO);lite_broadcast_response_sent();assert(applied_ppm==-298);
+    lite_broadcast_request(trim,7,7);lite_broadcast_process(&config);
+    complete=success=true;lite_broadcast_process(&config);
+    assert((int16_t)resource_decode_u16(response(9,RS_OK)+5)==-350 && applied_ppm==-350);
+    lite_broadcast_response_sent();
+    idle_set[5]=90;
+    lite_broadcast_request(idle_set,7,7);lite_broadcast_process(&config);
+    complete=success=true;lite_broadcast_process(&config);
+    response(7,RS_OK);lite_broadcast_response_sent();
+    lite_broadcast_init();assert(lite_idle_timeout_seconds()==90 && applied_ppm==-350);
+    trim[1]=0;
+    lite_broadcast_request(trim,5,7);lite_broadcast_process(&config);
+    assert((int16_t)resource_decode_u16(response(9,RS_OK)+5)==-350);
+    lite_broadcast_response_sent();
     stored_idle[0]=0; /* Unrelated metadata cannot change the connection policy. */
     lite_broadcast_init();assert(lite_idle_timeout_seconds()==EPD_IDLE_TIMEOUT_DEFAULT_S);
     set[5]=0x80;set[8]=set[9]=0; /* equal endpoints */

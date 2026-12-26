@@ -39,6 +39,8 @@ function fixture(version = 0x20, choice = 'legacy', options = {}) {
     async startNotifications() { events.push({ type: 'notifications' }); },
     async writeValueWithResponse(data) {
       writes.push(Array.from(data));
+      if (data[0] === 0x95 && options.probe)
+        run(`handleNotify(new DataView(Uint8Array.of(0xaf, ${data[1]}, 1,0,0,0,128,0,0,0,46,255).buffer))`);
       if (data[0] === 1 && data.length === 3)
         run(`handleNotify(new DataView(Uint8Array.of(0xA6, ${data[2]}, 0, 244, 0).buffer))`);
     },
@@ -164,6 +166,48 @@ test('4-byte lite identity skips panel INIT/full queries and loads its own setti
   assert.deepEqual(Array.from(state.run('liteLoads')),['broadcast','holiday']);
   assert(!state.events.some(event=>event.type==='resource-bind'||event.type==='resource-refresh'));
   assert.deepEqual(state.writes.map(packet=>packet[0]),[0x27]);
+});
+
+test('new Lite connects in normal mode with read-only probes, without time or ppm writes', async () => {
+  const state = fixture(0x21, 'cancel', {identityBytes:[0x21,1,3,0x7e,255,32], probe:true});
+  state.run(`document.body.classList = {contains: () => false};
+    globalThis.performance = {now: () => 0};
+    globalThis.saved = null;
+    window.localStorage = {getItem: () => null, setItem: (k,v) => {saved = JSON.parse(v);}};
+    loadBroadcastSettings = loadHolidayStatus = async () => {};`);
+  state.run(fs.readFileSync(path.join(root,'html/js/clock_drift.js'), 'utf8'));
+  await state.run('connect()');
+  assert.deepEqual(state.writes.map(packet => packet[0]), [0x27,0x95,0x95,0x95,0x95,0x95]);
+  assert.equal(state.run('saved.total.ppmApplied'), -210);
+  assert.equal(state.run('saved.total.uptime.samples'), 5);
+});
+
+test('manual trim requires debug and capability, validates signed ppm and confirms readback', async () => {
+  const state = fixture(0x21);
+  const run = state.run;
+  run(`globalThis.debug = false;
+    document.body.classList = {contains: name => debug && name === 'debug-mode'};
+    globalThis.requests = [];
+    globalThis.owner = { generation: connectionGeneration, characteristic: epdCharacteristic };
+    DeviceOperations.current = owner;
+    globalThis.live = -298;
+    broadcastRequest = async (op, payload, operation, timeout, record) => {
+      requests.push([op,record,...payload]);
+      if (op) live = (payload[0] | payload[1] << 8) << 16 >> 16;
+      return Uint8Array.of(0xad,op,record,1,0,live & 255,live >> 8,214,254);
+    };`);
+  await assert.rejects(run('requestClockTrim(owner, -350)'));
+  run('debug = true');
+  await assert.rejects(run('requestClockTrim(owner, -350)'));
+  run('clockTrimSupported = true');
+  for (const invalid of [2001,-2001,1.5,NaN])
+    await assert.rejects(run(`requestClockTrim(owner, ${invalid})`));
+  assert.equal(run('requests.length'), 0);
+  assert.equal((await run('requestClockTrim(owner, -350)')).value, -350);
+  assert.equal((await run('requestClockTrim(owner)')).factory, -298);
+  assert.equal(run('JSON.stringify(requests)'), '[[1,8,162,254],[0,8]]');
+  run('broadcastRequest = async () => new Uint8Array(9)');
+  await assert.rejects(run('requestClockTrim(owner, 1)'), /异常/);
 });
 
 test('Lite connects and discovers timed TODO when a full refresh delays setup replies', async () => {

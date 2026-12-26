@@ -31,6 +31,8 @@ void test_critical_enter(void) { ++depth; }
 void test_critical_exit(void) { assert(depth); --depth; }
 void app_feed_wdt(void) {}
 uint32_t app_uptime_seconds(void) { return now; }
+static int16_t applied_ppm;
+void app_clock_apply_ppm(int16_t ppm) { applied_ppm = ppm; }
 void app_set_advertising_interval(uint16_t interval) { advertising_interval = interval; }
 ret_code_t fm25q04b_init(void) { return NRF_SUCCESS; }
 rs_result_t resource_store_read_config_tail(uint8_t data[RS_CONFIG_TAIL_SIZE])
@@ -128,7 +130,7 @@ static void test_full_ble_settings(void)
     assert(epd_config_ble_settings().idle_timeout == 0U);
 
     uint32_t revision;
-    epd_ble_settings_t settings = { 1600U, 300U };
+    epd_ble_settings_t settings = { 1600U, 300U, 0U, -345 };
     forced = RS_IO;
     assert(epd_config_save_ble_settings(settings, &revision) == RS_IO);
     assert(epd_config_ble_settings().idle_timeout == 0U);
@@ -145,6 +147,12 @@ static void test_full_ble_settings(void)
     assert(advertising_interval == settings.interval);
     assert(epd_config_ble_settings().idle_timeout == 300U);
 
+    assert(applied_ppm == -345);
+    settings.clock_ppm = 2001;
+    assert(epd_config_save_ble_settings(settings, &revision) == RS_INVALID);
+    assert(applied_ppm == -345);
+    settings.clock_ppm = 200;
+
     settings.adv_policy = 0x800000U | (1380U << 11) | 60U;
     assert(epd_config_save_ble_settings(settings, &revision) == RS_OK);
     loaded.week_start = 0U;
@@ -153,6 +161,10 @@ static void test_full_ble_settings(void)
     epd_config_init(&loaded);
     epd_config_read(&loaded);
     assert(loaded.week_start == 0U && epd_config_ble_settings().idle_timeout == 300U);
+    assert(applied_ppm == 200);
+    config_tail[2] ^= 1;
+    epd_config_read(&loaded);
+    assert(applied_ppm == -298 && epd_config_ble_settings().idle_timeout == 300);
     assert(epd_config_ble_settings().adv_policy == settings.adv_policy);
 
     epd_config_clear(&loaded);

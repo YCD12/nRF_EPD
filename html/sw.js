@@ -22,11 +22,11 @@
  */
 'use strict';
 
-const ASSET_VERSION = '20261222l';
+const ASSET_VERSION = '20261224f';
 const asset = path => path + '?v=' + ASSET_VERSION;
 
 const CACHE_PREFIX = 'epd-console-';
-const CACHE_VERSION = '20261222-12';
+const CACHE_VERSION = '20261224-6';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 // Mandatory shell: if any of these is missing the install must fail so the
@@ -37,6 +37,7 @@ const CORE_PRECACHE = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   asset('./css/main.css'),
+  asset('./js/clock_drift.js'),
   asset('./js/main.js'),
   asset('./js/china_holidays.js'),
   asset('./js/china_holiday_ui.js'),

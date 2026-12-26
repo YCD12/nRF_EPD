@@ -10,6 +10,8 @@
 #include <string.h>
 
 #define EPD_CONFIG_RECORD_MAGIC 0x31435045UL /* EPC1 */
+#include "clock_calibration.h"
+#define BLE_DEFAULTS { EPD_FULL_ADV_INTERVAL, 0U, 0U, APP_CLOCK_CALIBRATION_PPM }
 #define BLE_SETTINGS_MAGIC 0x31454C42UL /* BLE1 */
 
 /* BLE handlers may replace the requested value while main is writing. The
@@ -19,21 +21,27 @@ static volatile bool m_pending, m_busy, m_clear, m_clear_done, m_result_pending,
 static bool m_committed_valid;
 static uint8_t m_attempts, m_result;
 static uint32_t m_due, m_revision, m_data_crc;
-static epd_ble_settings_t m_ble = { EPD_FULL_ADV_INTERVAL, 0U, 0U };
+static epd_ble_settings_t m_ble = BLE_DEFAULTS;
 
 epd_ble_settings_t epd_config_ble_settings(void) { return m_ble; }
 
 static void apply_ble_settings(epd_ble_settings_t settings)
 {
     m_ble = settings;
+    app_clock_apply_ppm(settings.clock_ppm);
     app_set_advertising_interval(settings.interval);
 }
 
 static rs_result_t load_ble_settings(epd_ble_settings_t *settings)
 {
-    uint8_t data[RS_CONFIG_TAIL_SIZE];
-    rs_result_t result = resource_store_read_config_tail(data);
+    uint8_t tail_bytes[RS_CONFIG_TAIL_SIZE];
+    uint8_t *data = tail_bytes + 8;
+    rs_result_t result = resource_store_read_config_tail(tail_bytes);
     if (result != RS_OK) return result;
+    int16_t ppm = (int16_t)resource_decode_u16(tail_bytes + 2);
+    if (tail_bytes[0] == 'P' && tail_bytes[1] == 'M' && clock_ppm_valid(ppm) &&
+        resource_get_u32(tail_bytes + 4) == persistent_record_data_crc(tail_bytes, 4U))
+        settings->clock_ppm = ppm;
     uint16_t interval = resource_decode_u16(data + 4);
     uint32_t tag = resource_get_u32(data);
     uint32_t policy = tag == BLE_SETTINGS_MAGIC ? 0U : tag & 0xffffffU;
@@ -50,13 +58,22 @@ static rs_result_t load_ble_settings(epd_ble_settings_t *settings)
 
 static rs_result_t save_config(const epd_config_t *config, epd_ble_settings_t settings)
 {
-    uint8_t data[RS_CONFIG_TAIL_SIZE];
+    uint8_t tail_bytes[RS_CONFIG_TAIL_SIZE];
+    uint8_t *data = tail_bytes + 8;
     const uint8_t *tail = NULL;
-    if (config && (settings.interval != EPD_FULL_ADV_INTERVAL || settings.idle_timeout != 0U || settings.adv_policy)) {
+    if (config && (settings.interval != EPD_FULL_ADV_INTERVAL || settings.idle_timeout != 0U ||
+                   settings.adv_policy || settings.clock_ppm != APP_CLOCK_CALIBRATION_PPM)) {
+        memset(tail_bytes, 0xFF, 8);
+        if (settings.clock_ppm != APP_CLOCK_CALIBRATION_PPM) {
+            tail_bytes[0] = 'P'; tail_bytes[1] = 'M';
+            tail_bytes[2] = (uint8_t)settings.clock_ppm;
+            tail_bytes[3] = (uint8_t)((uint16_t)settings.clock_ppm >> 8);
+            resource_put_u32(tail_bytes + 4, persistent_record_data_crc(tail_bytes, 4U));
+        }
         resource_put_u32(data, settings.adv_policy ? BLE_POLICY_TAG | settings.adv_policy : BLE_SETTINGS_MAGIC);
         resource_put_u32(data + 4, (uint32_t)settings.idle_timeout << 16 | settings.interval);
         resource_put_u32(data + 8, persistent_record_data_crc(data, 8U));
-        tail = data;
+        tail = tail_bytes;
     }
     persistent_record_info_t info;
     rs_result_t result = persistent_record_save_config(EPD_CONFIG_RECORD_MAGIC, config,
@@ -74,8 +91,10 @@ static rs_result_t save_config(const epd_config_t *config, epd_ble_settings_t se
 
 uint8_t epd_config_save_ble_settings(epd_ble_settings_t settings, uint32_t *revision)
 {
+    if (!clock_ppm_valid(settings.clock_ppm)) return RS_INVALID;
     if (epd_config_busy() || m_read_pending) return RS_BUSY;
     if (!m_committed_valid || settings.interval != m_ble.interval ||
+        settings.clock_ppm != m_ble.clock_ppm ||
         settings.adv_policy != m_ble.adv_policy || settings.idle_timeout != m_ble.idle_timeout) {
         rs_result_t result = save_config(&m_committed, settings);
         if (result != RS_OK) return result;
@@ -92,7 +111,7 @@ uint32_t epd_config_init(epd_config_t *cfg)
     m_read_pending = false;
     m_committed_valid = false;
     memset(&m_committed, 0xFF, sizeof(m_committed));
-    apply_ble_settings((epd_ble_settings_t){ EPD_FULL_ADV_INTERVAL, 0U, 0U });
+    apply_ble_settings((epd_ble_settings_t)BLE_DEFAULTS);
     m_attempts = 0U;
     m_due = 0U;
     /* Resource damage must not prevent BLE recovery from starting. */
@@ -105,7 +124,7 @@ void epd_config_read(epd_config_t *cfg)
     persistent_record_info_t info;
     rs_result_t result = persistent_record_load(RS_PART_EPD_CONFIG, EPD_CONFIG_RECORD_MAGIC,
                                                cfg, sizeof(*cfg), &info);
-    epd_ble_settings_t settings = { EPD_FULL_ADV_INTERVAL, 0U, 0U };
+    epd_ble_settings_t settings = BLE_DEFAULTS;
     bool valid = result == RS_OK && info.length == sizeof(*cfg);
     if (valid) result = load_ble_settings(&settings);
     else {

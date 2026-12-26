@@ -11,7 +11,7 @@
 #define RS_MAGIC 0x31535245UL /* ERS1, explicitly little endian */
 #define RS_COMMIT 0xA55AC33CUL
 #define RS_ABI 1U
-#define RS_CONFIG_TAIL_SIZE 12U
+#define RS_CONFIG_TAIL_SIZE 20U /* 8 B clock calibration before the legacy 12 B BLE tail */
 
 typedef enum {
     RS_OK, RS_INVALID, RS_BUSY, RS_CRC, RS_NOT_FOUND, RS_IO,

@@ -16,10 +16,10 @@ const DFU = read('html/dfu.html');
 const SW = read('html/sw.js');
 const CONSOLE_UI = read('html/js/console_ui.js');
 
-const EAGER_COUNT = 21;
+const EAGER_COUNT = 22;
 const LAZY_COUNT = 15;
-const PRECACHE_TOTAL = 31;
-const CORE_COUNT = 11;
+const PRECACHE_TOTAL = 32;
+const CORE_COUNT = 12;
 const OPTIONAL_COUNT = 20;
 
 function loadServiceWorker() {
@@ -112,6 +112,7 @@ test('precache is the offline shell plus eager scripts, never the lazy bundle', 
   const sw = loadServiceWorker();
   const manifest = lazyManifest();
   assert.equal(sw.CORE_PRECACHE.length, CORE_COUNT);
+  assert.ok(sw.CORE_PRECACHE.some(url => assetPath(url) === 'js/clock_drift.js'));
   assert.equal(sw.OPTIONAL_PRECACHE.length, OPTIONAL_COUNT);
   assert.equal(sw.PRECACHE.length, PRECACHE_TOTAL);
   assert.equal(new Set(sw.PRECACHE).size, sw.PRECACHE.length, 'precache has duplicates');

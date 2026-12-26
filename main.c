@@ -28,6 +28,7 @@
 #include "ble_hci.h"
 #include "ble_srv_common.h"
 #include "nordic_common.h"
+#include "nrf_soc.h"
 #include "nrf.h"
 #include "nrf_ble_gatt.h"
 #include "nrf_bootloader_info.h"
@@ -41,6 +42,7 @@
 #include "app_timer.h"
 #include "app_util_platform.h"
 #include "main.h"
+#include "clock_calibration.h"
 #include "epd_features.h"
 #include "epd_ext_protocol.h"
 #include "adv_schedule.h"
@@ -179,13 +181,6 @@ static nrf_drv_wdt_channel_id            m_wdt_channel_id;                      
 static uint32_t                          m_resetreas;                                   /**< 复位原因寄存器值 */
 // clang-format on
 
-/* RC 时钟补偿（ppm）：7 天慢约 180 秒，对应 -298；负值补快，正值减慢，0 不补偿。 */
-#define APP_CLOCK_CALIBRATION_PPM (-298)
-
-#if APP_CLOCK_CALIBRATION_PPM < -2000 || APP_CLOCK_CALIBRATION_PPM > 2000
-#error "APP_CLOCK_CALIBRATION_PPM must be between -2000 and 2000"
-#endif
-
 #define CLOCK_TICKS_PER_SECOND (APP_TIMER_CLOCK_FREQ / (APP_TIMER_CONFIG_RTC_FREQUENCY + 1U))
 
 uint32_t get_reset_reason(void) { return m_resetreas; }
@@ -212,6 +207,7 @@ void assert_nrf_callback(uint16_t line_num, const uint8_t* p_file_name) {
 }
 
 static volatile uint32_t m_uptime_seconds = 1U;
+static int16_t m_clock_ppm = APP_CLOCK_CALIBRATION_PPM;
 static bool m_clock_started;
 static uint32_t m_clock_last_ticks;
 static uint32_t m_clock_subsecond_ticks;
@@ -238,10 +234,10 @@ static void clock_update_locked(void) {
     /* elapsed * 1e6 / rate = elapsed + elapsed * (-ppm) / rate.
      * Split the product by rate first: at +/-2000 ppm the signed partial
      * product plus its carried remainder fits int32_t. No 64-bit divider. */
-    const int32_t rate = 1000000 + APP_CLOCK_CALIBRATION_PPM;
-    int32_t scaled = (int32_t)(elapsed % rate) * (-APP_CLOCK_CALIBRATION_PPM) +
+    const int32_t rate = 1000000 + m_clock_ppm;
+    int32_t scaled = (int32_t)(elapsed % rate) * (-m_clock_ppm) +
                      (int32_t)m_clock_calibration_remainder;
-    int32_t correction = (int32_t)(elapsed / rate) * (-APP_CLOCK_CALIBRATION_PPM) + scaled / rate;
+    int32_t correction = (int32_t)(elapsed / rate) * (-m_clock_ppm) + scaled / rate;
     int32_t remainder = scaled % rate;
     if (remainder < 0) { /* Floor, rather than truncate, a negative correction. */
         remainder += rate;
@@ -258,6 +254,19 @@ static void clock_update_locked(void) {
     m_uptime_subsecond_ticks += elapsed;
     m_uptime_seconds += m_uptime_subsecond_ticks / CLOCK_TICKS_PER_SECOND;
     m_uptime_subsecond_ticks %= CLOCK_TICKS_PER_SECOND;
+}
+
+/* Settle pending ticks at the old rate. Only the fraction of a single
+ * tick belongs to the old divisor. Both time bases keep their phase. */
+void app_clock_apply_ppm(int16_t ppm) {
+    if (!clock_ppm_valid(ppm)) return;
+    CRITICAL_REGION_ENTER();
+    if (ppm != m_clock_ppm) {
+        clock_update_locked();
+        m_clock_ppm = ppm;
+        m_clock_calibration_remainder = 0;
+    }
+    CRITICAL_REGION_EXIT();
 }
 
 /* Share the critical section and RTC update across both time bases under LTO. */
@@ -281,6 +290,16 @@ uint32_t app_uptime_seconds(void) {
     return clock_read_seconds(&m_uptime_seconds);
 }
 
+/* One coherent sample of the corrected clock. Wall-time syncs never reset it. */
+uint32_t app_uptime_128hz(void) {
+    uint32_t value;
+    CRITICAL_REGION_ENTER();
+    clock_update_locked();
+    value = m_uptime_seconds * 128U + m_uptime_subsecond_ticks * 128U / CLOCK_TICKS_PER_SECOND;
+    CRITICAL_REGION_EXIT();
+    return value;
+}
+
 /* Reset only wall-clock phase. Keep RTC and monotonic uptime running through
  * syncs, so repeated syncs cannot postpone timeout/rate-limit accounting. */
 void set_timestamp(uint32_t timestamp) {
@@ -294,6 +313,23 @@ void set_timestamp(uint32_t timestamp) {
 #endif
     m_clock_subsecond_ticks = 0U;
     CRITICAL_REGION_EXIT();
+}
+
+/* Main context only. The SoftDevice pool can be empty. Return a zero ID
+ * for that attempt and retry on the next query, without blocking BLE. */
+void app_clock_probe(uint8_t *payload) {
+    static uint32_t boot_id;
+    if (!boot_id) {
+        uint32_t random;
+        if (sd_rand_application_vector_get((uint8_t *)&random, sizeof(random)) == NRF_SUCCESS)
+            boot_id = random;
+    }
+    const int16_t ppm = m_clock_ppm;
+    const uint32_t ticks = app_uptime_128hz();
+    /* nRF52 is little endian. Payload may be unaligned. */
+    memcpy(payload, &boot_id, 4);
+    memcpy(payload + 4, &ticks, 4);
+    memcpy(payload + 8, &ppm, 2);
 }
 
 // reload the wdt channel

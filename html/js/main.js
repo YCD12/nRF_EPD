@@ -206,6 +206,8 @@ const LITE_ANNOTATION_RECORD = 4;
 const LITE_CALENDAR_RECORD = 6;
 const LITE_TODO_RECORD = 5;
 const LITE_IDLE_TIMEOUT_RECORD = 7;
+const CLOCK_TRIM_RECORD = 8;
+let clockTrimSupported = false;
 const LITE_IDLE_TIMEOUT_DEFAULT = 120;
 const LITE_IDLE_TIMEOUT_PRESETS = [60, 120, 300, 600, 0];
 const LITE_PANEL_REPLY_TIMEOUT_MS = 45000;
@@ -468,6 +470,7 @@ function applyDeviceIdentity(data) {
   deviceModelId = data.byteLength >= 5 ? data.getUint8(4) : null;
   savedBroadcastInterval = null;
   broadcastScheduleSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 8);
+  clockTrimSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 0x40);
   rgbTimerSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 4);
   rgbPwmSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 2);
   rgbLedSupported = data.byteLength >= 6 && !!(data.getUint8(5) & 1);
@@ -755,6 +758,7 @@ function devicePacketSupported(packet) {
     case 0x24: return deviceSupports(4) && (!deviceUsesLitePersonal(4) || packet[1] === 2);
     case 0x26: return deviceSupports(5);
     case 0x27: {
+      if (packet[2] === CLOCK_TRIM_RECORD) return clockTrimSupported && document.body.classList.contains('debug-mode');
       if (packet[2] === LITE_CALENDAR_RECORD) return liteCalendarSyncSupported;
       if (packet[2] === LITE_IDLE_TIMEOUT_RECORD) return liteIdleTimeoutSupported;
       if (packet[2] === 2 && packet[1] === 1 && packet[5] === 1 && !deviceOnDemandWakeSupported()) return false;
@@ -768,7 +772,8 @@ function devicePacketSupported(packet) {
 }
 
 async function broadcastRequest(op, payload, owner, timeoutMs = 30000, record = 2) {
-  const subject = record === LITE_IDLE_TIMEOUT_RECORD ? '空闲断开设置' : '广播设置';
+  const subject = record === CLOCK_TRIM_RECORD ? '时钟补偿' :
+    record === LITE_IDLE_TIMEOUT_RECORD ? '空闲断开设置' : '广播设置';
   const waiter = { token: (broadcastToken = broadcastToken % 255 + 1), generation: connectionGeneration, op, record };
   waiter.promise = new Promise(resolve => { waiter.resolve = resolve; });
   broadcastWaiter = waiter;
@@ -781,6 +786,23 @@ async function broadcastRequest(op, payload, owner, timeoutMs = 30000, record = 
   } finally {
     if (broadcastWaiter === waiter) broadcastWaiter = null;
   }
+}
+
+async function requestClockTrim(owner, ppm) {
+  if (!clockTrimSupported || !document.body.classList.contains('debug-mode'))
+    throw new Error('请连接支持手动补偿的设备并开启开发模式。');
+  const set = ppm !== undefined;
+  if (set && (!Number.isInteger(ppm) || Math.abs(ppm) > 2000))
+    throw new Error('请输入 −2000 到 2000 的整数。');
+  const data = await broadcastRequest(set ? 1 : 0, set ? [ppm & 255, (ppm >> 8) & 255] : [],
+    owner, 30000, CLOCK_TRIM_RECORD);
+  DeviceOperations.assert(owner);
+  if (data.length !== 9) throw new Error('时钟补偿回复长度异常。');
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const value = view.getInt16(5, true), factory = view.getInt16(7, true);
+  if (Math.abs(value) > 2000 || Math.abs(factory) > 2000 || (set && value !== ppm))
+    throw new Error('设备补偿值确认异常。');
+  return {value, factory};
 }
 
 function editBroadcast(button) {
@@ -1296,6 +1318,8 @@ function resetVariables() {
   if (modeWaiter) modeWaiter.resolve(false);
   modeWaiter = null;
   if (timeWaiter) timeWaiter.resolve(false);
+  window.ClockDrift?.disconnect();
+  clockTrimSupported = false;
   timeWaiter = null;
   modeTimeConfirmed = false;
   confirmedDisplayMode = null;
@@ -1648,14 +1672,17 @@ async function sendModeOperation(mode, modeName, owner) {
   }
   const weekStart = getWeekStart();
   const weekDays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  let clockBase;
   const payload = () => {
     const bytes = new Uint8Array(8);
     bytes[0] = mode;
     bytes[2] = weekStart;
     bytes.set(buildTimeData(), 3);
+    clockBase = window.ClockDrift?.beginSync(bytes.subarray(3));
     return bytes;
   };
   if (await write(EpdCmd.SET_MODE, payload, true, true, true, owner)) {
+    window.ClockDrift?.confirm(clockBase);
     lastWeekStartSent = weekStart;
     addLog(`${modeName}已由设备接受，星期第一天为${weekDays[weekStart]}。`);
     addLog('设备正在刷新屏幕，无需断开蓝牙；请等待刷新完成。');
@@ -1699,12 +1726,15 @@ async function syncBeforeDisconnect(owner) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     waiter.expected = view.getUint32(0) + view.getInt8(4) * 3600;
     waiter.sentAt = Date.now();
+    waiter.clockBase = window.ClockDrift?.beginSync(bytes);
     timeWaiter = waiter;
     return bytes;
   };
   try {
     const sent = write(EpdCmd.SYNC_TIME_SILENT, payload, true, true, true, owner);
-    return await withTimeout(sent.then(ok => ok && waiter.promise), 8000, '等待设备确认校时超时');
+    const confirmed = await withTimeout(sent.then(ok => ok && waiter.promise), 8000, '等待设备确认校时超时');
+    if (confirmed) window.ClockDrift?.confirm(waiter.clockBase);
+    return confirmed;
   } catch (error) {
     addLog(error.message);
     return false;
@@ -2324,6 +2354,7 @@ function startRgbEffect(kind) {
 
 function updateButtonStatus(forceDisabled = false) {
   const connected = !!(gattServer != null && gattServer.connected);
+  window.ClockDrift?.setReady(connected && !isConnecting && !forceDisabled && !DeviceOperations.current);
   window.CalendarSync?.updateConnection({ connected, ready: connected && !isConnecting,
     busy: !!(forceDisabled || DeviceOperations.current), generation: connectionGeneration, deviceId: bleDevice?.id || '',
     lite: !!(deviceCapabilities & (1 << 9)),
@@ -2994,6 +3025,10 @@ async function reConnect(selectedId = '') {
 
 function handleNotify(value) {
   const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (data[0] === 0xaf && data.length === 12) {
+    window.ClockDrift?.reply(value);
+    return;
+  }
   if (data.length === 2 && data[0] === 0xAE && data[1] === EpdCmd.SET_LED && rgbLedSupported) {
     ++rgbProtectionCount;
     resetRgbLed();
@@ -3109,8 +3144,14 @@ function handleNotify(value) {
     return;
   }
 
+  if (/^u=\d+$/.test(msg)) {
+    window.ClockDrift?.uptime(Number(msg.slice(2)));
+    return;
+  }
+
   if (/^t=\d+$/.test(msg)) {
     const reported = Number(msg.slice(2));
+    if (!timeWaiter) window.ClockDrift?.read(reported);
     // INIT also sends t=. Ignore an old clock or a different connection.
     if (timeWaiter && timeWaiter.generation === connectionGeneration) {
       const elapsed = Math.ceil((Date.now() - timeWaiter.sentAt) / 1000);
@@ -3131,6 +3172,7 @@ function handleNotify(value) {
     if (deviceTimeStatus && ((generation - deviceTimeStatus.generation) & 0xffff) > 0x7fff) return;
     deviceTimeStatus = { state: data[1], needsSync: !!data[2], hasDate: !!data[3],
       lastDate: view.getUint32(4, true), generation, token: data[12] };
+    window.ClockDrift?.status(data[1] === 2 && !deviceTimeStatus.needsSync);
     if (deviceTimeStatus.needsSync) {
       addLog('设备需要校时：最后日期不代表当前日期；图片画面保持不变。');
       showToast('请选择显示模式或点击「断开」校时，恢复日历自动跨日', 4500);
@@ -3345,11 +3387,12 @@ async function connect() {
         throw new Error('连接初始化已中断，请重新连接设备');
       }
     };
-    let panelOnDemand = false;
+    let panelOnDemand = false, clockProbe = false;
     try {
       const versionCharacteristic = await epdService.getCharacteristic('62750003-d828-918d-fb46-b6c11c675aec');
       const versionData = await versionCharacteristic.readValue();
       applyDeviceIdentity(versionData);
+      clockProbe = versionData.byteLength >= 6 && !!(versionData.getUint8(5) & 0x20);
       panelOnDemand = (deviceCapabilities >>> 14) === 1 ||
         ((deviceCapabilities >>> 14) === 0 && versionData.byteLength >= 6 && !!(versionData.getUint8(5) & 0x10));
       updateFirmwareVersionDisplay(appVersion);
@@ -3380,6 +3423,7 @@ async function connect() {
       // 必须先挂监听器，再开启通知。固件会在 CCCD 写入完成时立即推送
       // 配置/MTU/电压，否则首批通知可能在 startNotifications() 返回前丢失。
       updateBatteryVoltageDisplay(null, '等待上报');
+      window.ClockDrift?.connect(targetDevice, `${appVersion}/${firmwareRevision}`, !!(deviceCapabilities & (1 << 11)), clockProbe, clockTrimSupported);
       epdCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
         if (generation === connectionGeneration && event.target === epdCharacteristic) {
           handleNotify(event.target.value);
@@ -3413,6 +3457,14 @@ async function connect() {
     }
     ensureConnected();
 
+    if (clockProbe && window.ClockDrift) {
+      await window.ClockDrift.measure(payload => write(0x95, payload, true, false, true, setupOperation));
+      ensureConnected();
+    }
+    if (clockTrimSupported && window.ClockDrift && document.body.classList.contains('debug-mode')) {
+      await window.ClockDrift.readTrim(setupOperation);
+      ensureConnected();
+    }
     if (window.CalendarAnnotations && deviceSupports(4) && EpdFirmwarePolicy.isNewFirmware(appVersion)) {
       await window.CalendarAnnotations.loadFromDevice(setupOperation, { automatic: true });
       ensureConnected();
@@ -4309,6 +4361,7 @@ function initConsole() {
   updateOrientationBadge();
   updateBatteryVoltageDisplay();
   checkDebugMode();
+  if (window.ClockDrift && document.body.classList.contains('debug-mode')) window.ClockDrift.init();
   if (window.CalendarAnnotations) {
     window.CalendarAnnotations.init();
   }

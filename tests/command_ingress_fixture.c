@@ -23,7 +23,7 @@ typedef struct {
     uint32_t connection_last_activity;
     bool is_notification_enabled;
     bool config_read_pending;
-    uint8_t config_read_token;
+    uint8_t config_read_token, probe_token, initial_notify;
     bool mode_ack_pending;
     uint8_t mode_ack[4];
 } ble_epd_t;

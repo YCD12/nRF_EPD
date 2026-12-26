@@ -21,6 +21,7 @@ enum EPD_CMDS {
     EPD_CMD_SYS_SLEEP = 0x92,
     EPD_CMD_GET_CONFIG = 0x93,
     EPD_CMD_SET_LED = 0x94,       /* mode, token, [RGB for mode 8/9], [timeout seconds LE16] */
+    EPD_CMD_CLOCK_PROBE = 0x95,
     EPD_CMD_CFG_ERASE = 0x99,
 };
 
@@ -33,6 +34,7 @@ enum EPD_CMDS {
 #define EPD_RSP_CONFIG          0xA9U /* token, result, epd_config_t (14 bytes) */
 #define EPD_RSP_MODE            0xAAU /* token, result (RS_*), requested mode */
 #define EPD_RSP_DISPLAY         0xABU /* token, result (RS_*), CLEAR/REFRESH/SET_LED command */
+#define EPD_RSP_CLOCK_PROBE     0xAFU
 #define EPD_INIT_PINS_MIN       7U
 #define EPD_INIT_PINS_MAX       8U
 #define EPD_INIT_ATOMIC_PINS    1U  /* Sixth byte of an extended INIT reply. */
@@ -45,6 +47,8 @@ enum {
     EPD_NOTIFY_MTU = 1U << 1,
     EPD_NOTIFY_TIME = 1U << 2,
     EPD_NOTIFY_VOLTAGE = 1U << 3,
+    EPD_NOTIFY_UPTIME = 1U << 4,
+    EPD_NOTIFY_PROBE = 1U << 5,
     EPD_NOTIFY_CONNECTED = EPD_NOTIFY_CONFIG | EPD_NOTIFY_MTU | EPD_NOTIFY_VOLTAGE,
     EPD_NOTIFY_INIT = EPD_NOTIFY_MTU | EPD_NOTIFY_TIME | EPD_NOTIFY_VOLTAGE,
 };

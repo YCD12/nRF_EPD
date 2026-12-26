@@ -61,6 +61,8 @@ void test_critical_enter(void) {
 void test_critical_exit(void) { assert(critical_depth); critical_depth--; }
 static bool nrf_gpio_pin_present_check(uint8_t pin) { return pin < 32U; }
 static uint16_t EPD_ReadVoltageAndCache(void) { return 3300U; }
+static void app_clock_probe(uint8_t *p) { memset(p, 1, 10); }
+static inline uint32_t app_uptime_128hz(void) { return 128U; }
 static uint32_t timestamp(void) { return 1000U; }
 static bool epd_model_supported(uint8_t id) { return id == EPD_UC8179_750_BWR; }
 

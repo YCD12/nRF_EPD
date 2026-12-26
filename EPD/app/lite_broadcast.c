@@ -1,4 +1,5 @@
 #include "lite_broadcast.h"
+#include "clock_calibration.h"
 #include "adv_schedule.h"
 #include "lite_nvm.h"
 #include "epd_features.h"
@@ -8,7 +9,8 @@
 #include <string.h>
 
 /* interval is in 0.625 ms units; schema/flags complete the five-byte record. */
-static uint8_t saved[5], applied[5], candidate[5], request[10], reply[20];
+static uint8_t saved[5], applied[5], candidate[6], request[10], reply[20];
+static int16_t clock_ppm;
 static uint16_t idle_timeout;
 static volatile uint8_t request_length;
 static uint8_t reply_length, operation, token, record, write_type;
@@ -48,11 +50,16 @@ void lite_broadcast_init(void)
         revision = crc = 0U;
     }
     memcpy(applied, saved, sizeof(saved));
-    uint8_t idle[4];
+    uint8_t idle[6];
+    clock_ppm = APP_CLOCK_CALIBRATION_PPM;
     idle_timeout = EPD_IDLE_TIMEOUT_DEFAULT_S;
     if (lite_store_read(LITE_IDLE_CONFIG_TYPE, idle, sizeof(idle), &length, NULL, NULL) &&
-        length == sizeof(idle) && idle[0] == 'I' && idle[1] == 'D')
+        (length == 4U || length == 6U) && idle[0] == 'I' && idle[1] == 'D') {
         idle_timeout = resource_decode_u16(idle + 2);
+        if (length == 6U && clock_ppm_valid((int16_t)resource_decode_u16(idle + 4)))
+            clock_ppm = (int16_t)resource_decode_u16(idle + 4);
+    }
+    app_clock_apply_ppm(clock_ppm);
     request_length = reply_length = write_type = 0U;
     reply_allowed = false;
 }
@@ -94,7 +101,9 @@ static void respond(uint8_t result)
         reply[3] = token;
         reply[4] = result;
         reply_length = 5U;
-        if (result == RS_OK && record == EPD_EXT_RECORD_IDLE_TIMEOUT) {
+        if (result == RS_OK && record == EPD_EXT_RECORD_CLOCK_TRIM) {
+            reply_length = clock_trim_reply(reply, clock_ppm);
+        } else if (result == RS_OK && record == EPD_EXT_RECORD_IDLE_TIMEOUT) {
             reply[5] = (uint8_t)idle_timeout;
             reply[6] = (uint8_t)(idle_timeout >> 8);
             reply_length = 7U;
@@ -122,6 +131,8 @@ void lite_broadcast_process(const epd_config_t *config)
         if (ok) {
             if (write_type == LITE_IDLE_CONFIG_TYPE) {
                 idle_timeout = resource_decode_u16(candidate + 2);
+                clock_ppm = (int16_t)resource_decode_u16(candidate + 4);
+                app_clock_apply_ppm(clock_ppm);
             } else {
                 memcpy(saved, candidate, sizeof(saved));
                 revision=completed_revision; crc=completed_crc;
@@ -148,21 +159,26 @@ void lite_broadcast_process(const epd_config_t *config)
     if (operation == EPD_EXT_OP_GET && length == 5U) { respond(RS_OK); return; }
     if (operation != EPD_EXT_OP_SET) { respond(RS_INVALID); return; }
 
-    uint8_t type = 2U, size = sizeof(candidate);
-    if (record == EPD_EXT_RECORD_IDLE_TIMEOUT) {
+    uint8_t type = 2U, size = sizeof(saved);
+    if (record == EPD_EXT_RECORD_IDLE_TIMEOUT || record == EPD_EXT_RECORD_CLOCK_TRIM) {
         if (length != 7U) { respond(RS_INVALID); return; }
-        if (resource_decode_u16(data + 5) == idle_timeout) { respond(RS_OK); return; }
+        uint16_t value = resource_decode_u16(data + 5);
+        uint16_t idle = record == EPD_EXT_RECORD_IDLE_TIMEOUT ? value : idle_timeout;
+        int16_t ppm = record == EPD_EXT_RECORD_CLOCK_TRIM ? (int16_t)value : clock_ppm;
+        if (!clock_ppm_valid(ppm)) { respond(RS_INVALID); return; }
+        if (idle == idle_timeout && ppm == clock_ppm) { respond(RS_OK); return; }
         candidate[0] = 'I'; candidate[1] = 'D';
-        candidate[2] = data[5]; candidate[3] = data[6];
+        candidate[2] = (uint8_t)idle; candidate[3] = (uint8_t)(idle >> 8);
+        candidate[4] = (uint8_t)ppm; candidate[5] = (uint8_t)((uint16_t)ppm >> 8);
         type = LITE_IDLE_CONFIG_TYPE;
-        size = 4U;
+        size = ppm == APP_CLOCK_CALIBRATION_PPM ? 4U : 6U;
     } else {
         if (length != 10U || !valid(data + 5)) { respond(RS_INVALID); return; }
         if (data[5] == 1U && !EPD_FEATURE_ON_DEMAND_WAKEUP) { respond(RS_INCOMPATIBLE); return; }
         if (data[5] == 1U && (!lite_broadcast_wakeup_valid(config) || !epd_config_is_saved(config))) {
             respond(RS_INVALID); return;
         }
-        memcpy(candidate, data + 5, sizeof(candidate));
+        memcpy(candidate, data + 5, sizeof(saved));
         if (revision && memcmp(saved, candidate, sizeof(saved)) == 0) { respond(RS_OK); return; }
     }
     if (!lite_nvm_submit(type, candidate, size)) { respond(RS_BUSY); return; }

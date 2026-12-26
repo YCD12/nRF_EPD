@@ -190,6 +190,22 @@ body.debug-mode .debug { display: flex !important; }
 .help-details { margin-top: 16px; border-top: 1px solid var(--border-color); padding-top: 12px; }
 summary { cursor: pointer; color: var(--muted-color); padding: 4px 0; font-size: 13px; font-weight: 550; }
 details[open] > summary { margin-bottom: 12px; color: var(--text-color); }
+.drift-panel, .drift-panel details { min-width: 0; width: 100%; }
+.drift-panel label { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.drift-panel select { min-width: 0; flex: 1; max-width: 340px; }
+#driftQuality { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px; font-variant-numeric: tabular-nums; }
+#driftQuality:not(:empty) { margin: 14px 0; }
+#driftQuality span { display: block; color: var(--muted-color); font-size: 12px; margin-bottom: 4px; }
+#driftQuality strong { font-size: 14px; }
+.drift-trim { margin: 16px 0; padding: 14px; border: 1px solid var(--border-color); border-radius: 12px; }
+.drift-trim label { margin: 8px 0; font-size: 13px; }
+.drift-trim .flex-group { flex-wrap: wrap; gap: 8px; }
+#driftOffset, #driftPpm { flex: 1 1 86px; min-width: 74px; max-width: 140px; text-align: center; font-variant-numeric: tabular-nums; }
+.drift-trim button { padding-inline: 12px; }
+.drift-scroll { overflow: auto; max-height: 320px; }
+.drift-panel table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+.drift-panel th, .drift-panel td { padding: 9px 12px; white-space: nowrap; border-bottom: 1px solid var(--border-color); text-align: right; }
+.drift-panel :is(th, td):first-child { text-align: left; padding-left: 0; }
 .help-details p:last-child { margin-bottom: 0; }
 .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .section-heading .log-toolbar { margin: 0; }

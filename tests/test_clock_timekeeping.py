@@ -23,7 +23,8 @@ def function(source, name):
 
 
 source = (ROOT / "main.c").read_text(encoding="utf-8")
-constants = source[source.index("#define APP_CLOCK_CALIBRATION_PPM"):
+constants = (ROOT / "EPD/app/clock_calibration.h").read_text(encoding="utf-8")
+constants += source[source.index("#define CLOCK_TICKS_PER_SECOND"):
                    source.index("uint32_t get_reset_reason")]
 ppm_definition = re.search(r"^#define APP_CLOCK_CALIBRATION_PPM[^\r\n]+", constants,
                            re.MULTILINE)

@@ -57,6 +57,7 @@ typedef struct {
     uint16_t interval;
     uint16_t idle_timeout;
     uint32_t adv_policy;
+    int16_t clock_ppm;
 } epd_ble_settings_t;
 
 epd_ble_settings_t epd_config_ble_settings(void);

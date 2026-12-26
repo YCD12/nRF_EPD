@@ -45,7 +45,7 @@ typedef struct {
     epd_offline_t offline;
     bool is_refreshing, init_pending, init_running, init_ack_pending;
     bool mode_ack_pending, picture_entry_pending, is_notification_enabled;
-    uint8_t initial_notify, time_status_token, config_read_token;
+    uint8_t probe_token, initial_notify, time_status_token, config_read_token;
     uint32_t connection_generation;
     struct { uint16_t cccd_handle, value_handle; } char_handles;
     bool bulk_reply_pending, record_ack_pending, config_read_pending;
@@ -224,7 +224,12 @@ int main(void) {
     ext[2]=EPD_EXT_RECORD_TIME_STATUS; epd_service_on_write(&p,ext,sizeof(ext));
     assert(!broadcast_requests && !holiday_requests && !p.time_status_pending);
     ble_evt_t write={.evt.gatts_evt.params.write={.handle=2,.len=2,.data={1,0}}};
-    on_write(&p,&write); assert(p.is_notification_enabled && p.initial_notify==EPD_NOTIFY_CONNECTED);
+    on_write(&p,&write); assert(p.is_notification_enabled && p.initial_notify==(EPD_NOTIFY_CONNECTED | EPD_NOTIFY_UPTIME | EPD_NOTIFY_TIME));
+    uint8_t query[]={EPD_CMD_CLOCK_PROBE,17};
+    epd_service_on_write(&p,query,1);
+    assert(!(p.initial_notify & EPD_NOTIFY_PROBE));
+    epd_service_on_write(&p,query,2);
+    assert(p.probe_token==17 && (p.initial_notify & EPD_NOTIFY_PROBE));
     ext[2]=EPD_EXT_RECORD_IDLE_TIMEOUT; epd_service_on_write(&p,ext,sizeof(ext));
     ext[2]=EPD_EXT_RECORD_HOLIDAY; epd_service_on_write(&p,ext,sizeof(ext));
     assert(broadcast_requests==1 && holiday_requests==1 && broadcast_busy && holiday_busy);
@@ -272,7 +277,7 @@ int main(void) {
     ble_evt_t write = {.evt.gatts_evt.params.write={.handle=2,.len=2,.data={1,0}}};
     on_write(&p, &write);
     assert(p.is_notification_enabled && !p.init_pending);
-    assert(p.initial_notify == (EPD_NOTIFY_CONNECTED | EPD_NOTIFY_TIME));
+    assert(p.initial_notify == (EPD_NOTIFY_CONNECTED | EPD_NOTIFY_UPTIME | EPD_NOTIFY_TIME));
     p.initial_notify = 0;
     idle_timeout = 0;
     now = 10000; ble_epd_idle_process(&p); assert(!disconnects);

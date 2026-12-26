@@ -94,6 +94,8 @@
 #define EPD_CAP_EXT_RGB_LED (1U << 0)
 #define EPD_CAP_EXT_RGB_PWM (1U << 1)
 #define EPD_CAP_EXT_ADV_SCHEDULE (1U << 3)
+#define EPD_CAP_EXT_CLOCK_TRIM (1U << 6)
+#define EPD_CAP_EXT_CLOCK_PROBE (1U << 5)
 #define EPD_CAP_EXT_PANEL_ON_DEMAND (1U << 4)
 #define EPD_CAP_EXT_RGB_TIMER (1U << 2)
 #if defined(EPD_PROFILE_SSD1619_420_BW)

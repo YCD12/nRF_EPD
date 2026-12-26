@@ -58,7 +58,7 @@ typedef struct {
     bool battery_poll_pending, battery_blink_pending;
     bool annotations_rx_abort_requested, is_notification_enabled;
     bool mode_ack_pending;
-    uint8_t mode_ack[4], initial_notify;
+    uint8_t mode_ack[4], probe_token, initial_notify;
     uint32_t annotations_rx_last_activity, last_refresh_start, last_full_clear;
 } ble_epd_t;
 typedef struct { uint16_t voltage_mv; bool critical, skip; } battery_guard_result_t;
@@ -231,6 +231,8 @@ static void sleep_mode_enter(void)
     assert(!refs && !current->gpio_connection_ref && current->epd == NULL);
     shutdowns++;
 }
+static void app_clock_probe(uint8_t *p) { memset(p, 1, 10); }
+static inline uint32_t app_uptime_128hz(void) { return 128U; }
 static uint32_t timestamp(void) { return now; }
 bool app_time_valid(void) { return time_valid; }
 static void set_timestamp(uint32_t value) { now = value; time_valid = true; }

@@ -17,6 +17,7 @@
 #include "resource_store.h"
 #include "resource_layout.h"
 #include "epd_ext_protocol.h"
+#include "clock_calibration.h"
 #include "adv_schedule.h"
 #if EPD_IS_LITE
 #include "lite_time.h"
@@ -168,6 +169,7 @@ static void encode_broadcast(uint8_t *value, uint16_t interval, uint32_t policy)
 uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t *reply)
 {
     uint8_t op = q[1], record = q[2];
+    bool trim = record == EPD_EXT_RECORD_CLOCK_TRIM;
     bool broadcast = record == EPD_EXT_RECORD_BROADCAST;
     reply[0] = EPD_RSP_EXT;
     reply[1] = op;
@@ -176,7 +178,7 @@ uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t 
     reply[4] = RS_INVALID;
     bool set = op == EPD_EXT_OP_SET;
     if (q[3] != EPD_EXT_SCHEMA_V1 || q[4] == 0U ||
-        (!broadcast && record != EPD_EXT_RECORD_IDLE_TIMEOUT) ||
+        (!broadcast && !trim && record != EPD_EXT_RECORD_IDLE_TIMEOUT) ||
         (!set && op != EPD_EXT_OP_GET) ||
         length != (set ? (broadcast ? 10U : 7U) : EPD_EXT_HEADER_LEN)) return EPD_EXT_RESP_HEADER_LEN;
 
@@ -194,7 +196,10 @@ uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t 
                 return EPD_EXT_RESP_HEADER_LEN;
             }
         } else {
-            settings.idle_timeout = resource_decode_u16(q + 5);
+            if (trim) {
+                settings.clock_ppm = (int16_t)resource_decode_u16(q + 5);
+                if (!clock_ppm_valid(settings.clock_ppm)) return EPD_EXT_RESP_HEADER_LEN;
+            } else settings.idle_timeout = resource_decode_u16(q + 5);
         }
         reply[4] = RS_BUSY;
         if (resource_protocol_entered()) return EPD_EXT_RESP_HEADER_LEN;
@@ -210,6 +215,7 @@ uint8_t epd_full_ble_settings_execute(const uint8_t *q, uint8_t length, uint8_t 
     }
 
     reply[4] = RS_OK;
+    if (trim) return clock_trim_reply(reply, settings.clock_ppm);
     if (!broadcast) {
         reply[5] = (uint8_t)settings.idle_timeout;
         reply[6] = (uint8_t)(settings.idle_timeout >> 8);
@@ -268,6 +274,16 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
             sent = EPD_NOTIFY_MTU;
             /* "mtu=<n> rle=1"：reply 16B 缓冲刚好容纳最大长度。 */
             length = epd_make_mtu_string((char *)reply, mtu);
+        } else if (pending & EPD_NOTIFY_PROBE) {
+            sent = EPD_NOTIFY_PROBE;
+            reply[0] = EPD_RSP_CLOCK_PROBE;
+            reply[1] = p_epd->probe_token;
+            app_clock_probe(reply + 2);
+            length = 12U;
+        } else if (pending & EPD_NOTIFY_UPTIME) {
+            /* Send once per subscription before t=. Resample on HVX retry. */
+            sent = EPD_NOTIFY_UPTIME;
+            length = epd_make_prefixed_uint((char *)reply, "u=", app_uptime_128hz());
         } else {
             bool time_pending = (pending & EPD_NOTIFY_TIME) != 0U;
             sent = time_pending ? EPD_NOTIFY_TIME : EPD_NOTIFY_VOLTAGE;
@@ -283,7 +299,7 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
         }
     }
 #if EPD_IS_LITE
-    /* Explicit GET opts in; preserve the legacy three initial packets. */
+    /* Explicit GET opts in after the initial notifications. */
     if (!p_epd->initial_notify) {
         uint16_t response_length;
         uint32_t response_generation;

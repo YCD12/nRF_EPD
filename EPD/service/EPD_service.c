@@ -783,7 +783,8 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
             return;
         }
         if (length >= 5U && (p_data[2] == EPD_EXT_RECORD_BROADCAST ||
-                            p_data[2] == EPD_EXT_RECORD_IDLE_TIMEOUT)) {
+                            p_data[2] == EPD_EXT_RECORD_IDLE_TIMEOUT ||
+                            p_data[2] == EPD_EXT_RECORD_CLOCK_TRIM)) {
             lite_broadcast_request(p_data, length, p_epd->connection_generation);
             return;
         }
@@ -800,6 +801,14 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
 #endif
     if (p_epd->offline.state != EPD_ONLINE &&
         !(length >= 3U && p_data[0] == EPD_CMD_RESOURCE && p_data[1] == 8U)) return;
+    if (p_data[0] == EPD_CMD_CLOCK_PROBE) {
+        if (length == 2U && p_data[1] && p_epd->is_notification_enabled &&
+            !(p_epd->initial_notify & EPD_NOTIFY_PROBE)) {
+            p_epd->probe_token = p_data[1];
+            p_epd->initial_notify |= EPD_NOTIFY_PROBE;
+        }
+        return;
+    }
     if (p_data[0] == EPD_CMD_GET_CONFIG) {
         if (length == 2U && !p_epd->config_read_pending) {
             p_epd->config_read_token = p_data[1];
@@ -811,7 +820,8 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
 #if !EPD_IS_LITE
         if (p_data[0] == EPD_CMD_EXT &&
             (length < EPD_EXT_HEADER_LEN || !p_epd->is_notification_enabled ||
-             (p_data[2] != EPD_EXT_RECORD_BROADCAST && p_data[2] != EPD_EXT_RECORD_IDLE_TIMEOUT))) return;
+             (p_data[2] != EPD_EXT_RECORD_BROADCAST && p_data[2] != EPD_EXT_RECORD_IDLE_TIMEOUT &&
+             p_data[2] != EPD_EXT_RECORD_CLOCK_TRIM))) return;
 #endif
         resource_transfer_receive(p_data, length, p_epd->connection_generation);
         return;
@@ -867,7 +877,8 @@ static void on_write(ble_epd_t* p_epd, ble_evt_t* p_ble_evt) {
             p_epd->is_notification_enabled = true;
             ble_log("[SYS]:mtu=%d rst=0x%X", p_epd->max_data_len, get_reset_reason());
             /* Full also reports time when the web client skips connection INIT. */
-            p_epd->initial_notify |= EPD_NOTIFY_CONNECTED | (EPD_IS_LITE ? 0U : EPD_NOTIFY_TIME);
+            /* Report the pre-sync clock even on Lite, without waking the panel for INIT. */
+            p_epd->initial_notify |= EPD_NOTIFY_CONNECTED | EPD_NOTIFY_UPTIME | EPD_NOTIFY_TIME;
         } else {
             p_epd->is_notification_enabled = false;
 #if EPD_IS_LITE
@@ -981,7 +992,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
             0xFFU,
 #endif
             EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER | EPD_CAP_EXT_ADV_SCHEDULE |
-                (EPD_IS_LITE ? 0U : EPD_CAP_EXT_PANEL_ON_DEMAND),
+                EPD_CAP_EXT_CLOCK_TRIM | EPD_CAP_EXT_CLOCK_PROBE | (EPD_IS_LITE ? 0U : EPD_CAP_EXT_PANEL_ON_DEMAND),
             'F', 'W', (uint8_t)EPD_FIRMWARE_REVISION, (uint8_t)(EPD_FIRMWARE_REVISION >> 8),
         },
     };

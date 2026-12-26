@@ -3,6 +3,14 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include <string.h>
+#define NRF_SUCCESS 0U
+static unsigned rng_calls;
+static uint32_t sd_rand_application_vector_get(uint8_t *p, uint8_t n) {
+    if (++rng_calls == 1) return 1;
+    memset(p, 42, n);
+    return NRF_SUCCESS;
+}
 #include "sdk_config.h"
 
 #define RTC_MASK 0x00FFFFFFU
@@ -102,6 +110,7 @@ static void assert_unsynced_time(void)
 {
     assert(timestamp() == INITIAL_TIMESTAMP + oracle_seconds());
     assert(app_uptime_seconds() == 1U + oracle_seconds());
+    assert(app_uptime_128hz() == 128U + (uint32_t)(oracle_ticks() * 128U / CLOCK_TICKS_PER_SECOND));
     assert(critical_depth == 0U);
 }
 
@@ -109,6 +118,13 @@ static void test_reads_before_start(void)
 {
     reset_clock(12345U);
     assert(timestamp() == INITIAL_TIMESTAMP);
+    uint8_t snapshot[10];
+    app_clock_probe(snapshot);
+    assert(!snapshot[0]);
+    app_clock_probe(snapshot);
+    app_clock_probe(snapshot);
+    assert(rng_calls == 2 && snapshot[0] == 42 && snapshot[4] == 128);
+    assert((int16_t)(snapshot[8] | (snapshot[9] << 8)) == EXPECTED_CALIBRATION_PPM);
     assert(app_uptime_seconds() == 1U);
     set_timestamp(INITIAL_TIMESTAMP + 42U);
     advance_ticks(CLOCK_TICKS_PER_SECOND);
@@ -169,6 +185,7 @@ static void test_sync_preserves_uptime_phase_and_timer(void)
 
     for (unsigned i = 0U; i < 64U; i++) {
         set_timestamp(sync_time + i);
+        assert(app_uptime_128hz() == 128U + (uint32_t)(oracle_ticks() * 128U / CLOCK_TICKS_PER_SECOND));
         wall_ticks_at_sync = oracle_ticks();
         advance_ticks(CLOCK_TICKS_PER_SECOND / 8U);
         assert(app_uptime_seconds() == 1U + oracle_seconds());
@@ -245,6 +262,22 @@ int main(void)
     test_sync_preserves_uptime_phase_and_timer();
     test_large_sample_gaps();
     test_seven_day_calibration();
+    app_clock_apply_ppm(0);
+    uint32_t start_ticks = app_uptime_128hz();
+    uint32_t start_time = timestamp();
+    advance_ticks(CLOCK_TICKS_PER_SECOND * 10U);
+    app_clock_apply_ppm(2000);
+    assert(app_uptime_128hz() == start_ticks + 1280U);
+    assert(timestamp() == start_time + 10U);
+    app_clock_apply_ppm(-2001);
+    assert(m_clock_ppm == 2000);
+    advance_ticks(CLOCK_TICKS_PER_SECOND * 100U);
+    uint32_t end_ticks = app_uptime_128hz();
+    assert(end_ticks - start_ticks >= 14054U && end_ticks - start_ticks <= 14055U);
+    app_clock_apply_ppm(-2000);
+    assert(app_uptime_128hz() == end_ticks);
+    advance_ticks(CLOCK_TICKS_PER_SECOND * 100U);
+    assert(app_uptime_128hz() - end_ticks > 12800U);
     printf("PASS: clock RTC accounting, sync phase and seven days; prescaler=%u ppm=%d\n",
            (unsigned)APP_TIMER_CONFIG_RTC_FREQUENCY, EXPECTED_CALIBRATION_PPM);
     return 0;

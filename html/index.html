@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261222l">
+	<link rel="stylesheet" href="css/main.css?v=20261224f">
 </head>
 
 <body class="workspace-shell">
@@ -233,6 +233,42 @@
 				</details>
 				<p class="field-hint">离线升级需提前保存对应的 OTA ZIP 文件。下载新固件和在线更新节假日仍需联网。浏览器清理站点数据后需重新下载。</p>
 			</details>
+			<div class="debug drift-panel">
+				<details class="help-details">
+					<summary>走时误差与补偿建议</summary>
+					<label>查看设备 <select id="driftDevice" disabled></select></label>
+					<p id="driftStatus" role="status" class="field-hint"></p>
+					<p id="driftSummary"></p>
+					<div id="driftQuality"></div>
+					<div class="drift-trim">
+						<strong>手动微调</strong>
+						<p id="driftTrimStatus" class="field-hint" role="status"></p>
+						<div id="driftTrimFields" hidden>
+							<label for="driftOffset">相对当前值微调（ppm）</label>
+							<div class="flex-group">
+								<button type="button" class="secondary" id="driftMinus" aria-label="减小 1 ppm">−1</button>
+								<input type="number" id="driftOffset" step="1" required>
+								<button type="button" class="secondary" id="driftPlus" aria-label="增大 1 ppm">+1</button>
+							</div>
+							<label>目标总补偿（ppm）<input type="number" id="driftPpm" min="-2000" max="2000" step="1" required></label>
+							<p id="driftPreview" class="field-hint" aria-live="polite"></p>
+							<div class="flex-group">
+								<button id="driftSuggest" type="button" class="secondary">填入建议值</button>
+								<button id="driftDefault" type="button" class="secondary">填入默认值</button>
+								<button id="driftRead" type="button" class="secondary">重新读取</button>
+								<button id="driftSave" type="button" class="primary">保存到设备</button>
+							</div>
+						</div>
+					</div>
+					<div class="drift-scroll">
+						<table aria-label="校时前的走时记录">
+							<thead><tr><th>采样时间</th><th>本段时长</th><th>本段误差</th><th>累计日均误差</th><th>建议总补偿 / 状态</th><th>往返耗时</th><th>启动标识</th></tr></thead>
+							<tbody id="driftRows"></tbody>
+						</table>
+					</div>
+					<p class="field-hint">本浏览器按设备累计，显示最近 30 次采样。满 24 小时后按设备回传的补偿值估算，旧固件按 −298 ppm 估算。仅手动确认保存时写入设备。近况以最近计入的采样为准，跨窗口的区间按时长折算并标“约”。可信度综合时长、样本数、延迟、异常和近期波动，仅作参考。</p>
+				</details>
+			</div>
 			<details class="help-details connection-log"><summary>连接日志与诊断</summary><div class="log-toolbar"><span class="dfu-hint">保留最近 200 条记录</span><div class="flex-group"><button id="exportDiagnostics" type="button" class="secondary">导出诊断</button><button id="exportLogButton" type="button" class="secondary">导出日志</button><button type="button" class="secondary" onclick="clearLog()">清空</button></div></div><div class="log-container" id="log" aria-label="蓝牙连接日志"></div></details>
 		</section>
 		<section id="deviceControls" class="section" aria-labelledby="controlsHeading">
@@ -985,27 +1021,28 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261222l"></script>
-	<script defer src="js/china_holidays.js?v=20261222l"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261222l"></script>
-	<script defer src="js/calendar_sync.js?v=20261222l"></script>
-	<script defer id="ditherScript" src="js/dithering.js?v=20261222l"></script>
-	<script defer src="js/paint.js?v=20261222l"></script>
-	<script defer src="js/paint_schedule.js?v=20261222l"></script>
-	<script defer src="js/crop.js?v=20261222l"></script>
-	<script defer src="js/rle.js?v=20261222l"></script>
-	<script defer src="js/ble_transfer.js?v=20261222l"></script>
-	<script defer src="js/calendar_annotations.js?v=20261222l"></script>
-	<script defer src="js/resource_store.js?v=20261222l"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261222l"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261222l"></script>
-	<script defer src="js/resource_builder.js?v=20261222l"></script>
-	<script defer src="js/todo_sync.js?v=20261222l"></script>
-	<script defer src="js/todo_planner.js?v=20261222l"></script>
-	<script defer src="js/todo_calendar.js?v=20261222l"></script>
-	<script defer src="js/console_ui.js?v=20261222l"></script>
-	<script defer src="js/first_use.js?v=20261222l"></script>
-	<script defer src="js/site_statistics.js?v=20261222l"></script>
+	<script defer src="js/main.js?v=20261224f"></script>
+	<script defer src="js/clock_drift.js?v=20261224f"></script>
+	<script defer src="js/china_holidays.js?v=20261224f"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261224f"></script>
+	<script defer src="js/calendar_sync.js?v=20261224f"></script>
+	<script defer id="ditherScript" src="js/dithering.js?v=20261224f"></script>
+	<script defer src="js/paint.js?v=20261224f"></script>
+	<script defer src="js/paint_schedule.js?v=20261224f"></script>
+	<script defer src="js/crop.js?v=20261224f"></script>
+	<script defer src="js/rle.js?v=20261224f"></script>
+	<script defer src="js/ble_transfer.js?v=20261224f"></script>
+	<script defer src="js/calendar_annotations.js?v=20261224f"></script>
+	<script defer src="js/resource_store.js?v=20261224f"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261224f"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261224f"></script>
+	<script defer src="js/resource_builder.js?v=20261224f"></script>
+	<script defer src="js/todo_sync.js?v=20261224f"></script>
+	<script defer src="js/todo_planner.js?v=20261224f"></script>
+	<script defer src="js/todo_calendar.js?v=20261224f"></script>
+	<script defer src="js/console_ui.js?v=20261224f"></script>
+	<script defer src="js/first_use.js?v=20261224f"></script>
+	<script defer src="js/site_statistics.js?v=20261224f"></script>
 </body>
 
 </html>
