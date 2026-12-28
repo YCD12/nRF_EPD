@@ -3025,7 +3025,7 @@ async function reConnect(selectedId = '') {
 
 function handleNotify(value) {
   const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  if (data[0] === 0xaf && data.length === 12) {
+  if (data[0] === 0xaf && (data.length === 12 || data.length === 20)) {
     window.ClockDrift?.reply(value);
     return;
   }
@@ -3387,11 +3387,12 @@ async function connect() {
         throw new Error('连接初始化已中断，请重新连接设备');
       }
     };
-    let panelOnDemand = false, clockProbe = false;
+    let panelOnDemand = false, clockProbe = false, clockId = false;
     try {
       const versionCharacteristic = await epdService.getCharacteristic('62750003-d828-918d-fb46-b6c11c675aec');
       const versionData = await versionCharacteristic.readValue();
       applyDeviceIdentity(versionData);
+      clockId = versionData.byteLength >= 6 && !!(versionData.getUint8(5) & 0x80);
       clockProbe = versionData.byteLength >= 6 && !!(versionData.getUint8(5) & 0x20);
       panelOnDemand = (deviceCapabilities >>> 14) === 1 ||
         ((deviceCapabilities >>> 14) === 0 && versionData.byteLength >= 6 && !!(versionData.getUint8(5) & 0x10));
@@ -3423,7 +3424,7 @@ async function connect() {
       // 必须先挂监听器，再开启通知。固件会在 CCCD 写入完成时立即推送
       // 配置/MTU/电压，否则首批通知可能在 startNotifications() 返回前丢失。
       updateBatteryVoltageDisplay(null, '等待上报');
-      window.ClockDrift?.connect(targetDevice, `${appVersion}/${firmwareRevision}`, !!(deviceCapabilities & (1 << 11)), clockProbe, clockTrimSupported);
+      window.ClockDrift?.connect(targetDevice, `${appVersion}/${firmwareRevision}`, !!(deviceCapabilities & (1 << 11)), clockProbe, clockTrimSupported, clockId);
       epdCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
         if (generation === connectionGeneration && event.target === epdCharacteristic) {
           handleNotify(event.target.value);

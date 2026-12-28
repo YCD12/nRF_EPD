@@ -40,7 +40,7 @@ function fixture(version = 0x20, choice = 'legacy', options = {}) {
     async writeValueWithResponse(data) {
       writes.push(Array.from(data));
       if (data[0] === 0x95 && options.probe)
-        run(`handleNotify(new DataView(Uint8Array.of(0xaf, ${data[1]}, 1,0,0,0,128,0,0,0,46,255).buffer))`);
+        run(`handleNotify(new DataView(Uint8Array.of(0xaf, ${data[1]}, 1,0,0,0,128,0,0,0,46,255${data[2] === 1 ? ',1,2,3,4,5,6,7,8' : ''}).buffer))`);
       if (data[0] === 1 && data.length === 3)
         run(`handleNotify(new DataView(Uint8Array.of(0xA6, ${data[2]}, 0, 244, 0).buffer))`);
     },
@@ -168,8 +168,8 @@ test('4-byte lite identity skips panel INIT/full queries and loads its own setti
   assert.deepEqual(state.writes.map(packet=>packet[0]),[0x27]);
 });
 
-test('new Lite connects in normal mode with read-only probes, without time or ppm writes', async () => {
-  const state = fixture(0x21, 'cancel', {identityBytes:[0x21,1,3,0x7e,255,32], probe:true});
+for (const extended of [false, true]) test('normal Lite only reads clock, hardware ID = ' + extended, async () => {
+  const state = fixture(0x21, 'cancel', {identityBytes:[0x21,1,3,0x7e,255,extended ? 160 : 32], probe:true});
   state.run(`document.body.classList = {contains: () => false};
     globalThis.performance = {now: () => 0};
     globalThis.saved = null;
@@ -180,6 +180,7 @@ test('new Lite connects in normal mode with read-only probes, without time or pp
   assert.deepEqual(state.writes.map(packet => packet[0]), [0x27,0x95,0x95,0x95,0x95,0x95]);
   assert.equal(state.run('saved.total.ppmApplied'), -210);
   assert.equal(state.run('saved.total.uptime.samples'), 5);
+  assert.equal(state.run('saved.hardwareId'), extended ? '0807060504030201' : undefined);
 });
 
 test('manual trim requires debug and capability, validates signed ppm and confirms readback', async () => {

@@ -33,7 +33,7 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="墨水屏控制台">
-	<link rel="stylesheet" href="css/main.css?v=20261224f">
+	<link rel="stylesheet" href="css/main.css?v=20261227c">
 </head>
 
 <body class="workspace-shell">
@@ -237,9 +237,16 @@
 				<details class="help-details">
 					<summary>走时误差与补偿建议</summary>
 					<label>查看设备 <select id="driftDevice" disabled></select></label>
+					<button type="button" class="secondary" id="exportClockDrift" disabled>导出所有设备走时数据（JSON）</button>
+					<p class="field-hint">仅下载到本机，包含本浏览器保存的设备名称、短标识、累计统计、近期趋势和每台设备最近 30 条采样。</p>
 					<p id="driftStatus" role="status" class="field-hint"></p>
 					<p id="driftSummary"></p>
+					<p id="driftEstimate" class="field-hint"></p>
 					<div id="driftQuality"></div>
+					<details hidden>
+						<summary>历史补偿周期</summary>
+						<div id="driftHistory" class="field-hint"></div>
+					</details>
 					<div class="drift-trim">
 						<strong>手动微调</strong>
 						<p id="driftTrimStatus" class="field-hint" role="status"></p>
@@ -266,7 +273,7 @@
 							<tbody id="driftRows"></tbody>
 						</table>
 					</div>
-					<p class="field-hint">本浏览器按设备累计，显示最近 30 次采样。满 24 小时后按设备回传的补偿值估算，旧固件按 −298 ppm 估算。仅手动确认保存时写入设备。近况以最近计入的采样为准，跨窗口的区间按时长折算并标“约”。可信度综合时长、样本数、延迟、异常和近期波动，仅作参考。</p>
+					<p class="field-hint">保留最近 30 条采样和 50 个历史周期。累计 30 分钟初估，6 小时提供参考，满 24 小时才可填入建议，3 天评估稳定性，7 天提供长期建议。旧固件按 −298 ppm 估算。仅手动确认保存时写入设备。近况以最近计入的采样为准，跨窗口的区间按时长折算并标“约”。</p>
 				</details>
 			</div>
 			<details class="help-details connection-log"><summary>连接日志与诊断</summary><div class="log-toolbar"><span class="dfu-hint">保留最近 200 条记录</span><div class="flex-group"><button id="exportDiagnostics" type="button" class="secondary">导出诊断</button><button id="exportLogButton" type="button" class="secondary">导出日志</button><button type="button" class="secondary" onclick="clearLog()">清空</button></div></div><div class="log-container" id="log" aria-label="蓝牙连接日志"></div></details>
@@ -1021,28 +1028,28 @@
 	<script type="application/json" id="lazyScriptManifest">
 	{"scripts":["js/resource_archive.js","js/ui_tools/ui_preview.js","js/ui_tools/resource_defaults.js","js/ui_tools/default_fonts.js","js/ui_tools/font_store_tool.js","js/ui_tools/resource_pack.js","js/font_builder.js","js/lite_todo_font.js","js/ui_tools/font_sources.js","js/ui_tools/resource_project.js","js/ui_tools/resource_draft.js","js/font_sync.js","js/china_holiday_sync.js","js/resource_installer.js","js/resource_editor.js"]}
 	</script>
-	<script defer src="js/main.js?v=20261224f"></script>
-	<script defer src="js/clock_drift.js?v=20261224f"></script>
-	<script defer src="js/china_holidays.js?v=20261224f"></script>
-	<script defer src="js/china_holiday_ui.js?v=20261224f"></script>
-	<script defer src="js/calendar_sync.js?v=20261224f"></script>
-	<script defer id="ditherScript" src="js/dithering.js?v=20261224f"></script>
-	<script defer src="js/paint.js?v=20261224f"></script>
-	<script defer src="js/paint_schedule.js?v=20261224f"></script>
-	<script defer src="js/crop.js?v=20261224f"></script>
-	<script defer src="js/rle.js?v=20261224f"></script>
-	<script defer src="js/ble_transfer.js?v=20261224f"></script>
-	<script defer src="js/calendar_annotations.js?v=20261224f"></script>
-	<script defer src="js/resource_store.js?v=20261224f"></script>
-	<script defer src="js/ui_tools/ui_data.js?v=20261224f"></script>
-	<script defer src="js/ui_tools/ui_model.js?v=20261224f"></script>
-	<script defer src="js/resource_builder.js?v=20261224f"></script>
-	<script defer src="js/todo_sync.js?v=20261224f"></script>
-	<script defer src="js/todo_planner.js?v=20261224f"></script>
-	<script defer src="js/todo_calendar.js?v=20261224f"></script>
-	<script defer src="js/console_ui.js?v=20261224f"></script>
-	<script defer src="js/first_use.js?v=20261224f"></script>
-	<script defer src="js/site_statistics.js?v=20261224f"></script>
+	<script defer src="js/main.js?v=20261227c"></script>
+	<script defer src="js/clock_drift.js?v=20261227c"></script>
+	<script defer src="js/china_holidays.js?v=20261227c"></script>
+	<script defer src="js/china_holiday_ui.js?v=20261227c"></script>
+	<script defer src="js/calendar_sync.js?v=20261227c"></script>
+	<script defer id="ditherScript" src="js/dithering.js?v=20261227c"></script>
+	<script defer src="js/paint.js?v=20261227c"></script>
+	<script defer src="js/paint_schedule.js?v=20261227c"></script>
+	<script defer src="js/crop.js?v=20261227c"></script>
+	<script defer src="js/rle.js?v=20261227c"></script>
+	<script defer src="js/ble_transfer.js?v=20261227c"></script>
+	<script defer src="js/calendar_annotations.js?v=20261227c"></script>
+	<script defer src="js/resource_store.js?v=20261227c"></script>
+	<script defer src="js/ui_tools/ui_data.js?v=20261227c"></script>
+	<script defer src="js/ui_tools/ui_model.js?v=20261227c"></script>
+	<script defer src="js/resource_builder.js?v=20261227c"></script>
+	<script defer src="js/todo_sync.js?v=20261227c"></script>
+	<script defer src="js/todo_planner.js?v=20261227c"></script>
+	<script defer src="js/todo_calendar.js?v=20261227c"></script>
+	<script defer src="js/console_ui.js?v=20261227c"></script>
+	<script defer src="js/first_use.js?v=20261227c"></script>
+	<script defer src="js/site_statistics.js?v=20261227c"></script>
 </body>
 
 </html>

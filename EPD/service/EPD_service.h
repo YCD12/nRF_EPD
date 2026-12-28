@@ -109,7 +109,7 @@ typedef struct {
      * This is live RAM state only. Wire records have separate layouts. */
     // BLE 通知
     bool is_notification_enabled; /**< 对端是否已开启 RX 特性通知 */
-    volatile uint8_t probe_token;
+    volatile uint8_t probe_token, probe_with_id;
     volatile uint8_t initial_notify; /**< EPD_NOTIFY_* pending bits, retried from main. */
     volatile bool mode_ack_pending;
 

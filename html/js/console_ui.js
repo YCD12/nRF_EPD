@@ -996,6 +996,18 @@
     catch (error) { global.URL.revokeObjectURL(url); throw error; }
   }
 
+  function exportClockDrift() {
+    if (!getDocument()?.body?.classList?.contains('debug-mode')) return;
+    try {
+      const report = global.ClockDrift.exportReport();
+      if (!report.devices.length) return notify('暂无走时数据可导出。');
+      downloadBlob(new global.Blob([JSON.stringify(report, null, 2)], {type: 'application/json;charset=utf-8'}),
+        'epd-clock-drift-' + report.exportedAt.replace(/[:.]/g, '-') + '.json');
+      notify('已导出 ' + report.devices.length + ' 台设备的走时数据。' +
+        (report.storageError ? '本地存储异常，数据可能不完整。' : ''));
+    } catch (_) { notify('走时数据导出失败，请重试。', true); }
+  }
+
   function exportDiagnostics() {
     if (!global.confirm('诊断文件会包含设备状态、资源版本和本页最近的连接日志。日志可能含设备名称或个人内容，分享前请检查。仅下载到本机。')) return;
     const text = id => byId(id)?.innerText?.trim() || byId(id)?.textContent?.trim() || '—';
@@ -1240,6 +1252,7 @@
     const actions = {
       exportLogButton: exportLog,
       exportDiagnostics: exportDiagnostics,
+      exportClockDrift,
       downloadPreviewButton: downloadPreview,
       resetImageAdjustmentsButton: resetImageAdjustments,
     };

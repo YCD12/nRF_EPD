@@ -317,7 +317,7 @@ void set_timestamp(uint32_t timestamp) {
 
 /* Main context only. The SoftDevice pool can be empty. Return a zero ID
  * for that attempt and retry on the next query, without blocking BLE. */
-void app_clock_probe(uint8_t *payload) {
+void app_clock_probe(uint8_t *payload, uint8_t with_id) {
     static uint32_t boot_id;
     if (!boot_id) {
         uint32_t random;
@@ -330,6 +330,10 @@ void app_clock_probe(uint8_t *payload) {
     memcpy(payload, &boot_id, 4);
     memcpy(payload + 4, &ticks, 4);
     memcpy(payload + 8, &ppm, 2);
+    if (with_id) {
+        const uint32_t id[2] = {NRF_FICR->DEVICEID[0], NRF_FICR->DEVICEID[1]};
+        memcpy(payload + 10, id, sizeof(id));
+    }
 }
 
 // reload the wdt channel

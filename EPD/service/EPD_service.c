@@ -802,9 +802,11 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
     if (p_epd->offline.state != EPD_ONLINE &&
         !(length >= 3U && p_data[0] == EPD_CMD_RESOURCE && p_data[1] == 8U)) return;
     if (p_data[0] == EPD_CMD_CLOCK_PROBE) {
-        if (length == 2U && p_data[1] && p_epd->is_notification_enabled &&
+        if ((length == 2U || (length == 3U && p_data[2] == 1U)) &&
+            p_data[1] && p_epd->is_notification_enabled &&
             !(p_epd->initial_notify & EPD_NOTIFY_PROBE)) {
             p_epd->probe_token = p_data[1];
+            p_epd->probe_with_id = length == 3U;
             p_epd->initial_notify |= EPD_NOTIFY_PROBE;
         }
         return;
@@ -992,7 +994,7 @@ static uint32_t epd_service_init(ble_epd_t* p_epd) {
             0xFFU,
 #endif
             EPD_CAP_EXT_RGB_LED | EPD_CAP_EXT_RGB_PWM | EPD_CAP_EXT_RGB_TIMER | EPD_CAP_EXT_ADV_SCHEDULE |
-                EPD_CAP_EXT_CLOCK_TRIM | EPD_CAP_EXT_CLOCK_PROBE | (EPD_IS_LITE ? 0U : EPD_CAP_EXT_PANEL_ON_DEMAND),
+                EPD_CAP_EXT_CLOCK_ID | EPD_CAP_EXT_CLOCK_TRIM | EPD_CAP_EXT_CLOCK_PROBE | (EPD_IS_LITE ? 0U : EPD_CAP_EXT_PANEL_ON_DEMAND),
             'F', 'W', (uint8_t)EPD_FIRMWARE_REVISION, (uint8_t)(EPD_FIRMWARE_REVISION >> 8),
         },
     };

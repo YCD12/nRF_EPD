@@ -55,7 +55,7 @@ typedef struct {
     epd_offline_t offline;
     bool is_notification_enabled, gpio_connection_ref, disconnect_pending, connect_blink_pending;
     bool init_pending, init_running, init_ack_pending, is_refreshing, force_full_refresh;
-    volatile uint8_t probe_token, initial_notify;
+    volatile uint8_t probe_token, probe_with_id, initial_notify;
     volatile bool mode_ack_pending;
     uint8_t mode_ack[4];
     uint8_t bulk_reply[7];
@@ -170,7 +170,7 @@ static void epd_clock_refresh_invalidate(void) {}
 static void epd_display_retry_failed(void) { assert(!"unexpected refresh failure"); }
 static unsigned config_writes;
 void epd_config_write(epd_config_t *cfg) { (void)cfg; ++config_writes; }
-static void app_clock_probe(uint8_t *p) { memset(p, 1, 10); }
+static void app_clock_probe(uint8_t *p, uint8_t with_id) { memset(p, 1, with_id ? 18 : 10); }
 static inline uint32_t app_uptime_128hz(void) { return 128U; }
 static unsigned app_uptime_seconds(void) { return now; }
 static unsigned timestamp(void) { return 1000U + now; }

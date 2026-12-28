@@ -62,6 +62,8 @@ static void ble_epd_on_timer(unsigned *epd, uint32_t now, bool force)
     notified_timestamp = now;
 }
 
+static const struct { uint32_t DEVICEID[2]; } ficr = {{1, 2}};
+#define NRF_FICR (&ficr)
 /* PRODUCTION_CLOCK */
 
 static void reset_clock(uint32_t initial_ticks)
@@ -118,11 +120,13 @@ static void test_reads_before_start(void)
 {
     reset_clock(12345U);
     assert(timestamp() == INITIAL_TIMESTAMP);
-    uint8_t snapshot[10];
-    app_clock_probe(snapshot);
+    uint8_t snapshot[18];
+    app_clock_probe(snapshot, 0);
     assert(!snapshot[0]);
-    app_clock_probe(snapshot);
-    app_clock_probe(snapshot);
+    app_clock_probe(snapshot, 0);
+    app_clock_probe(snapshot, 0);
+    app_clock_probe(snapshot, 1);
+    assert(snapshot[10] == 1 && snapshot[14] == 2);
     assert(rng_calls == 2 && snapshot[0] == 42 && snapshot[4] == 128);
     assert((int16_t)(snapshot[8] | (snapshot[9] << 8)) == EXPECTED_CALIBRATION_PPM);
     assert(app_uptime_seconds() == 1U);

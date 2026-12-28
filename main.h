@@ -2,7 +2,7 @@
 #include <stdbool.h>
 
 uint32_t app_uptime_seconds(void);
-void app_clock_probe(uint8_t *payload);
+void app_clock_probe(uint8_t *payload, uint8_t with_id);
 uint32_t app_uptime_128hz(void);
 uint32_t timestamp(void);
 bool app_time_valid(void); /* Full wall-clock validity after first sync. */

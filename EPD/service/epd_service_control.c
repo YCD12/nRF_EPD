@@ -249,7 +249,7 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
             ble_epd_on_timer(p_epd, timestamp(), true);
     }
 #endif
-    uint8_t reply[sizeof(epd_config_t) + 2U];
+    uint8_t reply[20];
     uint16_t length;
     uint8_t pending = p_epd->initial_notify;
     uint32_t generation = p_epd->connection_generation;
@@ -278,8 +278,8 @@ void epd_control_notifications_process(ble_epd_t *p_epd)
             sent = EPD_NOTIFY_PROBE;
             reply[0] = EPD_RSP_CLOCK_PROBE;
             reply[1] = p_epd->probe_token;
-            app_clock_probe(reply + 2);
-            length = 12U;
+            length = p_epd->probe_with_id ? 20U : 12U;
+            app_clock_probe(reply + 2, length == 20U);
         } else if (pending & EPD_NOTIFY_UPTIME) {
             /* Send once per subscription before t=. Resample on HVX retry. */
             sent = EPD_NOTIFY_UPTIME;

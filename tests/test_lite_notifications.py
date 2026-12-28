@@ -30,7 +30,7 @@ fixture = r'''
 typedef struct { uint8_t display_mode, bytes[13]; } epd_config_t;
 typedef struct {
     epd_config_t config;
-    uint8_t mode_ack[8], probe_token, initial_notify, time_status_token;
+    uint8_t mode_ack[8], probe_token, probe_with_id, initial_notify, time_status_token;
     uint32_t connection_generation;
     uint16_t conn_handle, max_data_len, time_status_generation;
     bool time_status_subscribed;
@@ -41,7 +41,7 @@ typedef struct {
 #define MODE_TODO 5
 #define EPD_EXT_RECORD_TODO 5
 static uint32_t app_uptime_seconds(void) { return 0; }
-static void app_clock_probe(uint8_t *p) { memset(p, 1, 10); }
+static void app_clock_probe(uint8_t *p, uint8_t with_id) { memset(p, 1, with_id ? 18 : 10); }
 static uint32_t app_uptime_128hz(void) { return 12345U; }
 static uint32_t timestamp(void) { return UINT32_MAX; }
 static void ble_epd_on_timer(ble_epd_t *p, uint32_t t, bool force) { (void)p;(void)t;(void)force; }
@@ -55,12 +55,12 @@ static const uint8_t *lite_broadcast_response(uint16_t *n, uint32_t *g) {
 }
 static void lite_broadcast_response_sent(void) {}
 static unsigned count;
-static uint8_t lengths[9], first[9];
+static uint8_t lengths[10], first[10];
 static int resource_notification_send(ble_epd_t *p, uint32_t gen, uint8_t *data, uint16_t len) {
     assert(gen == p->connection_generation);
     if (blocked) return 1;
     if (data[0] == EPD_RSP_CLOCK_PROBE)
-        assert(len == 12 && data[1] == 17 && data[2] == 1 && data[11] == 1);
+        assert(len == (p->probe_with_id ? 20 : 12) && data[1] == 17 && data[2] == 1 && data[len-1] == 1);
     lengths[count]=len;first[count++]=data[0];return 0;
 }
 static uint16_t EPD_ReadVoltageAndCache(void) { return 3000; }
@@ -119,6 +119,10 @@ int main(void) {
     blocked = false;
     epd_control_notifications_process(&q);
     assert(count == 9 && first[8] == EPD_RSP_CLOCK_PROBE && !q.initial_notify);
+    q.probe_with_id = 1;
+    q.initial_notify = EPD_NOTIFY_PROBE;
+    epd_control_notifications_process(&q);
+    assert(count == 10 && lengths[9] == 20 && !q.initial_notify);
     puts("PASS: initial order, time GET/push, HVX retry, disconnect cancellation");
 }
 '''

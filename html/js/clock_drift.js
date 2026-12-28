@@ -1,11 +1,93 @@
-/* Read-only clock diagnostics. Device seconds include the local UTC offset. */
+/* Passive clock diagnostics and explicit manual trim. Device seconds include the local UTC offset. */
 (() => {
   const prefix = 'epd.clock.v1.';
-  const defaultPpm = -298; // main.c APP_CLOCK_CALIBRATION_PPM, not reported over BLE
+  const defaultPpm = -298; // Fallback for firmware without calibration readback.
   const day = 86400;
   const records = new Map();
   let session, selected, storageError = false;
   const el = id => document.getElementById(id);
+
+  function estimate(total) {
+    if (!total || total.elapsed < 1800) return;
+    const rate = total.error / total.elapsed;
+    const applied = total.ppmApplied ?? defaultPpm;
+    const ppm = applied + (1e6 + applied) * rate;
+    const stage = total.elapsed < 21600 ? '初步预估' : total.elapsed < day ? '参考预估' :
+      total.elapsed < 3 * day ? '正式建议' : total.elapsed < 7 * day ? '稳定性评估' : '长期建议';
+    const uncertainty = total.boundSeconds == null ? null : total.boundSeconds * day / total.elapsed;
+    return {stage, daily: rate * day, estimatedPpm: Math.abs(ppm) <= 2000 ? Math.round(ppm) : null, uncertainty};
+  }
+
+  function setSuggestion(total) {
+    const result = estimate(total);
+    const valid = total.elapsed >= day && result?.estimatedPpm != null;
+    total.daily = valid ? result.daily : undefined;
+    total.suggestedPpm = valid ? result.estimatedPpm : undefined;
+    total.adjustmentPpm = valid ? result.estimatedPpm - (total.ppmApplied ?? defaultPpm) : undefined;
+    delete total.ppm;
+  }
+
+  function archive(record, reason, total = record.total) {
+    if (!total?.count) return;
+    const {firmware, ppmApplied, elapsed, count, error, anomalies, suggestedPpm} = total;
+    const history = record.history ||= [];
+    history.unshift({firmware, ppmApplied, elapsed, count, error, anomalies, suggestedPpm,
+      daily: error * day / elapsed, end: total.uptime?.at ?? total.baseAt, reason});
+    history.length = Math.min(50, history.length);
+  }
+
+  // Older versions reused ppm for the current value and the recommendation.
+  function migrate(record) {
+    if (record.schema === 2) return;
+    let period;
+    for (const row of [...record.rows].reverse()) {
+      if (row.boot != null) {
+        row.ppmApplied ??= row.daily == null ? row.ppm : period?.ppmApplied;
+        if (row.ppmApplied != null && row.ppmApplied !== period?.ppmApplied) {
+          if (period) archive(record, '旧明细复原', period);
+          period = {ppmApplied: row.ppmApplied, count: 0, elapsed: 0, error: 0};
+        }
+        if (period && row.elapsed && Number.isFinite(row.error)) {
+          period.count++;
+          period.elapsed += row.elapsed;
+          period.error += row.error;
+          period.uptime = row;
+        }
+      }
+      if (row.daily != null && row.ppm != null) {
+        row.suggestedPpm = row.ppm;
+        if (row.ppmApplied != null) row.adjustmentPpm = row.ppm - row.ppmApplied;
+        if (period) period.suggestedPpm = row.ppm;
+      }
+      delete row.ppm;
+    }
+    const total = record.total;
+    if (total) {
+      for (const point of [total.uptime, total.pending]) {
+        if (point?.ppm != null) {
+          point.ppmApplied = point.ppm;
+          delete point.ppm;
+        }
+      }
+      setSuggestion(total);
+      // Recover a bound only if every included segment is still traceable.
+      if (total.count && total.uptime?.boot) {
+        const segments = record.rows.filter(r => r.elapsed && r.boot).slice(0, total.count);
+        const span = segments.reduce((sum, r) => sum + r.elapsed, 0);
+        if (segments.length === total.count && Math.abs(span - total.elapsed) < 0.001) {
+          const bounds = {};
+          for (const row of segments.reverse()) {
+            const prev = record.rows.find(r => r.boot === row.boot &&
+              Math.abs(r.at - (row.at - row.elapsed * 1000)) < 0.01);
+            if (!prev || !Number.isFinite(prev.rtt) || !Number.isFinite(row.rtt)) break;
+            extendBound(bounds, prev, row);
+          }
+          if (bounds.boundEnd === segments.at(-1).at) Object.assign(total, bounds);
+        }
+      }
+    }
+    record.schema = 2;
+  }
 
   function accumulate(record, row, baseAt) {
     const total = record.total;
@@ -19,26 +101,22 @@
     total.lastError = row.error;
     total.elapsed += row.elapsed;
     total.error += row.error;
+    setSuggestion(total);
     if (total.elapsed < day) row.note = '累计不足 24 小时';
+    else if (total.suggestedPpm == null) row.note = '超出补偿范围';
     else {
-      const rate = total.error / total.elapsed;
-      const applied = total.ppmApplied ?? defaultPpm;
-      const ppm = applied + (1e6 + applied) * rate;
-      if (Math.abs(ppm) > 2000) row.note = '超出补偿范围';
-      else {
-        row.daily = rate * day;
-        row.ppm = Math.round(ppm);
-      }
+      row.daily = total.daily;
+      row.suggestedPpm = total.suggestedPpm;
+      row.adjustmentPpm = total.adjustmentPpm;
     }
-    total.daily = row.daily;
-    total.ppm = row.ppm;
   }
 
   function prepareTotal(record, firmware) {
     if (record.total?.firmware === firmware) return;
-    const migrate = !record.total && record.base?.firmware === firmware;
+    archive(record, '固件变更');
+    const recoverRows = !record.total && record.base?.firmware === firmware;
     record.total = {firmware, count: 0, elapsed: 0, error: 0};
-    if (!migrate) return;
+    if (!recoverRows) return;
     // Older records store the duration, so recover each sync timestamp in ms.
     const recent = [];
     for (const row of record.rows) {
@@ -58,9 +136,86 @@
       const record = JSON.parse(window.localStorage.getItem(key));
       if (record && Array.isArray(record.rows)) {
         if (!record.total && record.base) prepareTotal(record, record.base.firmware);
+        migrate(record);
         records.set(key, record);
       }
     } catch { storageError = true; }
+  }
+
+  function loadAll(refresh = false) {
+    try {
+      const storage = window.localStorage;
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key?.startsWith(prefix) && (refresh || !records.has(key))) load(key);
+      }
+    } catch { storageError = true; }
+  }
+
+  function continuous(a, b) {
+    if (!a?.boot || a.boot !== b?.boot || b.at <= a.at || b.ticks < a.ticks) return false;
+    const elapsed = (b.at - a.at) / 1000;
+    return Math.abs((b.ticks - a.ticks) / 128 - elapsed) <=
+      (a.rtt + b.rtt) / 2000 + 0.03 + elapsed * 0.001;
+  }
+
+  // Keep the original browser key as a local handle. A later browser ID
+  // can find the same record by chip ID, even after a reboot or rename.
+  function identify(point) {
+    const id = point.hardwareId;
+    delete point.hardwareId; // never include the chip ID in rows or reports
+    // A different tab may have recorded newer samples under another browser ID.
+    loadAll(!!id && !storageError);
+    const {key, firmware, name} = session;
+    const record = records.get(key);
+    const entries = [...records];
+    const known = id && entries.find(([, r]) => r.hardwareId === id);
+    const matches = entries.filter(([, r]) => r.name === name &&
+      (!id || !r.hardwareId || id === r.hardwareId) && continuous(r.total?.uptime, point));
+    const empty = !record?.hardwareId && !record?.rows.length && !record?.history?.length && !record?.total?.count;
+    const match = known || (empty && matches.length === 1 && matches[0]);
+    if (match) {
+      if (empty && key !== match[0]) records.delete(key);
+      session.key = match[0];
+    } else if (id && record?.hardwareId && id !== record.hardwareId) {
+      // A browser handle was reused. Keep the old device and use a distinct
+      // local handle without embedding the hardware ID in the DOM or report.
+      let index = 2;
+      while (records.has(prefix + index + '-' + key.slice(prefix.length))) index++;
+      session.key = prefix + index + '-' + key.slice(prefix.length);
+    }
+    selected = session.key;
+    session.record = records.get(selected) || {rows: [], schema: 2};
+    session.record.name = name;
+    prepareTotal(session.record, firmware);
+    if (id) session.record.hardwareId = id;
+    // Retain evidence for older browser entries when the 30-row table rotates.
+    const first = session.record.rows.findLast(r => r.boot) || point;
+    session.record.firstProbe ??= {at: first.at, ticks: first.ticks, boot: first.boot, rtt: first.rtt};
+  }
+
+  // Group older, disjoint browser histories for display only. Never sum
+  // separate totals or discard their source records during migration.
+  function groupedRecords() {
+    const groups = new Map();
+    const sorted = [...records].sort((a, b) => (b[1].rows[0]?.at || 0) - (a[1].rows[0]?.at || 0));
+    for (const [key, r] of sorted) {
+      const matches = [...groups].filter(([, newer]) =>
+        newer.name === r.name && (!r.hardwareId || !newer.hardwareId || r.hardwareId === newer.hardwareId) &&
+        continuous(r.total?.uptime, newer.firstProbe || newer.rows.findLast(row => row.boot)));
+      if (matches.length !== 1 || session?.key === key) {
+        groups.set(key, r);
+        continue;
+      }
+      const [target, newer] = matches[0];
+      const past = {history: [...(r.history || [])]};
+      archive(past, '同次启动的历史记录', r.total);
+      groups.set(target, {...newer, hardwareId: newer.hardwareId || r.hardwareId,
+        firstProbe: r.firstProbe || r.rows.findLast(row => row.boot),
+        rows: newer.rows.concat(r.rows).slice(0, 30),
+        history: [...(newer.history || []), ...past.history].slice(0, 50)});
+    }
+    return groups;
   }
 
   function save(refresh = true) {
@@ -72,21 +227,30 @@
     else queueMicrotask(render);
   }
 
-  function connect(device, firmware, needsStatus, probe = false, trim = false) {
+  function connect(device, firmware, needsStatus, probe = false, trim = false, withId = false) {
     session?.wait?.finish(null);
     session = null;
     if (!device.id) return;
     const key = prefix + device.id;
+    const name = device.name || '墨水屏';
+    session = {key, name, firmware, probe, trim, withId: probe && withId,
+      valid: needsStatus ? null : true, open: !probe};
+    // Until an extended probe succeeds, this handle may refer to another chip.
+    if (session.withId) {
+      render();
+      return;
+    }
     load(key);
-    const record = records.get(key) || {rows: []};
+    const record = records.get(key) || {rows: [], schema: 2};
     prepareTotal(record, firmware);
     if (!probe && record.total.ppmApplied != null) {
+      archive(record, '计时方式变更');
       record.total = {firmware, count: 0, elapsed: 0, error: 0};
       record.base = null;
     }
-    record.name = device.name || '墨水屏';
+    record.name = name;
     selected = key;
-    session = {key, record, firmware, probe, trim, valid: needsStatus ? null : true, open: !probe};
+    session.record = record;
     records.set(key, record);
     render();
   }
@@ -103,14 +267,16 @@
   let sequence = 0;
   function reply(view) {
     const wait = session?.wait;
-    if (!wait || view.byteLength !== 12 || view.getUint8(0) !== 0xaf ||
+    if (!wait || view.byteLength !== (session.withId ? 20 : 12) || view.getUint8(0) !== 0xaf ||
         view.getUint8(1) !== wait.token) return;
     const rtt = performance.now() - wait.start;
     const boot = view.getUint32(2, true);
     const ppm = view.getInt16(10, true);
-    const valid = boot && Math.abs(ppm) <= 2000 && rtt >= 0 && rtt <= 500 &&
+    const hardwareId = session.withId ? [16, 12].map(i =>
+      view.getUint32(i, true).toString(16).padStart(8, '0')).join('') : undefined;
+    const valid = (!hardwareId || !/^(0{16}|f{16})$/.test(hardwareId)) && boot && Math.abs(ppm) <= 2000 && rtt >= 0 && rtt <= 500 &&
       Math.abs(Date.now() - wait.at - rtt) < 50;
-    wait.finish(valid ? {boot, ppm, ticks: view.getUint32(6, true),
+    wait.finish(valid ? {boot, ppmApplied: ppm, hardwareId, ticks: view.getUint32(6, true),
       at: wait.at + rtt / 2, rtt} : null);
   }
 
@@ -132,7 +298,7 @@
         const ok = await send(() => {
           current.wait = {token, finish, start: performance.now(), at: Date.now()};
           timer = setTimeout(() => finish(null), 600);
-          return [token];
+          return current.withId ? [token, 1] : [token];
         });
         if (!ok || session !== current) break;
         const value = await response;
@@ -147,14 +313,16 @@
     // half-RTTs and tick rounding. Do not update a baseline on a bad burst.
     current.finished = true;
     for (const best of samples) {
-      const consistent = samples.filter(s => s.boot === best.boot && s.ppm === best.ppm &&
+      const consistent = samples.filter(s => s.boot === best.boot && s.ppmApplied === best.ppmApplied && s.hardwareId === best.hardwareId &&
         Math.abs((s.ticks - best.ticks) * 1000 / 128 - (s.at - best.at)) <=
           (s.rtt + best.rtt) / 2 + 15);
       if (consistent.length >= 3) {
         best.samples = consistent.length;
+        identify(best);
         return observe(best);
       }
     }
+    if (!current.record) return render();
     storeRow({at: Date.now(), failed: true, note: '有效查询不足 3 次，未计入'});
   }
 
@@ -183,12 +351,21 @@
     return {daily: ms >= days * day * 1000 - 1000 ? error * day * 1000 / ms : null, estimated};
   }
 
+  // Only the endpoints of each continuous run contribute to this bound.
+  function extendBound(total, prev, point) {
+    const bound = p => p.rtt / 2000 + 1 / 256;
+    const joined = total.boundEnd === prev.at;
+    total.boundSeconds = (total.boundSeconds || 0) + (joined ? -1 : 1) * bound(prev) + bound(point);
+    total.boundEnd = point.at;
+  }
+
   function observe(point) {
     const {record, firmware} = session;
     session.reading = point;
     const row = {...point};
-    if (record.total.ppmApplied !== point.ppm) {
-      record.total = {firmware, ppmApplied: point.ppm, count: 0, elapsed: 0, error: 0, anomalies: 0};
+    if (record.total.ppmApplied !== point.ppmApplied) {
+      archive(record, '补偿变更');
+      record.total = {firmware, ppmApplied: point.ppmApplied, count: 0, elapsed: 0, error: 0, anomalies: 0};
       record.base = null;
     }
     const total = record.total;
@@ -227,6 +404,7 @@
       } else {
         row.elapsed = elapsed;
         row.error = error;
+        if (!total.count || total.boundSeconds != null) extendBound(total, prev, point);
         accumulate(record, row, prev.at);
         addInterval(total, prev.at, point.at, error);
         if (total.pending) row.reviewed = true;
@@ -250,6 +428,7 @@
     const previous = record.total.uptime;
     if (!previous) {
       // Never mix the old sync-to-read estimate with the continuous counter.
+      archive(record, '计时方式变更');
       record.total = {firmware, count: 0, elapsed: 0, error: 0};
       row.note = '已建立连续计时基准';
     } else {
@@ -353,7 +532,7 @@
 
   function updateTrim() {
     if (!trimUI) return;
-    const active = session && session.key === selected;
+    const active = session?.record && session.key === selected;
     const supported = active && session.trim;
     const current = supported && session.setting;
     const writable = ready && !!current;
@@ -373,7 +552,7 @@
     el('driftMinus').disabled = !writable || !valid || value <= -2000;
     el('driftPlus').disabled = !writable || !valid || value >= 2000;
     el('driftDefault').disabled = !writable;
-    el('driftSuggest').disabled = !writable || total.ppm == null || !!total.pending ||
+    el('driftSuggest').disabled = !writable || total.elapsed < day || total.suggestedPpm == null || !!total.pending ||
       total.ppmApplied !== current.value || session.record.rows[0]?.failed;
     el('driftSave').disabled = !writable || !valid || value === current.value;
     const difference = current ? value - current.value : 0;
@@ -385,7 +564,7 @@
 
   async function readTrim(owner, target) {
     const current = session;
-    if (!current?.trim || !trimUI) return false;
+    if (!current?.record || !current.trim || !trimUI) return false;
     const saving = target !== undefined;
     current.message = saving ? '正在写入并回读补偿…' : '正在读取补偿…';
     updateTrim();
@@ -410,6 +589,7 @@
         (saving ? '已保存并回读确认 ' : '当前补偿 ') + setting.value + ' ppm。';
       if (changed) {
         // A segment across a rate change has no single calibration factor.
+        archive(current.record, '补偿变更');
         current.record.total = {firmware: current.firmware, ppmApplied: setting.value,
           count: 0, elapsed: 0, error: 0, anomalies: 0};
         current.record.base = null;
@@ -446,7 +626,9 @@
     el('driftMinus').onclick = () => fillTarget(input.valueAsNumber - 1);
     el('driftPlus').onclick = () => fillTarget(input.valueAsNumber + 1);
     el('driftDefault').onclick = () => fillTarget(session.setting.factory);
-    el('driftSuggest').onclick = () => fillTarget(session.record.total.ppm);
+    el('driftSuggest').onclick = () => {
+      if (!el('driftSuggest').disabled) fillTarget(session.record.total.suggestedPpm);
+    };
     el('driftRead').onclick = () => runDeviceOperation('clock-read', owner => readTrim(owner));
     el('driftSave').onclick = () => {
       const target = input.valueAsNumber;
@@ -461,9 +643,7 @@
   }
 
 
-  function renderQuality(record) {
-    const panel = el('driftQuality');
-    panel.replaceChildren();
+  function quality(record) {
     const total = record?.total;
     if (!total?.uptime || total.ppmApplied == null) return;
     const last = total.uptime;
@@ -477,6 +657,33 @@
       low || total.count < 3 || total.elapsed < 3 * day ? '低' :
       total.elapsed >= 7 * day && total.count >= 5 && last.rtt <= 80 &&
         !recent.estimated && recent.daily != null ? '较高' : '中';
+    return {confidence, periods};
+  }
+
+  function exportReport() {
+    const devices = Array.from(groupedRecords(), ([key, record]) => ({
+      idPrefix: key.slice(prefix.length, prefix.length + 6),
+      name: record.name, base: record.base, total: record.total,
+      quality: quality(record),
+      estimate: estimate(record.total), history: record.history || [], rows: record.rows,
+      identity: record.hardwareId ? 'hardware' : 'browser',
+    }));
+    return {
+      version: 2, exportedAt: new Date().toISOString(), storageError, defaultPpm,
+      units: {at: 'Unix ms', start: 'Unix ms', end: 'Unix ms', rtt: 'ms', ticks: '1/128 s',
+        elapsed: 's', error: 's (+fast)', daily: 's/day (+fast)', uncertainty: 's/day (RTT + ticks only)'},
+      periodDays: [1, 7, 30], rowLimit: 30, devices,
+    };
+  }
+
+  function renderQuality(record) {
+    const panel = el('driftQuality');
+    panel.replaceChildren();
+    const result = quality(record);
+    if (!result) return;
+    const {confidence, periods} = result;
+    const total = record.total;
+    const last = total.uptime;
     const metric = (label, value) => {
       const cell = document.createElement('div');
       const title = document.createElement('span');
@@ -500,16 +707,22 @@
     const select = el('driftDevice');
     if (!select || !document.body.classList.contains('debug-mode')) return;
     select.replaceChildren();
-    for (const [key, record] of records) {
+    const groups = groupedRecords();
+    if (!groups.has(selected)) selected = groups.keys().next().value;
+    for (const [key, record] of groups) {
       const option = document.createElement('option');
       option.value = key;
       option.textContent = record.name + ' · ' + key.slice(prefix.length, prefix.length + 6);
       select.append(option);
     }
     select.disabled = !records.size;
+    el('exportClockDrift').disabled = !records.size;
     select.value = selected || '';
-    const record = records.get(selected);
+    const record = groups.get(selected);
     const info = [];
+    if (session?.withId && !session.record)
+      info.push(session.finished ? '硬件标识读取失败，本次未计入，请重新连接。' : '正在确认设备硬件标识…');
+    if (record) info.push(record.hardwareId ? '已识别硬件标识。' : '按浏览器标识记录。');
     if (storageError) info.push('本地存储不可用或记录损坏，数据可能无法保留。');
     if (!record) info.push('连接设备后开始记录。');
     else if (record.total?.ppmApplied != null || (session?.key === selected && session.probe)) {
@@ -531,10 +744,34 @@
     const summary = el('driftSummary');
     if (total?.count) {
       const result = total.elapsed < day ? '还差 ' + Math.ceil((day - total.elapsed) / 60) + ' 分钟' :
-        total.ppm == null ? '超出补偿范围' : '每天' + delta(total.daily) + ' · 建议总补偿 ' + total.ppm + ' ppm';
+        total.suggestedPpm == null ? '超出补偿范围' : '每天' + delta(total.daily) + ' · 建议总补偿 ' + total.suggestedPpm + ' ppm';
       summary.textContent = '累计 ' + total.count + ' 段 · ' + (total.elapsed / 3600).toFixed(2) +
         ' 小时 · ' + delta(total.error) + ' · ' + result;
     } else summary.textContent = '暂无有效运行段';
+    const preview = estimate(total);
+    const detail = el('driftEstimate');
+    detail.textContent = '';
+    if (preview) {
+      const bound = preview.uncertainty == null ? '测量不确定度暂无数据' :
+        '测量不确定度约 ±' + preview.uncertainty.toFixed(3) + ' 秒/天（仅往返延迟和计数取整）';
+      const adjustment = preview.estimatedPpm - (total.ppmApplied ?? defaultPpm);
+      const target = preview.estimatedPpm == null ? '超出补偿范围' :
+        (total.elapsed < day ? '预估总补偿 ' + preview.estimatedPpm + ' ppm，仅供观察' :
+          '相对微调 ' + (adjustment > 0 ? '+' : '') + adjustment + ' ppm');
+      detail.textContent = preview.stage + ' · ' + (total.elapsed < day ? '每天' + delta(preview.daily) + ' · ' : '') +
+        target + ' · ' + bound;
+    }
+    const history = el('driftHistory');
+    history.replaceChildren();
+    for (const past of record?.history || []) {
+      const line = document.createElement('p');
+      line.textContent = (past.end ? format(past.end) + ' · ' : '') + past.reason + ' · ' +
+        (past.ppmApplied ?? '未知') + ' ppm · ' + (past.elapsed / 3600).toFixed(2) +
+        ' 小时 · ' + (past.elapsed < 1800 ? '累计' + delta(past.error) : '每天' + delta(past.daily)) +
+        (past.suggestedPpm == null ? '' : ' · 当时建议 ' + past.suggestedPpm + ' ppm');
+      history.append(line);
+    }
+    if (history.parentElement) history.parentElement.hidden = !record?.history?.length;
     renderQuality(record);
     updateTrim();
     const body = el('driftRows');
@@ -543,7 +780,7 @@
       const tr = document.createElement('tr');
       const values = [format(row.at) + (row.reviewed ? ' · 已复核' : ''), row.elapsed ? (row.elapsed / 3600).toFixed(2) + ' 小时' : '—',
         row.error == null ? '—' : delta(row.error), row.daily == null ? '—' : delta(row.daily),
-        row.note || (row.ppm > 0 ? '+' : '') + row.ppm + ' ppm',
+        row.note || (row.suggestedPpm > 0 ? '+' : '') + row.suggestedPpm + ' ppm',
         row.rtt == null ? '—' : row.rtt.toFixed(1) + ' ms',
         row.boot == null ? '—' : row.boot.toString(16).padStart(8, '0')];
       for (const text of values) {
@@ -558,13 +795,7 @@
   function init() {
     const select = el('driftDevice');
     if (!select) return;
-    try {
-      const storage = window.localStorage;
-      for (let i = 0; i < storage.length; i++) {
-        const key = storage.key(i);
-        if (key?.startsWith(prefix)) load(key);
-      }
-    } catch { storageError = true; }
+    loadAll();
     selected = selected || records.keys().next().value;
     initTrim();
     select.addEventListener('change', () => { selected = select.value; render(); });
@@ -572,7 +803,7 @@
   }
 
   window.ClockDrift = {
-    init, connect, measure, reply, uptime, read, status, beginSync, confirm, readTrim,
+    init, connect, measure, reply, uptime, read, status, beginSync, confirm, readTrim, exportReport,
     setReady(value) { ready = value; updateTrim(); },
     disconnect() {
       session?.wait?.finish(null);
