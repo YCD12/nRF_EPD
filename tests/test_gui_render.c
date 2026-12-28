@@ -165,6 +165,13 @@ static void test_clock_strips(void) {
             assert(ok && refreshes && pushes>refreshes);
             /* A packed OLD/NEW strip must not split at the canvas page boundary. */
             if (t < 2) {
+                /* Default digit rows are 138..339 (full) or 182..303 (split).
+                 * Check the two guard rows on both sides of the minute window. */
+                unsigned top = mode == MODE_CLOCK ? 138U : 182U;
+                unsigned bottom = mode == MODE_CLOCK ? 339U : 303U;
+                unsigned col = mode == MODE_CLOCK ? 536U / 8 : 280U / 8;
+                for (unsigned y = 0; y < 480; ++y)
+                    assert(pushed[y*100 + col] == (y >= top-2 && y <= bottom+2));
                 unsigned expected = mode == MODE_CLOCK ? 4U * (t + 1U) : 2U + t;
                 assert(pushes == expected);
             }

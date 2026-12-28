@@ -126,9 +126,9 @@ int main(void) {
     assert(text[0] == 1 && text[1] == UI_TOKEN_TEMPERATURE);
     clock_refresh_geom_t g;
     assert(ui_resources_clock_geom(false, 800, 480, &g));
-    assert(g.resource_geometry && g.face_x == 56 && g.face_y == 13);
+    assert(g.resource_geometry && g.face_x == 56 && g.face_y == 11 && g.face_h == 126);
     assert(ui_resources_clock_geom(true, 800, 480, &g));
-    assert(g.face_x == 6 && g.face_y == 2);
+    assert(g.face_x == 6 && g.face_y == 0 && g.face_h == 206);
     reset();
     payload[16+19*32+3]=1;payload[16+20*32+3]=1;
     assert(ui_resources_init()&&ui_resources_todo_capacity(58)==8);

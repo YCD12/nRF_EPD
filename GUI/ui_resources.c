@@ -123,9 +123,12 @@ static bool clock_geometry(const ui_component_t *c, const int16_t *s, clock_refr
         g->span_gap = s[UI_CLOCK_SPAN_GAP];
         g->resource_geometry = true;
         g->face_x = x;
-        g->face_y = y;
+        /* Keep the first and last segment rows inside the scan window.
+         * Clamp both margins to the clock component, including custom layouts. */
+        g->face_y = y > CLOCK_REFRESH_MARGIN_Y ? y - CLOCK_REFRESH_MARGIN_Y : 0;
         g->face_w = maxx - x;
-        g->face_h = maxy - y;
+        int bottom = maxy + CLOCK_REFRESH_MARGIN_Y;
+        g->face_h = (bottom < c->h ? bottom : c->h) - g->face_y;
         g->digit_step = step;
         g->digit_w = maxx - (x + minute + step);
         g->minute_x = minute;
